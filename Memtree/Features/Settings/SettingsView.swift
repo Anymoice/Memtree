@@ -474,11 +474,14 @@ struct DataSettingsSection: View {
     var body: some View {
         @Bindable var transfer = app.transfer
         Section {
+            Button("导入思维导图 / AI 结构识别 (.xmind / .opml / .mm / .md)…") {
+                app.transfer.beginMindMapImport(intoFolder: nil)
+            }
             Button("导入 Anki 牌组 (.apkg)…") { app.transfer.beginImport(into: nil) }
             Button("导出全库备份为 .apkg…") {
                 app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
             }
-            Toggle("导入时重置学习进度", isOn: $transfer.importOptions.resetScheduling)
+            Toggle("导入 .apkg 时重置学习进度", isOn: $transfer.importOptions.resetScheduling)
             Toggle("子牌组转为导图内章节", isOn: $transfer.importOptions.groupSubdecksAsChapters)
             Picker("重复笔记处理", selection: $transfer.importOptions.duplicatePolicy) {
                 Text("更新已有节点").tag(ApkgImportOptions.DuplicatePolicy.update)
@@ -487,9 +490,9 @@ struct DataSettingsSection: View {
             Toggle("导出时包含复习排期与旗标", isOn: $transfer.exportOptions.includeScheduling)
             Toggle("导出时包含媒体文件", isOn: $transfer.exportOptions.includeMedia)
         } header: {
-            Text("Anki 互通与本地备份")
+            Text("多格式导图导入、Anki 互通与本地备份")
         } footer: {
-            Text("原生兼容 Anki 2.0 / 2.1 / 2.1.50+（zstd）全部 .apkg 规范。")
+            Text("支持 XMind、OPML、FreeMind、Markdown、AI 树状文本一键生成导图，并原生兼容 Anki 2.0 / 2.1 / 2.1.50+（zstd）全部 .apkg 规范。")
         }
 
         Section("资料库维护") {

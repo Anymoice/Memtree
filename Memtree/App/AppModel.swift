@@ -133,7 +133,7 @@ final class AppModel {
                     if snapshot != self.library {
                         self.library = snapshot
                         if let sel = self.selectedDocumentID, !snapshot.documents.contains(where: { $0.id == sel }) {
-                            self.selectedDocumentID = snapshot.documents.first?.id
+                            self.selectedDocumentID = nil
                         }
                     }
                 }
@@ -175,7 +175,23 @@ final class AppModel {
         library.folders.filter { $0.parentID == parentID }
     }
 
-    func document(_ id: RowID) -> Document? { library.documents.first { $0.id == id } }
+    /// Looks up a document by ID, falling back to SQLite if the async observation snapshot hasn't emitted yet.
+    func document(_ id: RowID) -> Document? {
+        if let cached = library.documents.first(where: { $0.id == id }) {
+            return cached
+        }
+        guard let db = database else { return nil }
+        return try? db.reader.read { try OutlineRepository.document($0, id: id) }
+    }
+
+    /// Looks up a folder by ID, falling back to SQLite if the async observation snapshot hasn't emitted yet.
+    func folder(_ id: RowID) -> Folder? {
+        if let cached = library.folders.first(where: { $0.id == id }) {
+            return cached
+        }
+        guard let db = database else { return nil }
+        return try? db.reader.read { try OutlineRepository.allFolders($0).first(where: { $0.id == id }) }
+    }
 
     // MARK: Actions
 

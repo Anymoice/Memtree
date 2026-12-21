@@ -224,10 +224,17 @@ public struct OutlineRepository: Sendable {
         now: Date = .now
     ) throws -> OutlineNode {
         let (parentID, order) = try slot(db, documentID: documentID, placement)
+        // Inherit numbering style from existing siblings if uniform.
+        let inheritedRaw = try String.fetchOne(
+            db,
+            sql: "SELECT numbering FROM outline_nodes WHERE document_id = ? AND parent_id IS ? AND numbering <> 'none' ORDER BY sort_order LIMIT 1",
+            arguments: [documentID, parentID]
+        )
+        let inheritedNumbering = inheritedRaw.flatMap(NodeNumbering.init(rawValue:)) ?? .none
         var node = OutlineNode(
             documentID: documentID, parentID: parentID, sortOrder: order,
             content: content, note: note, isCollapsed: isCollapsed, qaCardMode: qaMode,
-            createdAt: now, updatedAt: now
+            createdAt: now, updatedAt: now, numbering: inheritedNumbering
         )
         try node.insert(db)
         if parentID != nil {
@@ -351,7 +358,31 @@ public struct OutlineRepository: Sendable {
         }
     }
 
-    // MARK: - Mind map presentation
+    public func setCustomWidth(_ ids: [RowID], _ width: Int?, now: Date = .now) throws {
+        try format(ids, now: now) { node in
+            node.customWidth = width.map(NodeWidth.clamp)
+        }
+    }
+
+    public func setNumbering(_ ids: [RowID], _ numbering: NodeNumbering, now: Date = .now) throws {
+        try format(ids, now: now) { node in
+            node.numbering = numbering
+        }
+    }
+
+    public func toggleMarker(_ ids: [RowID], _ marker: NodeMarker, now: Date = .now) throws {
+        try format(ids, now: now) { node in
+            node.markerList = NodeMarker.toggled(marker, in: node.markerList)
+        }
+    }
+
+    public func clearMarkers(_ ids: [RowID], now: Date = .now) throws {
+        try format(ids, now: now) { node in
+            node.markers = ""
+        }
+    }
+
+    // MARK: - Mind map presentation & XMind annotations
 
     public func setMapPresentation(
         _ documentID: RowID,
@@ -365,6 +396,56 @@ public struct OutlineRepository: Sendable {
             if let structure { doc.mapStructure = structure }
             if let theme { doc.mapTheme = theme }
             if let edge { doc.mapEdge = edge }
+            doc.updatedAt = now
+            try doc.update(db)
+        }
+    }
+
+    public func upsertRelation(_ documentID: RowID, _ relation: MindMapRelation, now: Date = .now) throws {
+        guard relation.fromNodeID != relation.toNodeID else { return }
+        try writer.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentID) else { throw OutlineError.documentNotFound(documentID) }
+            var list = doc.mapRelations
+            if let idx = list.firstIndex(where: { $0.id == relation.id }) {
+                list[idx] = relation
+            } else {
+                list.append(relation)
+            }
+            doc.mapRelations = list
+            doc.updatedAt = now
+            try doc.update(db)
+        }
+    }
+
+    public func deleteRelation(_ documentID: RowID, id: String, now: Date = .now) throws {
+        try writer.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentID) else { throw OutlineError.documentNotFound(documentID) }
+            doc.mapRelations.removeAll { $0.id == id }
+            doc.updatedAt = now
+            try doc.update(db)
+        }
+    }
+
+    public func upsertGroup(_ documentID: RowID, _ group: MindMapGroup, now: Date = .now) throws {
+        guard !group.nodeIDs.isEmpty else { return }
+        try writer.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentID) else { throw OutlineError.documentNotFound(documentID) }
+            var list = doc.mapGroups
+            if let idx = list.firstIndex(where: { $0.id == group.id }) {
+                list[idx] = group
+            } else {
+                list.append(group)
+            }
+            doc.mapGroups = list
+            doc.updatedAt = now
+            try doc.update(db)
+        }
+    }
+
+    public func deleteGroup(_ documentID: RowID, id: String, now: Date = .now) throws {
+        try writer.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentID) else { throw OutlineError.documentNotFound(documentID) }
+            doc.mapGroups.removeAll { $0.id == id }
             doc.updatedAt = now
             try doc.update(db)
         }
@@ -525,12 +606,16 @@ public struct OutlineRepository: Sendable {
                 guard let n = tree[source] else { throw OutlineError.nodeNotFound(source) }
                 var clone = try Self.insertNode(db, documentID: n.documentID, placement, content: n.content, note: n.note,
                                                 qaMode: n.qaCardMode, isCollapsed: n.isCollapsed, now: now)
-                if n.heading != 0 || !n.textStyle.isEmpty || n.textColor != nil || n.highlight != nil || n.isDone {
+                if n.heading != 0 || !n.textStyle.isEmpty || n.textColor != nil || n.highlight != nil || n.isDone
+                    || n.customWidth != nil || n.numbering != .none || !n.markers.isEmpty {
                     clone.heading = n.heading
                     clone.textStyle = n.textStyle
                     clone.textColor = n.textColor
                     clone.highlight = n.highlight
                     clone.isDone = n.isDone
+                    clone.customWidth = n.customWidth
+                    clone.numbering = n.numbering
+                    clone.markers = n.markers
                     try clone.update(db)
                 }
                 for child in tree.children(of: source) {

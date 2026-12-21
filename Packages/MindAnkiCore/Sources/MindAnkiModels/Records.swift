@@ -36,6 +36,9 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var mapStructure: MapStructure
     public var mapTheme: MapTheme
     public var mapEdge: MapEdgeStyle
+    /// XMind-style cross-node relationship arrows & group callout boxes (schema v5).
+    public var mapRelationsJson: String
+    public var mapGroupsJson: String
 
     public init(
         id: RowID? = nil,
@@ -47,7 +50,9 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         updatedAt: Date = .now,
         mapStructure: MapStructure = .balanced,
         mapTheme: MapTheme = .mist,
-        mapEdge: MapEdgeStyle = .curve
+        mapEdge: MapEdgeStyle = .curve,
+        mapRelationsJson: String = "[]",
+        mapGroupsJson: String = "[]"
     ) {
         self.id = id
         self.folderID = folderID
@@ -59,6 +64,40 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.mapStructure = mapStructure
         self.mapTheme = mapTheme
         self.mapEdge = mapEdge
+        self.mapRelationsJson = mapRelationsJson
+        self.mapGroupsJson = mapGroupsJson
+    }
+
+    public var mapRelations: [MindMapRelation] {
+        get {
+            guard let data = mapRelationsJson.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode([MindMapRelation].self, from: data) else { return [] }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue),
+               let str = String(data: data, encoding: .utf8) {
+                mapRelationsJson = str
+            } else {
+                mapRelationsJson = "[]"
+            }
+        }
+    }
+
+    public var mapGroups: [MindMapGroup] {
+        get {
+            guard let data = mapGroupsJson.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode([MindMapGroup].self, from: data) else { return [] }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue),
+               let str = String(data: data, encoding: .utf8) {
+                mapGroupsJson = str
+            } else {
+                mapGroupsJson = "[]"
+            }
+        }
     }
 }
 
@@ -85,6 +124,13 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
     public var highlight: NodeColor?
     /// Task-style completion (rendered struck through and dimmed).
     public var isDone: Bool
+    // XMind-style node properties (schema v5)
+    /// Optional user-resized width in points (`nil` = automatic fit).
+    public var customWidth: Int?
+    /// Sequence numbering format displayed ahead of the node title.
+    public var numbering: NodeNumbering
+    /// Comma-separated `NodeMarker` identifiers.
+    public var markers: String
 
     public init(
         id: RowID? = nil,
@@ -101,7 +147,10 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         textStyle: NodeTextStyle = [],
         textColor: NodeColor? = nil,
         highlight: NodeColor? = nil,
-        isDone: Bool = false
+        isDone: Bool = false,
+        customWidth: Int? = nil,
+        numbering: NodeNumbering = .none,
+        markers: String = ""
     ) {
         self.id = id
         self.documentID = documentID
@@ -118,6 +167,15 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         self.textColor = textColor
         self.highlight = highlight
         self.isDone = isDone
+        self.customWidth = customWidth.map(NodeWidth.clamp)
+        self.numbering = numbering
+        self.markers = markers
+    }
+
+    /// Parsed XMind-style markers on this node.
+    public var markerList: [NodeMarker] {
+        get { NodeMarker.parse(markers) }
+        set { markers = NodeMarker.encode(newValue) }
     }
 
     /// `true` when the node is a branch card (the node + its whole subtree).

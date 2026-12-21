@@ -123,6 +123,189 @@ extension MapEdgeStyle {
     }
 }
 
+// MARK: - XMind Numbering & Markers UI
+
+extension NodeNumbering {
+    var title: String {
+        switch self {
+        case .none: "无序号"
+        case .numeric: "1. 2. 3. 数字序号"
+        case .hierarchical: "1.1 / 1.2 多级序号"
+        case .circled: "① ② ③ 圆圈序号"
+        case .alpha: "A. B. C. 字母序号"
+        case .roman: "Ⅰ. Ⅱ. Ⅲ. 罗马序号"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .none: "slash.circle"
+        case .numeric: "list.number"
+        case .hierarchical: "list.bullet.indent"
+        case .circled: "1.circle"
+        case .alpha: "a.square"
+        case .roman: "textformat.123"
+        }
+    }
+}
+
+extension NodeMarker {
+    var title: String {
+        switch self {
+        case .p1: "优先级 1"
+        case .p2: "优先级 2"
+        case .p3: "优先级 3"
+        case .p4: "优先级 4"
+        case .p5: "优先级 5"
+        case .prog0: "未开始 0%"
+        case .prog25: "进度 25%"
+        case .prog50: "进度 50%"
+        case .prog75: "进度 75%"
+        case .prog100: "已完成 100%"
+        case .star: "星标重点"
+        case .fire: "高频热点"
+        case .heart: "喜爱"
+        case .idea: "灵感"
+        case .question: "疑问"
+        case .warning: "注意"
+        case .flagRed: "红旗"
+        case .flagBlue: "蓝旗"
+        case .pin: "图钉"
+        case .book: "阅读参考"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .p1: Color(hex: 0xE5484D)
+        case .p2: Color(hex: 0xF0883E)
+        case .p3: Color(hex: 0xE2B713)
+        case .p4: Color(hex: 0x3B82F6)
+        case .p5: Color(hex: 0x8A8F98)
+        case .prog0: Color(hex: 0x8A8F98)
+        case .prog25, .prog50, .prog75: Color(hex: 0x3B82F6)
+        case .prog100: Color(hex: 0x3FA56B)
+        case .star: Color(hex: 0xF5A623)
+        case .fire: Color(hex: 0xF05D23)
+        case .heart: Color(hex: 0xE5484D)
+        case .idea: Color(hex: 0xE2B713)
+        case .question: Color(hex: 0x8B5CF6)
+        case .warning: Color(hex: 0xF0883E)
+        case .flagRed: Color(hex: 0xE5484D)
+        case .flagBlue: Color(hex: 0x3B82F6)
+        case .pin: Color(hex: 0x1FA5A5)
+        case .book: Color(hex: 0x3FA56B)
+        }
+    }
+
+    var priorityNumber: Int? {
+        switch self {
+        case .p1: 1
+        case .p2: 2
+        case .p3: 3
+        case .p4: 4
+        case .p5: 5
+        default: nil
+        }
+    }
+
+    var progressFraction: Double? {
+        switch self {
+        case .prog0: 0
+        case .prog25: 0.25
+        case .prog50: 0.50
+        case .prog75: 0.75
+        case .prog100: 1.0
+        default: nil
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .p1: "1.circle.fill"
+        case .p2: "2.circle.fill"
+        case .p3: "3.circle.fill"
+        case .p4: "4.circle.fill"
+        case .p5: "5.circle.fill"
+        case .prog0: "circle"
+        case .prog25: "chart.pie.fill"
+        case .prog50: "circle.lefthalf.filled"
+        case .prog75: "chart.pie.fill"
+        case .prog100: "checkmark.circle.fill"
+        case .star: "star.fill"
+        case .fire: "flame.fill"
+        case .heart: "heart.fill"
+        case .idea: "lightbulb.fill"
+        case .question: "questionmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .flagRed, .flagBlue: "flag.fill"
+        case .pin: "pin.fill"
+        case .book: "book.closed.fill"
+        }
+    }
+
+    static let priorities: [NodeMarker] = [.p1, .p2, .p3, .p4, .p5]
+    static let progresses: [NodeMarker] = [.prog0, .prog25, .prog50, .prog75, .prog100]
+    static let symbols: [NodeMarker] = [.star, .fire, .heart, .idea, .question, .warning, .flagRed, .flagBlue, .pin, .book]
+}
+
+/// Crisp XMind-style vector badge rendered inside Mind Map nodes, Outliner rows, and Marker pickers.
+struct NodeMarkerBadgeView: View {
+    let marker: NodeMarker
+    var size: CGFloat = 15
+
+    var body: some View {
+        if let p = marker.priorityNumber {
+            Text("\(p)")
+                .font(.system(size: size * 0.68, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(marker.color))
+        } else if let frac = marker.progressFraction {
+            ZStack {
+                Circle()
+                    .strokeBorder(marker.color, lineWidth: 1.5)
+                if frac >= 0.99 {
+                    Circle().fill(marker.color)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size * 0.52, weight: .bold))
+                        .foregroundStyle(.white)
+                } else if frac > 0 {
+                    PieSliceShape(fraction: frac)
+                        .fill(marker.color)
+                        .padding(1.5)
+                }
+            }
+            .frame(width: size, height: size)
+        } else {
+            Image(systemName: marker.systemImage)
+                .font(.system(size: size * 0.84, weight: .semibold))
+                .foregroundStyle(marker.color)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+private struct PieSliceShape: Shape {
+    let fraction: Double
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        p.move(to: center)
+        p.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(-90 + 360 * fraction),
+            clockwise: false
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
 // MARK: - Theme palettes
 
 /// Colours of one mind-map theme. Every top-level branch takes a colour from

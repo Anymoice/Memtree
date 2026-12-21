@@ -139,6 +139,20 @@ struct OutlineRowView: View {
                 bullet(node)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .top, spacing: 6) {
+                        if !node.markerList.isEmpty {
+                            HStack(spacing: 3) {
+                                ForEach(node.markerList) { m in
+                                    NodeMarkerBadgeView(marker: m, size: 15)
+                                }
+                            }
+                            .padding(.top, 4)
+                        }
+                        if let prefix = store.tree.numberPrefix(for: id), !prefix.isEmpty {
+                            Text(prefix)
+                                .font(.callout.weight(.bold).monospacedDigit())
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.top, 2)
+                        }
                         OutlineTextEditor(
                             nodeID: id, text: node.content, placeholder: "",
                             appearance: NodeAppearance(node: node),
@@ -376,7 +390,50 @@ struct NodeContextMenu: View {
         Menu {
             NodeFormatMenu(store: store, ids: [nodeID])
         } label: {
-            Label("样式", systemImage: "textformat")
+            Label("样式与宽度", systemImage: "textformat")
+        }
+        Menu {
+            NodeNumberingMenu(store: store, targetID: nodeID)
+        } label: {
+            Label("序号标注", systemImage: "list.number")
+        }
+        Menu {
+            let active = Set(node?.markerList ?? [])
+            Section("优先级") {
+                ForEach(NodeMarker.priorities) { m in
+                    Button {
+                        store.toggleMarker(m, ids: [nodeID])
+                    } label: {
+                        Label(m.title, systemImage: active.contains(m) ? "checkmark" : m.systemImage)
+                    }
+                }
+            }
+            Section("任务进度") {
+                ForEach(NodeMarker.progresses) { m in
+                    Button {
+                        store.toggleMarker(m, ids: [nodeID])
+                    } label: {
+                        Label(m.title, systemImage: active.contains(m) ? "checkmark" : m.systemImage)
+                    }
+                }
+            }
+            Section("图标与旗帜") {
+                ForEach(NodeMarker.symbols) { m in
+                    Button {
+                        store.toggleMarker(m, ids: [nodeID])
+                    } label: {
+                        Label(m.title, systemImage: active.contains(m) ? "checkmark" : m.systemImage)
+                    }
+                }
+            }
+            if !active.isEmpty {
+                Divider()
+                Button("清除全部图标", role: .destructive) {
+                    store.clearMarkers(ids: [nodeID])
+                }
+            }
+        } label: {
+            Label("图标标记", systemImage: "star.circle")
         }
         Button { store.toggleNote(nodeID) } label: { Label("编辑备注", systemImage: "note.text") }
         Divider()

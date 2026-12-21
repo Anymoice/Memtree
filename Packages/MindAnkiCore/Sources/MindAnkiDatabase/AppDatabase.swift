@@ -68,6 +68,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v4_card_organization") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV4"))
         }
+        // XMind-style annotations: custom node width, numbering, markers, relations, groups.
+        migrator.registerMigration("v5_xmind_annotations") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV5"))
+        }
         return migrator
     }
 }

@@ -16,8 +16,7 @@ public struct NodeTextStyle: OptionSet, Codable, Sendable, Hashable {
     public static let all: [NodeTextStyle] = [.bold, .italic, .underline, .strikethrough]
 }
 
-/// Named palette slot for node text colour / highlight. Names (not RGB) are
-/// stored so every theme and appearance (light / dark) can render its own tint.
+/// Named palette slot for node text colour / highlight / group / relation.
 public enum NodeColor: String, Codable, Sendable, CaseIterable, Hashable {
     case red, orange, yellow, green, teal, blue, purple, gray
 }
@@ -28,7 +27,137 @@ public enum NodeHeading {
     public static func clamp(_ level: Int) -> Int { min(max(level, range.lowerBound), range.upperBound) }
 }
 
-// MARK: - Mind map presentation (per document)
+/// Automatic sequence numbering applied by a parent node to its children (schema v5).
+public enum NodeNumbering: String, Codable, Sendable, CaseIterable, Hashable {
+    case none
+    /// `1. 2. 3.`
+    case numeric
+    /// `1.1 / 1.2 / 1.2.1`
+    case hierarchical
+    /// `① ② ③`
+    case circled
+    /// `A. B. C.`
+    case alpha
+    /// `Ⅰ. Ⅱ. Ⅲ.`
+    case roman
+
+    /// Formats a 0-based sibling index according to this numbering style.
+    public func format(index: Int) -> String {
+        let n = max(1, index + 1)
+        switch self {
+        case .none:
+            return ""
+        case .numeric:
+            return "\(n)."
+        case .hierarchical:
+            return "\(n)"
+        case .circled:
+            let circledGlyphs = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩",
+                                 "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳"]
+            return n <= circledGlyphs.count ? circledGlyphs[n - 1] : "(\(n))"
+        case .alpha:
+            var value = n
+            var chars: [Character] = []
+            while value > 0 {
+                let rem = (value - 1) % 26
+                chars.insert(Character(UnicodeScalar(65 + rem)!), at: 0)
+                value = (value - 1) / 26
+            }
+            return String(chars) + "."
+        case .roman:
+            return Self.romanNumeral(n) + "."
+        }
+    }
+
+    private static func romanNumeral(_ number: Int) -> String {
+        let pairs: [(Int, String)] = [
+            (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+            (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+            (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+        ]
+        var rem = min(max(number, 1), 3999)
+        var out = ""
+        for (v, sym) in pairs {
+            while rem >= v {
+                out += sym
+                rem -= v
+            }
+        }
+        return out
+    }
+}
+
+/// XMind-style icon / marker attached to a node (schema v5).
+public enum NodeMarker: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    // Priority (exclusive group)
+    case p1, p2, p3, p4, p5
+    // Task progress (exclusive group)
+    case prog0, prog25, prog50, prog75, prog100
+    // Symbols & flags (combinable)
+    case star, fire, heart, idea, question, warning, flagRed, flagBlue, pin, book
+
+    public var id: String { rawValue }
+
+    public enum Category: String, Sendable, CaseIterable {
+        case priority
+        case progress
+        case symbol
+    }
+
+    public var category: Category {
+        switch self {
+        case .p1, .p2, .p3, .p4, .p5: .priority
+        case .prog0, .prog25, .prog50, .prog75, .prog100: .progress
+        default: .symbol
+        }
+    }
+
+    /// Priority and progress markers replace other markers in the same category.
+    public var isExclusiveInCategory: Bool {
+        category == .priority || category == .progress
+    }
+
+    public static func parse(_ csv: String) -> [NodeMarker] {
+        guard !csv.isEmpty else { return [] }
+        var seen = Set<NodeMarker>()
+        return csv.split(separator: ",")
+            .compactMap { NodeMarker(rawValue: String($0)) }
+            .filter { seen.insert($0).inserted }
+    }
+
+    public static func encode(_ markers: [NodeMarker]) -> String {
+        markers.map(\.rawValue).joined(separator: ",")
+    }
+
+    public static func toggled(_ marker: NodeMarker, in current: [NodeMarker]) -> [NodeMarker] {
+        var result = current
+        if let idx = result.firstIndex(of: marker) {
+            result.remove(at: idx)
+            return result
+        }
+        if marker.isExclusiveInCategory {
+            result.removeAll { $0.category == marker.category }
+        }
+        // Keep priority & progress ahead of general symbols for clean visual order.
+        result.append(marker)
+        return result.sorted { a, b in
+            let rank: (Category) -> Int = {
+                switch $0 { case .priority: 0; case .progress: 1; case .symbol: 2 }
+            }
+            if rank(a.category) != rank(b.category) { return rank(a.category) < rank(b.category) }
+            return false
+        }
+    }
+}
+
+/// Permitted custom width clamp for resizable mind-map nodes.
+public enum NodeWidth {
+    public static let min = 80
+    public static let max = 640
+    public static func clamp(_ width: Int) -> Int { Swift.min(Swift.max(width, min), max) }
+}
+
+// MARK: - Mind map presentation & XMind annotations (per document)
 
 /// Overall shape of the mind map.
 public enum MapStructure: String, Codable, Sendable, CaseIterable, Hashable {
@@ -46,17 +175,63 @@ public enum MapStructure: String, Codable, Sendable, CaseIterable, Hashable {
 
 /// How parent → child connectors are drawn.
 public enum MapEdgeStyle: String, Codable, Sendable, CaseIterable, Hashable {
-    /// Smooth cubic curves.
     case curve
-    /// Orthogonal elbows with rounded corners.
     case elbow
-    /// Straight segments.
     case straight
-    /// Curves that taper from thick (near the root) to thin.
     case tapered
 }
 
-/// Built-in colour themes for the mind map. Palettes are defined by the app.
+/// Built-in colour themes for the mind map.
 public enum MapTheme: String, Codable, Sendable, CaseIterable, Hashable {
     case mist, meadow, ink, amber, dusk, sakura
+}
+
+/// Cross-branch curved arrow reference between any two nodes (XMind Relationship).
+public struct MindMapRelation: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var fromNodeID: RowID
+    public var toNodeID: RowID
+    public var label: String
+    public var color: NodeColor
+    /// Perpendicular arc factor (default `0.26`).
+    public var curvature: Double
+
+    public init(
+        id: String = UUID().uuidString,
+        fromNodeID: RowID,
+        toNodeID: RowID,
+        label: String = "",
+        color: NodeColor = .orange,
+        curvature: Double = 0.26
+    ) {
+        self.id = id
+        self.fromNodeID = fromNodeID
+        self.toNodeID = toNodeID
+        self.label = label
+        self.color = color
+        self.curvature = curvature
+    }
+}
+
+/// Rounded boundary callout grouping one or more nodes/subtrees (XMind Boundary).
+public struct MindMapGroup: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var nodeIDs: [RowID]
+    public var includeSubtrees: Bool
+    public var title: String
+    public var color: NodeColor
+
+    public init(
+        id: String = UUID().uuidString,
+        nodeIDs: [RowID],
+        includeSubtrees: Bool = true,
+        title: String = "",
+        color: NodeColor = .blue
+    ) {
+        self.id = id
+        self.nodeIDs = nodeIDs
+        self.includeSubtrees = includeSubtrees
+        self.title = title
+        self.color = color
+    }
 }

@@ -20,7 +20,7 @@ struct MemtreeApp: App {
                 #endif
         }
         #if os(macOS)
-        .defaultSize(width: 1260, height: 820)
+        .defaultSize(width: 1280, height: 820)
         .windowToolbarStyle(.unified)
         #endif
         .commands { MemtreeCommands(model: model) }
@@ -34,11 +34,15 @@ struct MemtreeApp: App {
         #endif
     }
 
-    /// `.apkg` opened from Finder / Files / share sheet.
+    /// `.apkg` or mind-map files (`.xmind`, `.opml`, `.mm`, `.md`) opened from Finder / Files / Share Sheet.
     private func open(_ url: URL) {
-        guard ["apkg", "colpkg"].contains(url.pathExtension.lowercased()) else { return }
+        let ext = url.pathExtension.lowercased()
         model.bootstrap()
-        Task { await model.transfer.importFile(url) }
+        if ["apkg", "colpkg"].contains(ext) {
+            Task { await model.transfer.importFile(url) }
+        } else if MindMapImporter.supportedExtensions.contains(ext) {
+            Task { await model.transfer.importMindMapFile(url) }
+        }
     }
 }
 
@@ -50,7 +54,11 @@ struct MemtreeCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("新建思维导图") { model.createDocument() }
                 .keyboardShortcut("n")
-            Button("导入 Anki 牌组…") { model.transfer.beginImport(into: nil) }
+            Button("导入思维导图 / AI 结构识别…") {
+                model.transfer.beginMindMapImport(targetDocument: model.selectedDocumentID)
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option])
+            Button("导入 Anki 牌组 (.apkg)…") { model.transfer.beginImport(into: nil) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             Button("导出当前文档为 .apkg…") {
                 if let id = model.selectedDocumentID { model.transfer.beginExport(documentIDs: [id]) }

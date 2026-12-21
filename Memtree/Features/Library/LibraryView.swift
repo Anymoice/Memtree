@@ -38,9 +38,86 @@ extension AppModel {
     }
 }
 
-/// Recursive folder/document tree for the macOS / iPad sidebar under the 思维导图 tab.
-struct LibrarySidebarSection: View {
+/// Shared "+" menu for creating a mind map, folder, importing XMind/OPML/AI structures, or Anki `.apkg`.
+struct NewAndImportMenu: View {
     @Environment(AppModel.self) private var app
+    let folderID: RowID?
+    @Binding var prompt: NamePrompt?
+
+    var body: some View {
+        Menu {
+            Button {
+                app.createDocument(in: folderID)
+            } label: {
+                Label("新建思维导图", systemImage: "doc.badge.plus")
+            }
+            Button {
+                prompt = NamePrompt(kind: .newFolder(parent: folderID), text: "")
+            } label: {
+                Label("新建文件夹", systemImage: "folder.badge.plus")
+            }
+            Divider()
+            Button {
+                app.transfer.beginMindMapImport(intoFolder: folderID)
+            } label: {
+                Label("导入思维导图 / AI 结构识别…", systemImage: "sparkles.rectangle.stack")
+            }
+            Button {
+                app.transfer.beginImport(into: folderID)
+            } label: {
+                Label("导入 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.down")
+            }
+        } label: {
+            Image(systemName: "plus.circle.fill")
+                .symbolRenderingMode(.hierarchical)
+                .font(.title3)
+        }
+    }
+}
+
+struct FolderContextMenuItems: View {
+    @Environment(AppModel.self) private var app
+    let folder: Folder
+    @Binding var prompt: NamePrompt?
+    @Binding var deleteTarget: LibraryDeleteTarget?
+
+    var body: some View {
+        Button("新建思维导图") { prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "") }
+        Button("新建子文件夹") { prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "") }
+        Button("导入思维导图 / AI 结构到此文件夹…") { app.transfer.beginMindMapImport(intoFolder: folder.id) }
+        Button("导入 .apkg 到此文件夹…") { app.transfer.beginImport(into: folder.id) }
+        Button("导出为 .apkg…") {
+            app.transfer.beginExport(documentIDs: app.library.documents.filter { $0.folderID == folder.id }.compactMap(\.id))
+        }
+        Divider()
+        Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
+        Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
+    }
+}
+
+struct DocumentContextMenuItems: View {
+    @Environment(AppModel.self) private var app
+    let doc: Document
+    @Binding var prompt: NamePrompt?
+    @Binding var deleteTarget: LibraryDeleteTarget?
+
+    var body: some View {
+        Button("复习此导图卡片") { app.startReview(.daily(documentID: doc.id)) }
+        Button("导出为 .apkg…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
+        Menu("移动到") {
+            Button("根目录") { app.perform { try app.outline.moveDocument(doc.id!, toFolder: nil) } }
+            ForEach(app.library.folders) { f in
+                Button(f.name) { app.perform { try app.outline.moveDocument(doc.id!, toFolder: f.id) } }
+            }
+        }
+        Divider()
+        Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
+        Button("删除", role: .destructive) { deleteTarget = .document(doc) }
+    }
+}
+
+/// Recursive folder/document tree for the iPad split sidebar.
+struct LibrarySidebarSection: View {
     @Binding var prompt: NamePrompt?
     @Binding var deleteTarget: LibraryDeleteTarget?
 
@@ -75,25 +152,51 @@ struct FolderContents: View {
 
     var body: some View {
         ForEach(app.folders(in: parentID)) { folder in
-            DisclosureGroup {
-                FolderContents(parentID: folder.id, prompt: $prompt, deleteTarget: $deleteTarget)
-            } label: {
-                Label(folder.name, systemImage: "folder")
-                    .badge(folderDue(folder.id!))
-                    .contextMenu { folderMenu(folder) }
-                    .dropDestination(for: DraggedDocument.self) { items, _ in
-                        for item in items { app.perform { try app.outline.moveDocument(item.id, toFolder: folder.id) } }
-                        return true
-                    }
-            }
+            SplitSidebarFolderRow(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
         }
         ForEach(app.documents(in: parentID)) { doc in
             NavigationLink(value: doc.id!) {
                 Label(doc.title, systemImage: "point.3.connected.trianglepath.dotted")
                     .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
             }
-            .contextMenu { documentMenu(doc) }
+            .contextMenu {
+                DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
+            }
             .draggable(DraggedDocument(id: doc.id!))
+        }
+    }
+}
+
+private struct SplitSidebarFolderRow: View {
+    @Environment(AppModel.self) private var app
+    let folder: Folder
+    @Binding var prompt: NamePrompt?
+    @Binding var deleteTarget: LibraryDeleteTarget?
+    @State private var isExpanded = true
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            FolderContents(parentID: folder.id, prompt: $prompt, deleteTarget: $deleteTarget)
+        } label: {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                Label(folder.name, systemImage: isExpanded ? "folder.fill" : "folder")
+                    .symbolRenderingMode(.hierarchical)
+                    .badge(folderDue(folder.id!))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                FolderContextMenuItems(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+            }
+            .dropDestination(for: DraggedDocument.self) { items, _ in
+                for item in items { app.perform { try app.outline.moveDocument(item.id, toFolder: folder.id) } }
+                return true
+            }
         }
     }
 
@@ -109,34 +212,6 @@ struct FolderContents: View {
         return app.library.documents.filter { $0.folderID.map(ids.contains) == true }
             .reduce(0) { $0 + (app.library.counts[$1.id!]?.dueTotal ?? 0) }
     }
-
-    @ViewBuilder
-    private func folderMenu(_ folder: Folder) -> some View {
-        Button("新建思维导图") { prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "") }
-        Button("新建子文件夹") { prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "") }
-        Button("导入 .apkg 到此文件夹…") { app.transfer.beginImport(into: folder.id) }
-        Button("导出为 .apkg…") {
-            app.transfer.beginExport(documentIDs: app.library.documents.filter { $0.folderID == folder.id }.compactMap(\.id))
-        }
-        Divider()
-        Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
-        Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
-    }
-
-    @ViewBuilder
-    private func documentMenu(_ doc: Document) -> some View {
-        Button("复习此导图卡片") { app.startReview(.daily(documentID: doc.id)) }
-        Button("导出为 .apkg…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
-        Menu("移动到") {
-            Button("根目录") { app.perform { try app.outline.moveDocument(doc.id!, toFolder: nil) } }
-            ForEach(app.library.folders) { f in
-                Button(f.name) { app.perform { try app.outline.moveDocument(doc.id!, toFolder: f.id) } }
-            }
-        }
-        Divider()
-        Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
-        Button("删除", role: .destructive) { deleteTarget = .document(doc) }
-    }
 }
 
 struct DraggedDocument: Codable, Transferable {
@@ -146,7 +221,6 @@ struct DraggedDocument: Codable, Transferable {
     }
 }
 
-/// Modifiers attaching the name prompt + delete confirmation.
 struct LibraryDialogs: ViewModifier {
     @Environment(AppModel.self) private var app
     @Binding var prompt: NamePrompt?
@@ -180,10 +254,13 @@ struct LibraryDialogs: ViewModifier {
     }
 }
 
-/// Compact (iPhone) root of the 思维导图 tab: Apple native inset-grouped folder & document browser.
+/// Folder & document browser used as the root of the iPhone 思维导图 tab and macOS Mind Map overview.
+/// Uses homogeneous `MindMapRoute` links on iOS so subfolder drill-down and document back navigation are 100% reliable.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
     var folderID: RowID? = nil
+    var folderTitle: String? = nil
     @State private var query = ""
     @State private var hits: [SearchHit] = []
     @State private var prompt: NamePrompt?
@@ -197,114 +274,167 @@ struct LibraryView: View {
                         Text("没有匹配的节点").foregroundStyle(.secondary)
                     }
                     ForEach(hits) { hit in
-                        NavigationLink(value: hit.documentID) {
+                        Button {
+                            app.open(hit.documentID, revealing: hit.nodeID)
+                        } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(ClozeRenderer.plainText(hit.content)).lineLimit(2)
                                 Text(hit.documentTitle).font(.caption).foregroundStyle(.secondary)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .simultaneousGesture(TapGesture().onEnded {
-                            app.pendingReveal = (hit.documentID, hit.nodeID)
-                        })
+                        .buttonStyle(.plain)
                     }
                 }
             } else {
+                #if os(macOS)
+                if folderID != nil {
+                    Section {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label("返回上一级文件夹", systemImage: "chevron.backward")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                #endif
+
+                // Quick creation & AI import banner (works both at root and inside subfolders)
+                Section {
+                    HStack(spacing: 10) {
+                        Button {
+                            app.createDocument(in: folderID)
+                        } label: {
+                            Label("新建导图", systemImage: "plus.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            app.transfer.beginMindMapImport(intoFolder: folderID)
+                        } label: {
+                            Label("导入 / AI 建图", systemImage: "sparkles")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+                }
+
                 let folders = app.folders(in: folderID)
                 let docs = app.documents(in: folderID)
                 if !folders.isEmpty {
                     Section("文件夹") {
                         ForEach(folders) { folder in
-                            NavigationLink {
-                                LibraryView(folderID: folder.id).navigationTitle(folder.name)
-                            } label: {
-                                Label(folder.name, systemImage: "folder.fill")
-                                    .symbolRenderingMode(.hierarchical)
-                            }
-                            .swipeActions {
-                                Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
-                                Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
-                            }
+                            folderRow(folder)
+                                .swipeActions {
+                                    Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
+                                    Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
+                                }
+                                .contextMenu {
+                                    FolderContextMenuItems(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+                                }
                         }
                     }
                 }
-                Section(folders.isEmpty ? "全部文档" : "文档") {
+                Section(folders.isEmpty ? "全部思维导图" : "思维导图") {
                     if docs.isEmpty && folders.isEmpty {
                         ContentUnavailableView {
                             Label("暂无思维导图", systemImage: "point.3.connected.trianglepath.dotted")
                         } description: {
-                            Text("轻点右上角「+」新建思维导图或导入 Anki 牌组。")
+                            Text("可新建空白导图，或导入 XMind / OPML / Markdown 及粘贴 AI 内容生成导图。")
                         }
                     }
                     ForEach(docs) { doc in
-                        let c = app.library.counts[doc.id!] ?? DeckCounts()
-                        NavigationLink(value: doc.id!) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "point.3.connected.trianglepath.dotted")
-                                    .font(.title3)
-                                    .foregroundStyle(Color.accentColor)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(doc.title)
-                                        .font(.body.weight(.medium))
-                                        .lineLimit(1)
-                                    Text(c.total > 0 ? "\(c.total) 张卡片 · \(doc.mapTheme.title)" : "\(doc.mapStructure.title) · \(doc.mapTheme.title)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                CountBadge(count: c.dueTotal)
+                        documentRow(doc)
+                            .swipeActions {
+                                Button("删除", role: .destructive) { deleteTarget = .document(doc) }
+                                Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
                             }
-                            .padding(.vertical, 2)
-                        }
-                        .swipeActions {
-                            Button("删除", role: .destructive) { deleteTarget = .document(doc) }
-                            Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
-                        }
-                        .contextMenu {
-                            Button("复习此导图卡片") { app.startReview(.daily(documentID: doc.id)) }
-                            Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
-                            Button("导出为 .apkg…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
-                            Divider()
-                            Button("删除", role: .destructive) { deleteTarget = .document(doc) }
-                        }
+                            .contextMenu {
+                                DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
+                            }
                     }
                 }
             }
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.visible, for: .tabBar)
+        #else
+        .listStyle(.inset)
         #endif
-        .navigationTitle(folderID == nil ? "思维导图" : "")
+        .navigationTitle(folderTitle ?? "思维导图")
         .searchable(text: $query, prompt: "搜索节点内容或 #标签")
         .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button {
-                        app.createDocument(in: folderID)
-                    } label: {
-                        Label("新建思维导图", systemImage: "doc.badge.plus")
-                    }
-                    Button {
-                        prompt = NamePrompt(kind: .newFolder(parent: folderID), text: "")
-                    } label: {
-                        Label("新建文件夹", systemImage: "folder.badge.plus")
-                    }
-                    Divider()
-                    Button {
-                        app.transfer.beginImport(into: folderID)
-                    } label: {
-                        Label("导入 Anki 牌组 (.apkg)", systemImage: "square.and.arrow.down")
-                    }
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.title3)
-                } primaryAction: {
-                    app.createDocument(in: folderID)
-                }
+                NewAndImportMenu(folderID: folderID, prompt: $prompt)
             }
         }
         .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
+    }
+
+    @ViewBuilder
+    private func folderRow(_ folder: Folder) -> some View {
+        #if os(iOS)
+        NavigationLink(value: MindMapRoute.folder(id: folder.id!, title: folder.name)) {
+            Label(folder.name, systemImage: "folder.fill")
+                .symbolRenderingMode(.hierarchical)
+        }
+        #else
+        NavigationLink {
+            LibraryView(folderID: folder.id, folderTitle: folder.name)
+        } label: {
+            Label(folder.name, systemImage: "folder.fill")
+                .symbolRenderingMode(.hierarchical)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func documentRow(_ doc: Document) -> some View {
+        let c = app.library.counts[doc.id!] ?? DeckCounts()
+        let rowContent = HStack(spacing: 12) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(doc.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(c.total > 0 ? "\(c.total) 张卡片 · \(doc.mapTheme.title)" : "\(doc.mapStructure.title) · \(doc.mapTheme.title)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            CountBadge(count: c.dueTotal)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+
+        #if os(iOS)
+        NavigationLink(value: MindMapRoute.document(doc.id!)) {
+            rowContent
+        }
+        #else
+        Button {
+            app.open(doc.id!)
+        } label: {
+            rowContent
+        }
+        .buttonStyle(.plain)
+        #endif
     }
 }

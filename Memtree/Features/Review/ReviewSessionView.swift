@@ -87,7 +87,7 @@ struct ReviewSessionView: View {
                     .keyboardShortcut("s", modifiers: [])
                     .help(card.isStarred ? "取消收藏 (S)" : "收藏卡片 (S)")
 
-                    // 2. 分类旗标 (Category Flag)
+                    // 2. 分类旗标 (Multi-color Category Flag)
                     Menu {
                         FlagPickerMenuContent(selected: card.flag) { flag in
                             session.setFlag(flag)
@@ -95,16 +95,24 @@ struct ReviewSessionView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: card.flag == .none ? "flag" : "flag.fill")
+                                .foregroundStyle(card.flag == .none ? .secondary : card.flag.color)
                             if card.flag != .none {
                                 Text(app.preferences.flagName(card.flag))
-                                    .font(.caption.weight(.medium))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(card.flag.color)
                             }
                         }
-                        .foregroundStyle(card.flag == .none ? .secondary : card.flag.color)
+                        .padding(.horizontal, card.flag == .none ? 4 : 9)
+                        .padding(.vertical, 4)
+                        .background {
+                            if card.flag != .none {
+                                Capsule().fill(card.flag.color.opacity(0.15))
+                            }
+                        }
                     }
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("设置分类旗标")
+                    .help("设置多色分类旗标")
 
                     // 3. 熟悉（不需要再后续安排复习）
                     Button {
@@ -284,8 +292,7 @@ struct ReviewSessionView: View {
                             root: session.contextRoot,
                             rootTitle: session.contextRoot.flatMap { tree[$0].map { ClozeRenderer.plainText($0.content) } } ?? session.documentTitle,
                             selected: card.nodeID,
-                            highlight: session.lineage,
-                            editText: .constant("")
+                            highlight: session.lineage
                         )
                         .scaleEffect(0.8, anchor: .topLeading)
                     }
@@ -351,10 +358,10 @@ struct ReviewSessionView: View {
     private var editSheet: some View {
         NavigationStack {
             Form {
-                Section("节点内容（支持 {{c1::挖空}} 与 #标签）") {
+                Section("节点正文（支持 {{c1::挖空}} 与 #标签）") {
                     TextField("内容", text: $editContent, axis: .vertical).lineLimit(2...8)
                 }
-                Section("备注") {
+                Section("节点备注（在导图及卡片中与正文区分显示）") {
                     TextField("备注", text: $editNote, axis: .vertical).lineLimit(2...10)
                 }
                 Section {
@@ -386,6 +393,7 @@ struct ReviewSessionView: View {
 }
 
 /// Shared menu items for picking one of the 7 coloured category flags (or clearing).
+/// Uses non-template `flag.swatchImage` so UIMenu / NSMenu displays real vivid colours.
 struct FlagPickerMenuContent: View {
     @Environment(AppModel.self) private var app
     let selected: CardFlag
@@ -398,7 +406,7 @@ struct FlagPickerMenuContent: View {
             if selected == .none {
                 Label("无旗标", systemImage: "checkmark")
             } else {
-                Label("无旗标", systemImage: "flag.slash")
+                Label("清除旗标", systemImage: "flag.slash")
             }
         }
         Divider()
@@ -407,24 +415,30 @@ struct FlagPickerMenuContent: View {
                 onSelect(flag)
             } label: {
                 let title = "\(app.preferences.flagName(flag))（\(flag.colorName)）"
-                if selected == flag {
-                    Label(title, systemImage: "checkmark")
-                } else {
-                    Label(title, systemImage: "flag.fill")
+                Label {
+                    Text(selected == flag ? "✓ \(title)" : title)
+                } icon: {
+                    flag.swatchImage
                 }
             }
         }
     }
 }
 
-/// Question / answer rendering for Q&A, Branch, and Cloze cards.
+/// Question / answer rendering for Q&A, Branch, and Cloze cards, visually
+/// separating primary topic body text (`正文`) from supplementary notes (`备注`).
 struct CardFace: View {
     let projection: CardProjection
     let revealed: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            front
+            VStack(alignment: .leading, spacing: 8) {
+                Text("正文")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                front
+            }
             if revealed {
                 Divider()
                 back.transition(.opacity.combined(with: .move(edge: .top)))
@@ -444,9 +458,13 @@ struct CardFace: View {
     private var front: some View {
         switch projection.cardType {
         case .cloze:
-            ClozeText(source: projection.source, activeIndex: projection.clozeIndex,
-                      side: revealed ? .back : .front, font: .title3)
-                .lineSpacing(6)
+            ClozeText(
+                source: projection.source,
+                activeIndex: projection.clozeIndex,
+                side: revealed ? .back : .front,
+                font: .title3
+            )
+            .lineSpacing(6)
         case .qaNote, .qaChildren:
             RichLine(text: ClozeRenderer.plainText(projection.source), font: .title3.weight(.semibold))
                 .lineSpacing(5)
@@ -457,44 +475,49 @@ struct CardFace: View {
     private var back: some View {
         switch projection.cardType {
         case .cloze:
-            if let note = projection.note {
-                noteView(note)
+            if let note = projection.note, !note.isEmpty {
+                NoteCalloutBox(note: note)
+            } else {
+                Text("已揭晓挖空答案")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         case .qaNote:
-            if let note = projection.note {
-                RichLine(text: note, font: .body).lineSpacing(5)
+            if let note = projection.note, !note.isEmpty {
+                NoteCalloutBox(note: note)
             } else {
-                Text("（备注为空——按 E 编辑补充答案）").foregroundStyle(.secondary)
+                Text("（备注为空——按 E 编辑补充备注答案）")
+                    .foregroundStyle(.secondary)
             }
         case .qaChildren:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                if let note = projection.note, !note.isEmpty {
+                    NoteCalloutBox(note: note)
+                }
+                if !projection.branch.isEmpty {
+                    Text("下属分支")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, projection.note == nil ? 0 : 2)
+                }
                 ForEach(Array(projection.branch.enumerated()), id: \.offset) { _, item in
                     BranchLine(item: item)
                 }
                 if projection.branchTruncated {
                     Text("…（分支过长，仅显示前 \(CardProjection.maxBranchItems) 行）")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                if projection.branch.isEmpty {
-                    Text("（该分支下还没有内容）").foregroundStyle(.secondary)
+                if projection.branch.isEmpty && (projection.note ?? "").isEmpty {
+                    Text("（该分支下还没有内容）")
+                        .foregroundStyle(.secondary)
                 }
-                if let note = projection.note { noteView(note) }
             }
         }
     }
-
-    private func noteView(_ note: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "note.text").foregroundStyle(.secondary)
-            RichLine(text: note, font: .callout).foregroundStyle(.secondary)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
 }
 
-/// One line of a branch card's answer, indented by depth with a guide rail.
+/// One line of a branch card's answer, indented by depth with a guide rail and distinct note callout.
 struct BranchLine: View {
     let item: BranchItem
 
@@ -510,7 +533,8 @@ struct BranchLine: View {
             }
             Group {
                 if item.isDone {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
                         .font(.system(size: item.depth == 0 ? 13 : 11))
                 } else {
                     Circle()
@@ -520,12 +544,12 @@ struct BranchLine: View {
             }
             .frame(width: 14)
             .padding(.trailing, 8)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 RichLine(text: item.text, font: item.depth == 0 ? .body.weight(.medium) : .callout)
                     .strikethrough(item.isDone)
                     .foregroundStyle(item.isDone ? .secondary : .primary)
-                if let note = item.note {
-                    RichLine(text: note, font: .caption).foregroundStyle(.secondary)
+                if let note = item.note, !note.isEmpty {
+                    NoteCalloutBox(note: note, compact: true)
                 }
             }
         }

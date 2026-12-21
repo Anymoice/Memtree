@@ -173,8 +173,14 @@ struct CardsView: View {
                     Divider()
                     ForEach(CardFlag.palette, id: \.self) { flag in
                         let c = summary.byFlag[flag] ?? 0
-                        Button("\(app.preferences.flagName(flag))（\(c)）") {
+                        Button {
                             app.startReview(.flagged(flag), updatesSchedule: cramUpdatesSchedule)
+                        } label: {
+                            Label {
+                                Text("\(app.preferences.flagName(flag))（\(c)）")
+                            } icon: {
+                                flag.swatchImage
+                            }
                         }
                         .disabled(c == 0)
                     }
@@ -549,14 +555,26 @@ private struct CardBrowserRowView: View {
     var body: some View {
         let card = row.card
         let grade = card.effectiveGrade
+        let trimmedNote = row.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
+            if card.flag != .none {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(card.flag.color)
+                    .frame(width: 4)
+                    .padding(.vertical, 3)
+            }
+
             Button(action: onOpenInMap) {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(ClozeRenderer.plainText(row.content).isEmpty ? "（空白节点）" : ClozeRenderer.plainText(row.content))
-                        .font(.body)
+                        .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
+
+                    if !trimmedNote.isEmpty {
+                        NoteCalloutBox(note: trimmedNote, compact: true)
+                    }
 
                     HStack(spacing: 6) {
                         Pill(text: grade.title, tint: grade.tint)
@@ -572,8 +590,11 @@ private struct CardBrowserRowView: View {
                             Text("新卡")
                         }
                         if card.flag != .none {
-                            Label(app.preferences.flagName(card.flag), systemImage: "flag.fill")
-                                .foregroundStyle(card.flag.color)
+                            Pill(
+                                text: app.preferences.flagName(card.flag),
+                                systemImage: "flag.fill",
+                                tint: card.flag.color
+                            )
                         }
                         Spacer(minLength: 4)
                         Text(row.documentTitle)
@@ -585,6 +606,20 @@ private struct CardBrowserRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            // Quick inline multi-color flag menu button
+            Menu {
+                FlagPickerMenuContent(selected: card.flag, onSelect: onSetFlag)
+            } label: {
+                Image(systemName: card.flag == .none ? "flag" : "flag.fill")
+                    .foregroundStyle(card.flag == .none ? Color.secondary.opacity(0.4) : card.flag.color)
+                    .font(.subheadline)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .help("设置分类旗标")
 
             // Quick inline star button
             Button(action: onToggleStar) {

@@ -1,10 +1,15 @@
 import MindAnkiCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
-/// Apple Human Interface Guidelines design tokens and shared UI components.
+/// Apple Human Interface Guidelines & iOS Liquid Glass design tokens.
 enum Theme {
-    static let corner: CGFloat = 12
-    static let cardCorner: CGFloat = 18
+    static let corner: CGFloat = 14
+    static let cardCorner: CGFloat = 20
     static let clozeOrange = Color.orange
 
     static var windowBackground: Color {
@@ -30,34 +35,52 @@ enum Theme {
         Color(uiColor: .secondarySystemGroupedBackground)
         #endif
     }
-
-    static var tertiaryGroupedBackground: Color {
-        #if os(macOS)
-        Color(nsColor: .underPageBackgroundColor)
-        #else
-        Color(uiColor: .tertiarySystemGroupedBackground)
-        #endif
-    }
 }
 
-/// Apple Freeform / Maps style floating glass container.
-struct GlassBarModifier: ViewModifier {
-    var cornerRadius: CGFloat = 22
+/// iOS Liquid Glass / macOS vibrancy floating capsule surface:
+/// refractive `.ultraThinMaterial`, directional specular rim highlight, and soft depth shadow.
+struct LiquidGlassModifier: ViewModifier {
+    var cornerRadius: CGFloat = 24
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        let topRim = colorScheme == .dark ? Color.white.opacity(0.28) : Color.white.opacity(0.72)
+        let bottomRim = colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.08)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
         content
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            )
-            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22),
+                                Color.white.opacity(0.01),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [topRim, bottomRim],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.85
+                )
+            }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 16, y: 6)
     }
 }
 
 extension View {
-    func appleGlassBar(cornerRadius: CGFloat = 22) -> some View {
-        modifier(GlassBarModifier(cornerRadius: cornerRadius))
+    func appleGlassBar(cornerRadius: CGFloat = 24) -> some View {
+        modifier(LiquidGlassModifier(cornerRadius: cornerRadius))
     }
 }
 
@@ -134,14 +157,55 @@ extension CardFlag {
     var color: Color {
         switch self {
         case .none: .secondary
-        case .red: .red
-        case .orange: .orange
-        case .green: .green
-        case .blue: .blue
-        case .pink: .pink
-        case .teal: .teal
-        case .purple: .purple
+        case .red: Color(red: 0.92, green: 0.26, blue: 0.24)
+        case .orange: Color(red: 0.96, green: 0.54, blue: 0.14)
+        case .green: Color(red: 0.20, green: 0.74, blue: 0.36)
+        case .blue: Color(red: 0.18, green: 0.52, blue: 0.96)
+        case .pink: Color(red: 0.93, green: 0.33, blue: 0.62)
+        case .teal: Color(red: 0.14, green: 0.70, blue: 0.74)
+        case .purple: Color(red: 0.58, green: 0.36, blue: 0.92)
         }
+    }
+
+    private var rgbComponents: (CGFloat, CGFloat, CGFloat) {
+        switch self {
+        case .none: (0.55, 0.55, 0.58)
+        case .red: (0.92, 0.26, 0.24)
+        case .orange: (0.96, 0.54, 0.14)
+        case .green: (0.20, 0.74, 0.36)
+        case .blue: (0.18, 0.52, 0.96)
+        case .pink: (0.93, 0.33, 0.62)
+        case .teal: (0.14, 0.70, 0.74)
+        case .purple: (0.58, 0.36, 0.92)
+        }
+    }
+
+    /// Non-template (`alwaysOriginal`) coloured flag swatch image so native UIMenu / NSMenu
+    /// renders each flag in its distinct vivid colour instead of monochrome template tint.
+    @MainActor
+    var swatchImage: Image {
+        if let cached = FlagSwatchCache.images[self] { return cached }
+        let (r, g, b) = rgbComponents
+        #if os(macOS)
+        let size = NSSize(width: 14, height: 14)
+        let nsImage = NSImage(size: size, flipped: false) { rect in
+            NSColor(srgbRed: r, green: g, blue: b, alpha: 1).setFill()
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            circle.fill()
+            return true
+        }
+        nsImage.isTemplate = false
+        let img = Image(nsImage: nsImage)
+        #else
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14))
+        let uiImage = renderer.image { ctx in
+            UIColor(red: r, green: g, blue: b, alpha: 1).setFill()
+            ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 12, height: 12))
+        }.withRenderingMode(.alwaysOriginal)
+        let img = Image(uiImage: uiImage)
+        #endif
+        FlagSwatchCache.images[self] = img
+        return img
     }
 
     var colorName: String {
@@ -169,6 +233,11 @@ extension CardFlag {
         case .purple: "待查"
         }
     }
+}
+
+@MainActor
+private enum FlagSwatchCache {
+    static var images: [CardFlag: Image] = [:]
 }
 
 extension Rating {
@@ -206,7 +275,7 @@ struct Pill: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 2.5)
         .foregroundStyle(tint)
-        .background(tint.opacity(0.12), in: Capsule())
+        .background(tint.opacity(0.13), in: Capsule())
     }
 }
 
@@ -223,6 +292,37 @@ struct CountBadge: View {
                 .foregroundStyle(.white)
                 .background(tint, in: Capsule())
         }
+    }
+}
+
+/// Distinct note callout box used in Cards browser and Review sessions to
+/// visually separate supplementary notes from primary node body text.
+struct NoteCalloutBox: View {
+    var note: String
+    var compact = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.orange.opacity(0.75))
+                .frame(width: 3)
+
+            VStack(alignment: .leading, spacing: 3) {
+                if !compact {
+                    Label("备注", systemImage: "note.text")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
+                RichLine(text: note, font: compact ? .caption : .callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(compact ? 2 : nil)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.vertical, compact ? 5 : 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: compact ? 8 : 11, style: .continuous))
     }
 }
 

@@ -20,7 +20,7 @@ struct ApkgFile: FileDocument {
     }
 }
 
-/// Drives Anki `.apkg` import / export: pickers, background work, user-facing report.
+/// Drives Anki `.apkg` import / export AND multi-format Mind Map / AI structure import.
 @MainActor
 @Observable
 final class TransferController {
@@ -32,21 +32,104 @@ final class TransferController {
         return types
     }
 
+    /// Content types allowed by the Mind Map file picker (`.xmind`, `.opml`, `.mm`, `.md`, `.txt`, `.json`, `.xml`).
+    /// Includes `.data` so iOS Files never greys out `.xmind` / `.opml` / `.mm` when no 3rd-party app registered them.
+    nonisolated static var mindMapImportTypes: [UTType] {
+        var types: [UTType] = [.plainText, .json, .xml, .data]
+        for ext in ["xmind", "opml", "mm", "md", "markdown"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) {
+                types.append(t)
+            }
+        }
+        return types
+    }
+
     weak var app: AppModel?
 
     var isPickingImport = false
+    var isPickingMindMapFile = false
+    var isShowingMindMapImportSheet = false
     var isPickingExport = false
+
+    /// Optional context when opening Mind Map / AI import from inside a folder or open document.
+    private(set) var importFolderID: RowID?
+    private(set) var targetDocumentID: RowID?
+    private(set) var targetParentNodeID: RowID?
+
     private(set) var exportDocument: ApkgFile?
     private(set) var exportFilename = "Memtree.apkg"
-    /// Non-nil while an import / export is running.
     private(set) var progressMessage: String?
 
     var importOptions = ApkgImportOptions()
     var exportOptions = ApkgExportOptions()
 
-    private var importFolderID: RowID?
+    // MARK: Mind Map & AI Import
 
-    // MARK: Import
+    func beginMindMapImport(intoFolder folderID: RowID? = nil, targetDocument: RowID? = nil, targetParentNode: RowID? = nil) {
+        importFolderID = folderID
+        targetDocumentID = targetDocument
+        targetParentNodeID = targetParentNode
+        isShowingMindMapImportSheet = true
+    }
+
+    func pickMindMapFiles(intoFolder folderID: RowID? = nil) {
+        importFolderID = folderID
+        isPickingMindMapFile = true
+    }
+
+    func handleMindMapFileSelection(_ result: Result<[URL], any Error>) {
+        switch result {
+        case .success(let urls):
+            Task {
+                for url in urls {
+                    await importMindMapFile(url, into: importFolderID)
+                }
+            }
+        case .failure(let error):
+            if (error as? CocoaError)?.code != .userCancelled { app?.show(error) }
+        }
+    }
+
+    func importMindMapFile(_ url: URL, into folderID: RowID? = nil) async {
+        guard let app, let database = app.database else { return }
+        let ext = url.pathExtension.lowercased()
+        if ["apkg", "colpkg"].contains(ext) {
+            await importFile(url, into: folderID)
+            return
+        }
+        progressMessage = "正在解析 \(url.lastPathComponent)…"
+        defer { progressMessage = nil }
+
+        let limit = app.preferences.defaultDailyNewLimit
+        let structure = app.preferences.defaultMapStructure
+        let theme = app.preferences.defaultMapTheme
+        let edge = app.preferences.defaultMapEdge
+
+        do {
+            let docs = try await Task.detached(priority: .userInitiated) {
+                let local = try Self.copyToTemporary(url)
+                defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
+                let maps = try MindMapImporter.parseFile(at: local)
+                return try MindMapImporter(database: database).importDocuments(
+                    maps,
+                    into: folderID,
+                    dailyNewLimit: limit,
+                    mapStructure: structure,
+                    mapTheme: theme,
+                    mapEdge: edge
+                )
+            }.value
+            isShowingMindMapImportSheet = false
+            if let first = docs.first?.id {
+                app.open(first)
+            }
+            app.info("已成功导入 \(docs.count) 份思维导图")
+        } catch {
+            app.banner = .init(message: "导图导入失败：\(Self.describe(error))", isError: true)
+        }
+    }
+
+    // MARK: Anki .apkg Import
 
     func beginImport(into folderID: RowID?) {
         importFolderID = folderID
@@ -62,7 +145,6 @@ final class TransferController {
         }
     }
 
-    /// Imports a package from any URL (picker result, Finder "Open With", share sheet).
     func importFile(_ url: URL, into folderID: RowID? = nil) async {
         guard let app, let database = app.database else { return }
         progressMessage = "正在导入 \(url.lastPathComponent)…"
@@ -86,7 +168,6 @@ final class TransferController {
         }
     }
 
-    /// Copies a (possibly security-scoped) file into a private temp folder.
     nonisolated static func copyToTemporary(_ url: URL) throws -> URL {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }

@@ -1,13 +1,14 @@
 import MindAnkiCore
 import SwiftUI
 
-/// Open mind-map / outline document workspace with Apple Freeform-style
-/// floating top-left & top-right glass controls and a floating view-mode tab pill.
+/// Open mind-map / outline document workspace with iOS Liquid Glass floating
+/// top-left & top-right controls and a reliable, full-hit-target view-mode switcher.
 struct DocumentView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: DocumentStore
     var showsBackButton = false
+    var onBack: (() -> Void)? = nil
     var onToggleSidebar: (() -> Void)? = nil
 
     @State private var isRenaming = false
@@ -33,18 +34,26 @@ struct DocumentView: View {
     var body: some View {
         Group {
             if store.document == nil && store.isLoaded {
-                ContentUnavailableView("此文档已被删除", systemImage: "doc.questionmark")
+                VStack(spacing: 16) {
+                    ContentUnavailableView("此文档已被删除", systemImage: "doc.questionmark")
+                    if showsBackButton {
+                        Button("返回文档列表") { performBack() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
             } else {
                 ZStack(alignment: .top) {
                     workspaceContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     floatingTopBar
+                        .zIndex(20)
                 }
             }
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .alert("重命名导图", isPresented: $isRenaming) {
@@ -60,6 +69,14 @@ struct DocumentView: View {
         }
     }
 
+    private func performBack() {
+        if let onBack {
+            onBack()
+        } else {
+            dismiss()
+        }
+    }
+
     // MARK: - Main Content
 
     @ViewBuilder
@@ -69,61 +86,56 @@ struct DocumentView: View {
             MindMapView(store: store)
         case .outline:
             OutlinerView(store: store)
-                .safeAreaInset(edge: .top) { Color.clear.frame(height: 54) }
+                .safeAreaInset(edge: .top) { Color.clear.frame(height: 58) }
         case .split:
             HSplitViewCompat {
                 OutlinerView(store: store)
-                    .safeAreaInset(edge: .top) { Color.clear.frame(height: 54) }
+                    .safeAreaInset(edge: .top) { Color.clear.frame(height: 58) }
             } trailing: {
                 MindMapView(store: store)
             }
         }
     }
 
-    // MARK: - Apple Freeform-style Floating Top Controls
+    // MARK: - Liquid Glass Floating Top Controls (non-overlapping hit targets)
 
     private var floatingTopBar: some View {
-        ZStack {
-            if allowsSplit {
-                appleFloatingViewTab
-            }
-
-            HStack(alignment: .center, spacing: 8) {
-                topLeftCapsule
-                if !allowsSplit {
-                    appleFloatingViewTab
-                }
-                Spacer(minLength: 8)
-                topRightCapsule
-            }
+        HStack(alignment: .center, spacing: 6) {
+            topLeftCapsule
+            Spacer(minLength: 4)
+            appleFloatingViewTab
+            Spacer(minLength: 4)
+            topRightCapsule
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 
-    /// Top-left Apple glass capsule: Back / Sidebar + Document menu.
+    /// Top-left Liquid Glass controls: dedicated Back / Sidebar pill + separate Document Title menu pill.
     private var topLeftCapsule: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             if showsBackButton {
                 Button {
-                    dismiss()
+                    performBack()
                 } label: {
                     Image(systemName: "chevron.backward")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 38, height: 36)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .appleGlassBar(cornerRadius: 18)
                 .help("返回导图列表")
             } else if let onToggleSidebar {
                 #if os(iOS)
                 Button(action: onToggleSidebar) {
                     Image(systemName: "sidebar.left")
-                        .font(.body)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 38, height: 36)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .appleGlassBar(cornerRadius: 18)
                 .help("切换文档侧边栏")
                 #endif
             }
@@ -134,6 +146,15 @@ struct DocumentView: View {
                     isRenaming = true
                 } label: {
                     Label("重命名…", systemImage: "pencil")
+                }
+
+                Button {
+                    app.transfer.beginMindMapImport(
+                        targetDocument: store.documentID,
+                        targetParentNode: store.focusedNodeID ?? store.hoisted
+                    )
+                } label: {
+                    Label("导入导图 / AI 结构到此处…", systemImage: "sparkles.rectangle.stack")
                 }
 
                 if store.hoisted != nil {
@@ -180,67 +201,68 @@ struct DocumentView: View {
                     Label("导出 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
                 }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text(store.title.isEmpty ? "未命名导图" : store.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                        .frame(maxWidth: allowsSplit ? 180 : 120, alignment: .leading)
+                        .frame(maxWidth: allowsSplit ? 160 : 78, alignment: .leading)
                     Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.leading, showsBackButton ? 2 : 10)
-                .padding(.trailing, 10)
+                .padding(.horizontal, 11)
                 .frame(height: 36)
+                .contentShape(Capsule())
             }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
+            .appleGlassBar(cornerRadius: 18)
         }
-        .padding(.horizontal, 4)
-        .appleGlassBar(cornerRadius: 20)
     }
 
-    /// Apple-designed floating segmented view switcher (`导图` / `大纲` / `分屏`).
+    /// Apple Liquid Glass segmented view switcher (`导图` / `大纲` / `分屏`).
+    /// Full capsule hit-shapes guarantee 100% reliable touch switching on iOS & iPadOS.
     private var appleFloatingViewTab: some View {
         let modes = DocumentViewMode.allCases.filter { $0 != .split || allowsSplit }
         return HStack(spacing: 2) {
             ForEach(modes) { mode in
                 let active = effectiveMode == mode
                 Button {
-                    withAnimation(.spring(duration: 0.25)) {
+                    withAnimation(.spring(duration: 0.24)) {
                         store.viewMode = mode
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: mode.systemImage)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(mode.title)
                             .font(.caption.weight(.semibold))
-                        if allowsSplit || active {
-                            Text(mode.title)
-                                .font(.caption.weight(.semibold))
-                        }
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
+                    .padding(.horizontal, allowsSplit ? 11 : 9)
+                    .frame(minHeight: 30)
                     .foregroundStyle(active ? Color.primary : Color.secondary)
                     .background {
                         if active {
                             Capsule()
-                                .fill(Theme.windowBackground)
-                                .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                                .fill(Theme.windowBackground.opacity(0.92))
+                                .shadow(color: .black.opacity(0.10), radius: 4, y: 1)
                                 .matchedGeometryEffect(id: "activeViewModePill", in: tabAnimation)
                         }
                     }
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
-        .appleGlassBar(cornerRadius: 18)
+        .fixedSize()
+        .padding(3)
+        .appleGlassBar(cornerRadius: 19)
     }
 
-    /// Top-right Apple glass capsule: Appearance, Memory Heatmap, Review, Canvas View controls.
+    /// Top-right Liquid Glass capsule: Appearance, Heatmap, Review, and Zoom/Fit.
     private var topRightCapsule: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             if effectiveMode != .outline {
                 Menu {
                     MapAppearanceMenu(store: store)
@@ -264,48 +286,56 @@ struct DocumentView: View {
             }
             .help("记忆掌握度热力图")
 
-            Menu {
-                Button {
-                    store.reviewDocument()
-                } label: {
-                    Label("复习今日到期卡片", systemImage: "play.fill")
-                }
-                Button {
-                    app.startReview(.document(store.documentID), updatesSchedule: false)
-                } label: {
-                    Label("突击本文档全部卡片", systemImage: "bolt")
-                }
+            Button {
+                store.reviewDocument()
             } label: {
                 topIconButton("play.circle.fill", tint: .accentColor)
-            } primaryAction: {
-                store.reviewDocument()
             }
-            .menuIndicator(.hidden)
+            .contextMenu {
+                Button("复习今日到期卡片") { store.reviewDocument() }
+                Button("突击本文档全部卡片") { app.startReview(.document(store.documentID), updatesSchedule: false) }
+            }
             .help("复习本文档卡片")
 
             if effectiveMode != .outline {
                 Menu {
                     Button {
-                        store.centerRootToken = UUID()
+                        store.zoomByToken = 1.25
+                        store.zoomTrigger = UUID()
                     } label: {
-                        Label("回到中心主题", systemImage: "scope")
+                        Label("放大画布", systemImage: "plus.magnifyingglass")
+                    }
+                    Button {
+                        store.zoomByToken = 0.8
+                        store.zoomTrigger = UUID()
+                    } label: {
+                        Label("缩小画布", systemImage: "minus.magnifyingglass")
+                    }
+                    Button {
+                        store.zoomByToken = 0
+                        store.zoomTrigger = UUID()
+                    } label: {
+                        Label("重置为 100%", systemImage: "1.magnifyingglass")
                     }
                     Button {
                         store.fitViewportToken = UUID()
                     } label: {
-                        Label("适应窗口大小", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
+                        Label("适应屏幕大小", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                     }
-                    Divider()
-                    ExpandLevelMenu(store: store)
+                    Button {
+                        store.centerRootToken = UUID()
+                    } label: {
+                        Label("回到中心主题", systemImage: "scope")
+                    }
                 } label: {
-                    topIconButton("viewfinder")
+                    topIconButton("plus.magnifyingglass")
                 }
                 .menuIndicator(.hidden)
-                .help("视野与层级定位")
+                .help("缩放与视野定位")
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .frame(height: 36)
         .appleGlassBar(cornerRadius: 20)
     }
@@ -315,8 +345,8 @@ struct DocumentView: View {
             .symbolRenderingMode(.hierarchical)
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(tint)
-            .frame(width: 32, height: 32)
-            .contentShape(Circle())
+            .frame(width: allowsSplit ? 32 : 29, height: 34)
+            .contentShape(Rectangle())
     }
 }
 
@@ -328,7 +358,7 @@ struct HSplitViewCompat<Leading: View, Trailing: View>: View {
     var body: some View {
         #if os(macOS)
         HSplitView {
-            leading.frame(minWidth: 320)
+            leading.frame(minWidth: 300)
             trailing.frame(minWidth: 360)
         }
         #else

@@ -297,7 +297,8 @@ public struct SyncRepository: Sendable {
                 SELECT d.*, f.sync_id AS folder_sync_id FROM documents d
                 LEFT JOIN folders f ON f.id = d.folder_id WHERE d.sync_id = ?
                 """
-            text = ["title", "folder_sync_id", "map_structure", "map_theme", "map_edge"]; ints = ["daily_new_limit"]; doubles = ["sort_order"]
+            text = ["title", "folder_sync_id", "map_structure", "map_theme", "map_edge", "map_relations_json", "map_groups_json"]
+            ints = ["daily_new_limit"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .node:
             sql = """
@@ -305,8 +306,8 @@ public struct SyncRepository: Sendable {
                 JOIN documents d ON d.id = n.document_id
                 LEFT JOIN outline_nodes p ON p.id = n.parent_id WHERE n.sync_id = ?
                 """
-            text = ["document_sync_id", "parent_sync_id", "content", "note", "qa_card_mode", "text_color", "highlight"]
-            ints = ["is_collapsed", "heading", "text_style", "is_done"]; doubles = ["sort_order"]
+            text = ["document_sync_id", "parent_sync_id", "content", "note", "qa_card_mode", "text_color", "highlight", "numbering", "markers"]
+            ints = ["is_collapsed", "heading", "text_style", "is_done", "custom_width"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .card:
             sql = """
@@ -518,6 +519,8 @@ public struct SyncRepository: Sendable {
         let structure = r["map_structure"].textValue.flatMap(MapStructure.init(rawValue:)) ?? .balanced
         let theme = r["map_theme"].textValue.flatMap(MapTheme.init(rawValue:)) ?? .mist
         let edge = r["map_edge"].textValue.flatMap(MapEdgeStyle.init(rawValue:)) ?? .curve
+        let relationsJson = r["map_relations_json"].textValue ?? "[]"
+        let groupsJson = r["map_groups_json"].textValue ?? "[]"
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
 
@@ -528,16 +531,18 @@ public struct SyncRepository: Sendable {
             }
             try db.execute(sql: """
                 UPDATE documents SET folder_id = ?, title = ?, sort_order = ?, daily_new_limit = ?,
-                       created_at = ?, updated_at = ?, map_structure = ?, map_theme = ?, map_edge = ? WHERE id = ?
+                       created_at = ?, updated_at = ?, map_structure = ?, map_theme = ?, map_edge = ?,
+                       map_relations_json = ?, map_groups_json = ? WHERE id = ?
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt,
-                                 structure.rawValue, theme.rawValue, edge.rawValue, local["id"] as RowID])
+                                 structure.rawValue, theme.rawValue, edge.rawValue,
+                                 relationsJson, groupsJson, local["id"] as RowID])
         } else {
             try db.execute(sql: """
                 INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, sync_id,
-                                       map_structure, map_theme, map_edge)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       map_structure, map_theme, map_edge, map_relations_json, map_groups_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, r.syncID,
-                                 structure.rawValue, theme.rawValue, edge.rawValue])
+                                 structure.rawValue, theme.rawValue, edge.rawValue, relationsJson, groupsJson])
         }
         return .applied
     }
@@ -557,12 +562,15 @@ public struct SyncRepository: Sendable {
         let sortOrder = r["sort_order"].doubleValue ?? 0
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
-        // Formatting (absent from pre-v3 peers → plain).
+        // Formatting (absent from pre-v3 / pre-v5 peers → defaults).
         let heading = NodeHeading.clamp(Int(r["heading"].intValue ?? 0))
         let textStyle = NodeTextStyle(rawValue: Int(r["text_style"].intValue ?? 0)).intersection([.bold, .italic, .underline, .strikethrough])
         let textColor = r["text_color"].textValue.flatMap(NodeColor.init(rawValue:))?.rawValue
         let highlight = r["highlight"].textValue.flatMap(NodeColor.init(rawValue:))?.rawValue
         let isDone = (r["is_done"].intValue ?? 0) != 0
+        let customWidth = r["custom_width"].intValue.map { NodeWidth.clamp(Int($0)) }
+        let numbering = (r["numbering"].textValue.flatMap(NodeNumbering.init(rawValue:)) ?? .none).rawValue
+        let markers = NodeMarker.encode(NodeMarker.parse(r["markers"].textValue ?? ""))
 
         let nodeID: RowID
         if let local = try Row.fetchOne(db, sql: "SELECT id, parent_id, updated_at FROM outline_nodes WHERE sync_id = ?", arguments: [r.syncID]) {
@@ -576,17 +584,21 @@ public struct SyncRepository: Sendable {
             try db.execute(sql: """
                 UPDATE outline_nodes SET document_id = ?, parent_id = ?, sort_order = ?, content = ?, note = ?,
                        is_collapsed = ?, qa_card_mode = ?, created_at = ?, updated_at = ?,
-                       heading = ?, text_style = ?, text_color = ?, highlight = ?, is_done = ? WHERE id = ?
+                       heading = ?, text_style = ?, text_color = ?, highlight = ?, is_done = ?,
+                       custom_width = ?, numbering = ?, markers = ? WHERE id = ?
                 """, arguments: [documentID, parentID, sortOrder, content, note, collapsed, modeRaw, createdAt, updatedAt,
-                                 heading, textStyle.rawValue, textColor, highlight, isDone, nodeID])
+                                 heading, textStyle.rawValue, textColor, highlight, isDone,
+                                 customWidth, numbering, markers, nodeID])
         } else {
             try db.execute(sql: """
                 INSERT INTO outline_nodes (document_id, parent_id, sort_order, content, note, is_collapsed,
                                            qa_card_mode, created_at, updated_at, sync_id,
-                                           heading, text_style, text_color, highlight, is_done)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                           heading, text_style, text_color, highlight, is_done,
+                                           custom_width, numbering, markers)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [documentID, parent.rowID, sortOrder, content, note, collapsed, modeRaw, createdAt, updatedAt, r.syncID,
-                                 heading, textStyle.rawValue, textColor, highlight, isDone])
+                                 heading, textStyle.rawValue, textColor, highlight, isDone,
+                                 customWidth, numbering, markers])
             nodeID = db.lastInsertedRowID
         }
         // Keep the card projection and #tag index consistent with the new text.

@@ -128,6 +128,24 @@ public struct OutlineTree: Sendable, Hashable {
         if includeSelf { ids.append(id) }
         return ids.compactMap { nodes[$0].map { ClozeRenderer.plainText($0.content) } }
     }
+
+    /// Automatic sequence prefix (`1.`, `1.2`, `①`, `A.`, `Ⅰ.`) for `id`, or `nil` when unnumbered.
+    public func numberPrefix(for id: RowID) -> String? {
+        guard let node = nodes[id], node.numbering != .none else { return nil }
+        let sibs = siblings(of: id)
+        let idx = sibs.firstIndex(of: id) ?? 0
+        if node.numbering == .hierarchical {
+            let chain = ancestors(of: id) + [id]
+            // Start from the highest numbered ancestor down to `id`.
+            let firstNumbered = chain.firstIndex { nodes[$0]?.numbering != NodeNumbering.none } ?? (chain.count - 1)
+            let parts = chain[firstNumbered...].map { cid -> String in
+                let s = siblings(of: cid)
+                return "\((s.firstIndex(of: cid) ?? 0) + 1)"
+            }
+            return parts.count == 1 ? "\(parts[0])." : parts.joined(separator: ".")
+        }
+        return node.numbering.format(index: idx)
+    }
 }
 
 // MARK: - Card projection

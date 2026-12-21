@@ -70,6 +70,8 @@ final class DocumentStore {
     var exportPNGToken: UUID?
     var centerRootToken: UUID?
     var fitViewportToken: UUID?
+    var zoomByToken: CGFloat = 1
+    var zoomTrigger: UUID?
 
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -320,11 +322,64 @@ final class DocumentStore {
         app.perform { try repo.clearFormatting(ids) }
     }
 
-    // MARK: Map presentation
+    func setCustomWidth(_ width: Int?, ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        guard !ids.isEmpty else { return }
+        app.perform { try repo.setCustomWidth(ids, width) }
+    }
+
+    enum NumberingScope {
+        /// Number the target node and all its siblings (`1. 2. 3.`).
+        case siblings
+        /// Number the direct children (or full subtree for `.hierarchical`) under `parent` (`nil` = top level).
+        case children
+    }
+
+    func applyNumbering(_ numbering: NodeNumbering, target: RowID?, scope: NumberingScope) {
+        let ids: [RowID]
+        switch scope {
+        case .siblings:
+            guard let target else {
+                ids = tree.children(of: hoisted)
+                break
+            }
+            let sibs = tree.siblings(of: target)
+            if numbering == .hierarchical {
+                ids = sibs.flatMap { tree.subtree(of: $0) }
+            } else {
+                ids = sibs
+            }
+        case .children:
+            let kids = tree.children(of: target)
+            if numbering == .hierarchical {
+                ids = kids.flatMap { tree.subtree(of: $0) }
+            } else {
+                ids = kids
+            }
+        }
+        guard !ids.isEmpty else { return }
+        app.perform { try repo.setNumbering(ids, numbering) }
+    }
+
+    func toggleMarker(_ marker: NodeMarker, ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        guard !ids.isEmpty else { return }
+        app.perform { try repo.toggleMarker(ids, marker) }
+    }
+
+    func clearMarkers(ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        guard !ids.isEmpty else { return }
+        app.perform { try repo.clearMarkers(ids) }
+    }
+
+    // MARK: Map presentation & XMind annotations
 
     var mapStructure: MapStructure { document?.mapStructure ?? .balanced }
     var mapTheme: MapTheme { document?.mapTheme ?? .mist }
     var mapEdge: MapEdgeStyle { document?.mapEdge ?? .curve }
+    var mapRelations: [MindMapRelation] { document?.mapRelations ?? [] }
+    var mapGroups: [MindMapGroup] { document?.mapGroups ?? [] }
 
     func setMapStructure(_ structure: MapStructure) {
         app.perform { try repo.setMapPresentation(documentID, structure: structure) }
@@ -336,6 +391,22 @@ final class DocumentStore {
 
     func setMapEdge(_ edge: MapEdgeStyle) {
         app.perform { try repo.setMapPresentation(documentID, edge: edge) }
+    }
+
+    func upsertRelation(_ relation: MindMapRelation) {
+        app.perform { try repo.upsertRelation(documentID, relation) }
+    }
+
+    func deleteRelation(id: String) {
+        app.perform { try repo.deleteRelation(documentID, id: id) }
+    }
+
+    func upsertGroup(_ group: MindMapGroup) {
+        app.perform { try repo.upsertGroup(documentID, group) }
+    }
+
+    func deleteGroup(id: String) {
+        app.perform { try repo.deleteGroup(documentID, id: id) }
     }
 
     /// Shows exactly `level` levels below the current root (hoisted node or document).
