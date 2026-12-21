@@ -43,8 +43,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_UISupportsDocumentBrowser[sdk=iphone*]: NO
-        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphone*]: NO  # .apkg files are copied in, never edited in place (iOS only; macOS rejects NO)
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES  # required YES on macOS; importer uses security-scoped access and copies data in
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
