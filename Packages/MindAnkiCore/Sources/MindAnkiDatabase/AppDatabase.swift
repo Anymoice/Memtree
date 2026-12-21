@@ -1,0 +1,104 @@
+import Foundation
+import GRDB
+
+/// Owner of the SQLite connection(s) and the schema migrator.
+///
+/// - Production: a `DatabasePool` (WAL mode → concurrent reads during writes,
+///   so the review UI never blocks while the outline autosaves).
+/// - Tests / previews: an in-memory `DatabaseQueue`.
+public final class AppDatabase: Sendable {
+    public let writer: any DatabaseWriter
+
+    public var reader: any DatabaseReader { writer }
+
+    /// Wraps an existing connection and migrates it to the latest schema.
+    public init(_ writer: any DatabaseWriter) throws {
+        self.writer = writer
+        try Self.migrator.migrate(writer)
+    }
+
+    // MARK: Factories
+
+    /// Opens (creating if needed) the on-disk database in Application Support.
+    public static func openShared(fileManager: FileManager = .default) throws -> AppDatabase {
+        let directory = try AppPaths.databaseDirectory(fileManager: fileManager)
+        let url = directory.appendingPathComponent("MindAnki.sqlite")
+        let pool = try DatabasePool(path: url.path, configuration: makeConfiguration())
+        return try AppDatabase(pool)
+    }
+
+    /// Opens a database at an explicit path (used by tooling and integration tests).
+    public static func open(at url: URL) throws -> AppDatabase {
+        try AppDatabase(DatabasePool(path: url.path, configuration: makeConfiguration()))
+    }
+
+    /// Empty in-memory database with the full schema.
+    public static func inMemory() throws -> AppDatabase {
+        try AppDatabase(DatabaseQueue(configuration: makeConfiguration()))
+    }
+
+    public static func makeConfiguration() -> Configuration {
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        config.label = "MindAnki"
+        config.prepareDatabase { db in
+            // WAL is set automatically by DatabasePool; NORMAL is durable enough under WAL.
+            try db.execute(sql: "PRAGMA synchronous = NORMAL")
+        }
+        return config
+    }
+
+    // MARK: Migrations
+
+    /// Ordered list of schema migrations. Never edit a shipped migration — append new ones.
+    public static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1_initial_schema") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV1"))
+        }
+        return migrator
+    }
+}
+
+/// Loads bundled `.sql` resources.
+enum SchemaResource {
+    struct MissingResource: Error, CustomStringConvertible {
+        let name: String
+        var description: String { "Missing bundled SQL resource \(name).sql" }
+    }
+
+    static func sql(named name: String) throws -> String {
+        guard let url = Bundle.module.url(forResource: name, withExtension: "sql") else {
+            throw MissingResource(name: name)
+        }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+}
+
+/// Sandbox locations used by the app.
+public enum AppPaths {
+    public static func applicationSupport(fileManager: FileManager = .default) throws -> URL {
+        let base = try fileManager.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let dir = base.appendingPathComponent("MindAnki", isDirectory: true)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    public static func databaseDirectory(fileManager: FileManager = .default) throws -> URL {
+        let dir = try applicationSupport(fileManager: fileManager).appendingPathComponent("Database", isDirectory: true)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Media files imported from `.apkg` packages (referenced by filename in node text).
+    public static func mediaDirectory(fileManager: FileManager = .default) throws -> URL {
+        let dir = try applicationSupport(fileManager: fileManager).appendingPathComponent("Media", isDirectory: true)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+}

@@ -1,0 +1,231 @@
+import Foundation
+
+// Plain value types mirroring the SQLite tables 1:1.
+// Property names are camelCase; the persistence layer maps them to snake_case
+// columns, and stores every `Date` as REAL unix seconds.
+
+/// `folders` — hierarchical container for documents.
+public struct Folder: Codable, Sendable, Hashable, Identifiable {
+    public var id: RowID?
+    public var parentID: RowID?
+    public var name: String
+    public var sortOrder: Double
+    public var createdAt: Date
+
+    public init(id: RowID? = nil, parentID: RowID? = nil, name: String, sortOrder: Double = 0, createdAt: Date = .now) {
+        self.id = id
+        self.parentID = parentID
+        self.name = name
+        self.sortOrder = sortOrder
+        self.createdAt = createdAt
+    }
+}
+
+/// `documents` — one outline (and simultaneously one deck).
+public struct Document: Codable, Sendable, Hashable, Identifiable {
+    public static let defaultDailyNewLimit = 20
+
+    public var id: RowID?
+    public var folderID: RowID?
+    public var title: String
+    public var sortOrder: Double
+    public var dailyNewLimit: Int
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: RowID? = nil,
+        folderID: RowID? = nil,
+        title: String,
+        sortOrder: Double = 0,
+        dailyNewLimit: Int = Document.defaultDailyNewLimit,
+        createdAt: Date = .now,
+        updatedAt: Date = .now
+    ) {
+        self.id = id
+        self.folderID = folderID
+        self.title = title
+        self.sortOrder = sortOrder
+        self.dailyNewLimit = dailyNewLimit
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+/// `outline_nodes` — the single source of truth for both outline and mind map.
+public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
+    public var id: RowID?
+    public var documentID: RowID
+    /// `nil` for top-level nodes of a document.
+    public var parentID: RowID?
+    /// Fractional index: inserting between two siblings never renumbers others.
+    public var sortOrder: Double
+    /// Main text. Supports light Markdown, `{{cN::answer::hint}}` clozes and `#tags`.
+    public var content: String
+    public var note: String?
+    public var isCollapsed: Bool
+    public var qaCardMode: QACardMode
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: RowID? = nil,
+        documentID: RowID,
+        parentID: RowID? = nil,
+        sortOrder: Double,
+        content: String = "",
+        note: String? = nil,
+        isCollapsed: Bool = false,
+        qaCardMode: QACardMode = .none,
+        createdAt: Date = .now,
+        updatedAt: Date = .now
+    ) {
+        self.id = id
+        self.documentID = documentID
+        self.parentID = parentID
+        self.sortOrder = sortOrder
+        self.content = content
+        self.note = note
+        self.isCollapsed = isCollapsed
+        self.qaCardMode = qaCardMode
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    /// `true` when the note contains visible text.
+    public var hasNote: Bool {
+        guard let note else { return false }
+        return !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// `flashcards` — scheduling entity. Contains *no* text: front/back are
+/// projected at render time from the referenced `OutlineNode`.
+public struct Flashcard: Codable, Sendable, Hashable, Identifiable {
+    public var id: RowID?
+    public var documentID: RowID
+    public var nodeID: RowID
+    public var cardType: CardType
+    /// `0` for Q&A cards, `N >= 1` for `{{cN::…}}` clozes.
+    public var clozeIndex: Int
+    public var isSuspended: Bool
+
+    // FSRS memory state
+    public var state: CardState
+    public var dueAt: Date
+    public var stability: Double
+    public var difficulty: Double
+    public var elapsedDays: Int
+    public var scheduledDays: Int
+    /// Index into the (re)learning step list for short-term scheduling.
+    public var learningSteps: Int
+    public var reps: Int
+    public var lapses: Int
+    public var lastReviewAt: Date?
+    public var createdAt: Date
+
+    public init(
+        id: RowID? = nil,
+        documentID: RowID,
+        nodeID: RowID,
+        cardType: CardType,
+        clozeIndex: Int,
+        isSuspended: Bool = false,
+        state: CardState = .new,
+        dueAt: Date = .now,
+        stability: Double = 0,
+        difficulty: Double = 0,
+        elapsedDays: Int = 0,
+        scheduledDays: Int = 0,
+        learningSteps: Int = 0,
+        reps: Int = 0,
+        lapses: Int = 0,
+        lastReviewAt: Date? = nil,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.documentID = documentID
+        self.nodeID = nodeID
+        self.cardType = cardType
+        self.clozeIndex = clozeIndex
+        self.isSuspended = isSuspended
+        self.state = state
+        self.dueAt = dueAt
+        self.stability = stability
+        self.difficulty = difficulty
+        self.elapsedDays = elapsedDays
+        self.scheduledDays = scheduledDays
+        self.learningSteps = learningSteps
+        self.reps = reps
+        self.lapses = lapses
+        self.lastReviewAt = lastReviewAt
+        self.createdAt = createdAt
+    }
+}
+
+/// `review_logs` — append-only review history (feeds statistics & FSRS optimisation).
+public struct ReviewLog: Codable, Sendable, Hashable, Identifiable {
+    public var id: RowID?
+    /// Becomes `nil` if the card is later deleted, so statistics keep their history.
+    public var cardID: RowID?
+    public var rating: Rating
+    public var stateBefore: CardState
+    public var stabilityBefore: Double
+    public var difficultyBefore: Double
+    public var elapsedDays: Int
+    public var scheduledDays: Int
+    public var reviewDurationMs: Int
+    public var reviewedAt: Date
+
+    public init(
+        id: RowID? = nil,
+        cardID: RowID?,
+        rating: Rating,
+        stateBefore: CardState,
+        stabilityBefore: Double,
+        difficultyBefore: Double,
+        elapsedDays: Int,
+        scheduledDays: Int,
+        reviewDurationMs: Int,
+        reviewedAt: Date = .now
+    ) {
+        self.id = id
+        self.cardID = cardID
+        self.rating = rating
+        self.stateBefore = stateBefore
+        self.stabilityBefore = stabilityBefore
+        self.difficultyBefore = difficultyBefore
+        self.elapsedDays = elapsedDays
+        self.scheduledDays = scheduledDays
+        self.reviewDurationMs = reviewDurationMs
+        self.reviewedAt = reviewedAt
+    }
+}
+
+/// `node_tags` — denormalised `#tag` index extracted from `content`/`note`.
+public struct NodeTag: Codable, Sendable, Hashable {
+    public var nodeID: RowID
+    public var tag: String
+
+    public init(nodeID: RowID, tag: String) {
+        self.nodeID = nodeID
+        self.tag = tag
+    }
+}
+
+/// `media_assets` — files copied into the sandbox media directory (e.g. from `.apkg`).
+public struct MediaAsset: Codable, Sendable, Hashable, Identifiable {
+    public var id: RowID?
+    public var filename: String
+    public var sha1: String
+    public var byteSize: Int
+    public var createdAt: Date
+
+    public init(id: RowID? = nil, filename: String, sha1: String, byteSize: Int, createdAt: Date = .now) {
+        self.id = id
+        self.filename = filename
+        self.sha1 = sha1
+        self.byteSize = byteSize
+        self.createdAt = createdAt
+    }
+}
