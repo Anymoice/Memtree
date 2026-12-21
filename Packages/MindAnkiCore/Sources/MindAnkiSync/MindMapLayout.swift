@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import MindAnkiModels
 
 /// Tidy horizontal tree layout for the mind map (root on the left, branches
