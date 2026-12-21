@@ -64,6 +64,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v3_mindmap_styles") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV3"))
         }
+        // Card organisation & 3-tier grading: star, category flags, familiar, last_grade.
+        migrator.registerMigration("v4_card_organization") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV4"))
+        }
         return migrator
     }
 }

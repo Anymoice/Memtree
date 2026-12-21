@@ -8,14 +8,20 @@ import MindAnkiSync
 public enum ReviewScope: Sendable, Hashable, Codable {
     /// Daily FSRS queue (due + daily new limit). `nil` = every document.
     case daily(documentID: RowID?)
-    /// Every card of a document (cram).
+    /// Every active card of a document (cram).
     case document(RowID)
-    /// Every card under a node, the node included (mind-map branch review).
+    /// Every active card under a node, the node included (mind-map branch review).
     case subtree(RowID)
-    /// Every card on nodes carrying `#tag`.
+    /// Every active card on nodes carrying `#tag`.
     case tag(String)
     /// Mistake book: `lapses >= 2`.
     case mistakes
+    /// Starred / favourite cards.
+    case starred
+    /// Cards carrying a category flag (`nil` = any non-zero flag).
+    case flagged(CardFlag?)
+    /// Cards in one 3-tier difficulty bucket (`困难` / `一般` / `简单`).
+    case grade(CardGrade)
 
     public var isDaily: Bool { if case .daily = self { true } else { false } }
 }
@@ -25,13 +31,15 @@ public struct DeckCounts: Sendable, Hashable {
     public var newAvailable: Int
     public var learning: Int
     public var review: Int
+    public var familiar: Int
     public var total: Int
     public var dueTotal: Int { newAvailable + learning + review }
 
-    public init(newAvailable: Int = 0, learning: Int = 0, review: Int = 0, total: Int = 0) {
+    public init(newAvailable: Int = 0, learning: Int = 0, review: Int = 0, familiar: Int = 0, total: Int = 0) {
         self.newAvailable = newAvailable
         self.learning = learning
         self.review = review
+        self.familiar = familiar
         self.total = total
     }
 }
@@ -40,7 +48,7 @@ public struct DeckCounts: Sendable, Hashable {
 public enum MasteryLevel: Int, Sendable, Hashable, Comparable, CaseIterable {
     /// No cards on the node.
     case noCards = 0
-    /// Stable, not due.
+    /// Stable, not due (or marked permanently familiar).
     case mastered = 1
     /// New, never studied.
     case fresh = 2
@@ -52,10 +60,15 @@ public enum MasteryLevel: Int, Sendable, Hashable, Comparable, CaseIterable {
     public static func < (l: MasteryLevel, r: MasteryLevel) -> Bool { l.rawValue < r.rawValue }
 }
 
-/// Snapshot needed to undo one review.
+/// Snapshot needed to undo one review or familiar action.
 public struct ReviewUndo: Sendable, Hashable {
     public var before: Flashcard
     public var logID: RowID?
+
+    public init(before: Flashcard, logID: RowID? = nil) {
+        self.before = before
+        self.logID = logID
+    }
 }
 
 /// Day boundary (Anki-style rollover hour, default 4 am local time).
@@ -90,6 +103,20 @@ public struct ReviewRepository: Sendable {
         self.studyDay = studyDay
     }
 
+    /// SQL expression matching `Flashcard.effectiveGrade`.
+    public static func gradePredicate(for grade: CardGrade, alias a: String = "c") -> String {
+        let hardCond = "(\(a).lapses >= 2 OR \(a).difficulty >= 6.8)"
+        let easyCond = "((\(a).state = 'review' AND \(a).scheduled_days >= 21 AND \(a).difficulty > 0 AND \(a).difficulty <= 4.5) OR \(a).is_familiar = 1)"
+        switch grade {
+        case .hard:
+            return "(\(a).last_grade = 'hard' OR (\(a).last_grade IS NULL AND \(hardCond)))"
+        case .easy:
+            return "(\(a).last_grade = 'easy' OR (\(a).last_grade IS NULL AND NOT \(hardCond) AND \(easyCond)))"
+        case .normal:
+            return "(\(a).last_grade = 'normal' OR (\(a).last_grade IS NULL AND NOT \(hardCond) AND NOT \(easyCond)))"
+        }
+    }
+
     // MARK: Counts
 
     /// Counters for every document (missing documents have no cards).
@@ -102,11 +129,12 @@ public struct ReviewRepository: Sendable {
         let dayEnd = studyDay.end(of: now).timeIntervalSince1970
         let rows = try Row.fetchAll(db, sql: """
             SELECT d.id AS doc, d.daily_new_limit AS lim,
-              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0 AND c.state = 'new') AS new_count,
-              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0 AND c.is_familiar = 0 AND c.state = 'new') AS new_count,
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0 AND c.is_familiar = 0
                     AND c.state IN ('learning','relearning') AND c.due_at <= ?) AS lrn,
-              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0 AND c.is_familiar = 0
                     AND c.state = 'review' AND c.due_at < ?) AS rev,
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_familiar = 1) AS fam,
               (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id) AS total,
               (SELECT COUNT(DISTINCT l.card_id) FROM review_logs l JOIN flashcards c ON c.id = l.card_id
                     WHERE c.document_id = d.id AND l.state_before = 'new' AND l.reviewed_at >= ?) AS introduced
@@ -121,6 +149,7 @@ public struct ReviewRepository: Sendable {
                 newAvailable: max(0, min(newCount, limit - introduced)),
                 learning: row["lrn"],
                 review: row["rev"],
+                familiar: row["fam"],
                 total: row["total"]
             )
         }
@@ -130,9 +159,7 @@ public struct ReviewRepository: Sendable {
     // MARK: Queue
 
     /// Ordered card IDs for a session.
-    /// - Daily: due learning cards → due reviews (oldest first) → new cards
-    ///   (per-document limit minus cards already introduced today, in outline order).
-    /// - Cram scopes: every unsuspended card in scope, most urgent first.
+    /// Cards marked `is_familiar = 1` are never scheduled for review.
     public func queue(_ scope: ReviewScope, now: Date = .now) throws -> [Flashcard] {
         try database.reader.read { db in try queue(db, scope, now: now) }
     }
@@ -143,11 +170,11 @@ public struct ReviewRepository: Sendable {
             let counts = try Self.deckCounts(db, now: now, studyDay: studyDay, learnAhead: learnAhead)
             let docFilter = documentID.map { "AND document_id = \($0)" } ?? ""
             let learning = try Flashcard.fetchAll(db, sql: """
-                SELECT * FROM flashcards WHERE is_suspended = 0 AND state IN ('learning','relearning')
+                SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state IN ('learning','relearning')
                 AND due_at <= ? \(docFilter) ORDER BY due_at
                 """, arguments: [now.timeIntervalSince1970 + learnAhead])
             let reviews = try Flashcard.fetchAll(db, sql: """
-                SELECT * FROM flashcards WHERE is_suspended = 0 AND state = 'review'
+                SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review'
                 AND due_at < ? \(docFilter) ORDER BY due_at
                 """, arguments: [studyDay.end(of: now).timeIntervalSince1970])
             var fresh: [Flashcard] = []
@@ -157,17 +184,19 @@ public struct ReviewRepository: Sendable {
                 guard limit > 0 else { continue }
                 fresh += try Flashcard.fetchAll(db, sql: """
                     SELECT c.* FROM flashcards c JOIN outline_nodes n ON n.id = c.node_id
-                    WHERE c.document_id = ? AND c.is_suspended = 0 AND c.state = 'new'
+                    WHERE c.document_id = ? AND c.is_suspended = 0 AND c.is_familiar = 0 AND c.state = 'new'
                     ORDER BY c.created_at, n.sort_order, c.cloze_index LIMIT ?
                     """, arguments: [doc, limit])
             }
             return learning + reviews + fresh
         case .document(let id):
-            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE document_id = ? AND is_suspended = 0 ORDER BY due_at, id", arguments: [id])
+            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE document_id = ? AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id", arguments: [id])
         case .subtree(let root):
             let ids = try OutlineRepository.subtreeIDs(db, rootID: root)
-            let all = try Flashcard.filter(ids.contains(Column("node_id"))).filter(Column("is_suspended") == false).fetchAll(db)
-            // Keep outline order: pre-order of the subtree, then cloze index.
+            let all = try Flashcard
+                .filter(ids.contains(Column("node_id")))
+                .filter(Column("is_suspended") == false && Column("is_familiar") == false)
+                .fetchAll(db)
             let rank = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
             let node = try OutlineNode.fetchOne(db, key: root)
             if let doc = node?.documentID {
@@ -180,11 +209,20 @@ public struct ReviewRepository: Sendable {
             let clean = tag.hasPrefix("#") ? String(tag.dropFirst()) : tag
             return try Flashcard.fetchAll(db, sql: """
                 SELECT c.* FROM flashcards c JOIN node_tags t ON t.node_id = c.node_id
-                WHERE (t.tag = ? OR t.tag LIKE ? ESCAPE '\\') AND c.is_suspended = 0
+                WHERE (t.tag = ? OR t.tag LIKE ? ESCAPE '\\') AND c.is_suspended = 0 AND c.is_familiar = 0
                 GROUP BY c.id ORDER BY c.due_at, c.id
                 """, arguments: [clean, Self.likeEscape(clean) + "/%"])
         case .mistakes:
-            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE lapses >= 2 AND is_suspended = 0 ORDER BY lapses DESC, due_at")
+            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE lapses >= 2 AND is_suspended = 0 AND is_familiar = 0 ORDER BY lapses DESC, due_at")
+        case .starred:
+            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE is_starred = 1 AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id")
+        case .flagged(let specific):
+            if let specific, specific != .none {
+                return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE flag = ? AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id", arguments: [specific.rawValue])
+            }
+            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE flag > 0 AND is_suspended = 0 AND is_familiar = 0 ORDER BY flag, due_at, id")
+        case .grade(let grade):
+            return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c WHERE \(Self.gradePredicate(for: grade)) AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.due_at, c.id")
         }
     }
 
@@ -195,7 +233,7 @@ public struct ReviewRepository: Sendable {
         scheduler.preview(card.fsrsCard, now: now, seed: UInt64(bitPattern: card.id ?? 0))
     }
 
-    /// Applies a rating: updates the card and appends a log in one transaction.
+    /// Applies a rating: updates the card (including `lastGrade`) and appends a log in one transaction.
     @discardableResult
     public func grade(
         cardID: RowID,
@@ -209,6 +247,7 @@ public struct ReviewRepository: Sendable {
             let before = card
             let outcome = scheduler.review(card.fsrsCard, rating: rating, now: now, seed: UInt64(bitPattern: cardID))
             card.apply(outcome.card)
+            card.lastGrade = CardGrade(rating: rating)
             try card.update(db)
             var log = ReviewLog(
                 cardID: cardID, rating: rating,
@@ -225,7 +264,7 @@ public struct ReviewRepository: Sendable {
         }
     }
 
-    /// Reverts a `grade` call.
+    /// Reverts a `grade` or `markFamiliar` call.
     public func undo(_ undo: ReviewUndo) throws {
         try database.writer.write { db in
             if try Flashcard.exists(db, key: undo.before.id ?? -1) {
@@ -235,6 +274,8 @@ public struct ReviewRepository: Sendable {
         }
     }
 
+    // MARK: Card organisation (star, flag, familiar, grade, suspend, reset)
+
     public func setSuspended(_ cardIDs: [RowID], _ suspended: Bool) throws {
         try database.writer.write { db in
             for id in cardIDs {
@@ -243,13 +284,69 @@ public struct ReviewRepository: Sendable {
         }
     }
 
-    /// Forgets progress: back to `new`, due now.
+    public func setStarred(_ cardIDs: [RowID], _ starred: Bool) throws {
+        try database.writer.write { db in
+            for id in cardIDs {
+                try db.execute(sql: "UPDATE flashcards SET is_starred = ? WHERE id = ?", arguments: [starred, id])
+            }
+        }
+    }
+
+    @discardableResult
+    public func toggleStarred(_ cardID: RowID) throws -> Bool {
+        try database.writer.write { db in
+            let current = try Bool.fetchOne(db, sql: "SELECT is_starred FROM flashcards WHERE id = ?", arguments: [cardID]) ?? false
+            let next = !current
+            try db.execute(sql: "UPDATE flashcards SET is_starred = ? WHERE id = ?", arguments: [next, cardID])
+            return next
+        }
+    }
+
+    public func setFlag(_ cardIDs: [RowID], _ flag: CardFlag) throws {
+        try database.writer.write { db in
+            for id in cardIDs {
+                try db.execute(sql: "UPDATE flashcards SET flag = ? WHERE id = ?", arguments: [flag.rawValue, id])
+            }
+        }
+    }
+
+    /// Marks or unmarks cards as permanently familiar (excluded from future scheduled reviews).
+    public func setFamiliar(_ cardIDs: [RowID], _ familiar: Bool) throws {
+        try database.writer.write { db in
+            for id in cardIDs {
+                try db.execute(sql: "UPDATE flashcards SET is_familiar = ? WHERE id = ?", arguments: [familiar, id])
+            }
+        }
+    }
+
+    /// Marks a single card familiar during a review session and returns an undo snapshot.
+    @discardableResult
+    public func markFamiliar(_ cardID: RowID) throws -> ReviewUndo {
+        try database.writer.write { db in
+            guard var card = try Flashcard.fetchOne(db, key: cardID) else { throw OutlineError.nodeNotFound(cardID) }
+            let before = card
+            card.isFamiliar = true
+            try card.update(db)
+            return ReviewUndo(before: before, logID: nil)
+        }
+    }
+
+    public func setGrade(_ cardIDs: [RowID], _ grade: CardGrade?) throws {
+        try database.writer.write { db in
+            for id in cardIDs {
+                try db.execute(sql: "UPDATE flashcards SET last_grade = ? WHERE id = ?", arguments: [grade?.rawValue, id])
+            }
+        }
+    }
+
+    /// Forgets progress: back to `new`, due now, clears `is_familiar` and `last_grade`.
     public func reset(_ cardIDs: [RowID], now: Date = .now) throws {
         try database.writer.write { db in
             for id in cardIDs {
                 try db.execute(sql: """
                     UPDATE flashcards SET state = 'new', due_at = ?, stability = 0, difficulty = 0, elapsed_days = 0,
-                    scheduled_days = 0, learning_steps = 0, reps = 0, lapses = 0, last_review_at = NULL WHERE id = ?
+                    scheduled_days = 0, learning_steps = 0, reps = 0, lapses = 0, last_review_at = NULL,
+                    is_familiar = 0, last_grade = NULL WHERE id = ?
                     """, arguments: [now.timeIntervalSince1970, id])
             }
         }
@@ -283,13 +380,17 @@ public struct ReviewRepository: Sendable {
         var result: [RowID: MasteryLevel] = [:]
         for card in cards {
             let level: MasteryLevel
-            switch card.state {
-            case .new: level = .fresh
-            case .learning, .relearning: level = card.dueAt < dayStart ? .weak : .learning
-            case .review:
-                if card.dueAt < dayStart || card.lapses >= 3 { level = .weak }
-                else if card.dueAt < dayEnd { level = .learning }
-                else { level = .mastered }
+            if card.isFamiliar {
+                level = .mastered
+            } else {
+                switch card.state {
+                case .new: level = .fresh
+                case .learning, .relearning: level = card.dueAt < dayStart ? .weak : .learning
+                case .review:
+                    if card.dueAt < dayStart || card.lapses >= 3 { level = .weak }
+                    else if card.dueAt < dayEnd { level = .learning }
+                    else { level = .mastered }
+                }
             }
             result[card.nodeID] = max(result[card.nodeID] ?? .noCards, level)
         }

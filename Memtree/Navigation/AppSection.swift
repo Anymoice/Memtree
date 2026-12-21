@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Top-level destinations. macOS shows them in the sidebar; iPhone in the tab bar.
-enum AppSection: Hashable, Identifiable, CaseIterable {
-    case today
-    case library
-    case cardBrowser
+/// Four top-level tabs of Memtree, in fixed user-facing order:
+/// 1. 思维导图 (mind maps, folders & documents)
+/// 2. 卡片 (merged daily review + card browser)
+/// 3. 学习统计
+/// 4. 设置
+enum AppSection: String, Hashable, Identifiable, CaseIterable {
+    case mindMap
+    case cards
     case statistics
     case settings
 
@@ -12,9 +15,17 @@ enum AppSection: Hashable, Identifiable, CaseIterable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .today: "今日复习"
-        case .library: "文档库"
-        case .cardBrowser: "卡片浏览器"
+        case .mindMap: "思维导图"
+        case .cards: "卡片"
+        case .statistics: "学习统计"
+        case .settings: "设置"
+        }
+    }
+
+    var labelText: String {
+        switch self {
+        case .mindMap: "思维导图"
+        case .cards: "卡片"
         case .statistics: "学习统计"
         case .settings: "设置"
         }
@@ -22,11 +33,19 @@ enum AppSection: Hashable, Identifiable, CaseIterable {
 
     var systemImage: String {
         switch self {
-        case .today: "sun.max"
-        case .library: "folder"
-        case .cardBrowser: "rectangle.stack"
+        case .mindMap: "point.3.connected.trianglepath.dotted"
+        case .cards: "rectangle.stack"
         case .statistics: "chart.bar.xaxis"
         case .settings: "gearshape"
+        }
+    }
+
+    var shortcutKey: KeyEquivalent {
+        switch self {
+        case .mindMap: "1"
+        case .cards: "2"
+        case .statistics: "3"
+        case .settings: "4"
         }
     }
 }

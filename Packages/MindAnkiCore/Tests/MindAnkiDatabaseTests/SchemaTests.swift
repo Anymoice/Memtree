@@ -157,7 +157,7 @@ struct SchemaTests {
         _ = try AppDatabase.open(at: url)
         let reopened = try AppDatabase.open(at: url)
         let applied = try reopened.reader.read { try AppDatabase.migrator.appliedMigrations($0) }
-        #expect(applied == ["v1_initial_schema", "v2_sync", "v3_mindmap_styles"])
+        #expect(applied == ["v1_initial_schema", "v2_sync", "v3_mindmap_styles", "v4_card_organization"])
         let mode = try reopened.reader.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
         #expect(mode == "wal")
     }

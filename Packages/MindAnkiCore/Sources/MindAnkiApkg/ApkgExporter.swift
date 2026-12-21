@@ -212,6 +212,7 @@ struct CollectionBuilder {
         var reps: Int
         var lapses: Int
         var left: Int
+        var flags: Int = 0
         var data: String
     }
 
@@ -391,7 +392,8 @@ struct CollectionBuilder {
             let noteID = notes[pending.noteIndex].id
             var card = Card(
                 id: baseID + Int64(offset), noteID: noteID, deckID: pending.deckID, ord: pending.ord,
-                type: .new, queue: .new, due: 0, interval: 0, factor: 0, reps: 0, lapses: 0, left: 0, data: ""
+                type: .new, queue: .new, due: 0, interval: 0, factor: 0, reps: 0, lapses: 0, left: 0,
+                flags: pending.flashcard?.flag.rawValue ?? 0, data: ""
             )
             guard options.includeScheduling, let fc = pending.flashcard, fc.state != .new else {
                 newPosition += 1
@@ -475,13 +477,13 @@ struct CollectionBuilder {
             }
             let cardStatement = try db.makeStatement(sql: """
                 INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data)
-                VALUES (?, ?, ?, ?, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)
+                VALUES (?, ?, ?, ?, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                 """)
             for card in cards {
                 try cardStatement.execute(arguments: [
                     card.id, card.noteID, card.deckID, card.ord, modSecs,
                     card.type.rawValue, card.queue.rawValue, card.due, card.interval, card.factor,
-                    card.reps, card.lapses, card.left, card.data,
+                    card.reps, card.lapses, card.left, card.flags, card.data,
                 ])
             }
         }

@@ -685,6 +685,7 @@ final class ImportSession {
     /// Maps Anki progress onto an FSRS card. Returns false when there was nothing to carry over.
     static func apply(_ anki: AnkiCard, to card: inout Flashcard, collectionCreated: Date, now: Date) -> Bool {
         card.isSuspended = anki.queue == .suspended
+        card.flag = CardFlag(ankiFlags: anki.flags)
         card.reps = max(0, anki.reps)
         card.lapses = max(0, anki.lapses)
         let due = anki.dueDate(collectionCreated: collectionCreated) ?? now
@@ -703,7 +704,7 @@ final class ImportSession {
             card.scheduledDays = 0
             card.elapsedDays = 0
             card.lastReviewAt = nil
-            return card.isSuspended || card.reps > 0
+            return card.isSuspended || card.flag != .none || card.reps > 0
         case .review:
             let interval = max(anki.interval, 1)
             card.state = .review

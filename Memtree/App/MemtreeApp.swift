@@ -12,6 +12,7 @@ struct MemtreeApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .preferredColorScheme(model.preferences.appearance.colorScheme)
                 .task { model.bootstrap() }
                 .onOpenURL { url in open(url) }
                 #if os(macOS)
@@ -19,7 +20,7 @@ struct MemtreeApp: App {
                 #endif
         }
         #if os(macOS)
-        .defaultSize(width: 1240, height: 800)
+        .defaultSize(width: 1260, height: 820)
         .windowToolbarStyle(.unified)
         #endif
         .commands { MemtreeCommands(model: model) }
@@ -28,6 +29,7 @@ struct MemtreeApp: App {
         Settings {
             SettingsView()
                 .environment(model)
+                .preferredColorScheme(model.preferences.appearance.colorScheme)
         }
         #endif
     }
@@ -46,42 +48,41 @@ struct MemtreeCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("新建文档") { model.createDocument() }
+            Button("新建思维导图") { model.createDocument() }
                 .keyboardShortcut("n")
             Button("导入 Anki 牌组…") { model.transfer.beginImport(into: nil) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             Button("导出当前文档为 .apkg…") {
-                if case .document(let id)? = model.selection { model.transfer.beginExport(documentIDs: [id]) }
+                if let id = model.selectedDocumentID { model.transfer.beginExport(documentIDs: [id]) }
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(!isDocumentSelected)
+            .disabled(model.selectedDocumentID == nil)
         }
-        CommandMenu("复习") {
+        CommandMenu("导航") {
+            ForEach(AppSection.allCases) { section in
+                Button(section.labelText) { model.tab = section }
+                    .keyboardShortcut(section.shortcutKey, modifiers: .command)
+            }
+        }
+        CommandMenu("卡片") {
             Button("开始今日复习") { model.startReview(.daily(documentID: nil)) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-            Button("复习当前文档") {
-                if case .document(let id)? = model.selection { model.startReview(.daily(documentID: id)) }
+            Button("复习当前导图") {
+                if let id = model.selectedDocumentID { model.startReview(.daily(documentID: id)) }
             }
             .keyboardShortcut("r", modifiers: [.command, .option])
-            .disabled(!isDocumentSelected)
-            Button("错题本突击") { model.startReview(.mistakes, updatesSchedule: false) }
+            .disabled(model.selectedDocumentID == nil)
+            Button("复习困难卡片") { model.startReview(.grade(.hard), updatesSchedule: false) }
+            Button("复习收藏卡片") { model.startReview(.starred, updatesSchedule: false) }
             Divider()
-            Button("卡片浏览器") { model.selection = .section(.cardBrowser) }
+            Button("打开卡片页") { model.tab = .cards }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-            Button("学习统计") { model.selection = .section(.statistics) }
         }
         CommandGroup(after: .appSettings) {
             Button("检查更新…") {
+                model.tab = .settings
                 Task { await model.updater.check() }
-                #if os(macOS)
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                #endif
             }
         }
-    }
-
-    private var isDocumentSelected: Bool {
-        if case .document? = model.selection { return true }
-        return false
     }
 }

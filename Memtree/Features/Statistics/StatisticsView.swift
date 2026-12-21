@@ -19,7 +19,7 @@ struct StatisticsView: View {
                 LazyVGrid(columns: columns, spacing: 12) {
                     StatTile(title: "今日复习", value: "\(overview.todayReviews)", detail: overview.todayReviews > 0 ? "正确率 \(overview.todayRetention.formatted(.percent.precision(.fractionLength(0))))" : "还没开始", systemImage: "checkmark.circle", tint: .green)
                     StatTile(title: "连续学习", value: "\(overview.streakDays) 天", detail: "累计 \(overview.totalReviews) 次复习", systemImage: "flame", tint: .orange)
-                    StatTile(title: "卡片总数", value: "\(overview.totalCards)", detail: "成熟 \(overview.matureCards) · 暂停 \(overview.suspendedCards)", systemImage: "rectangle.stack", tint: .blue)
+                    StatTile(title: "卡片总数", value: "\(overview.totalCards)", detail: "熟悉 \(overview.familiarCards) · 收藏 \(overview.starredCards) · 旗标 \(overview.flaggedCards)", systemImage: "rectangle.stack", tint: .blue)
                     StatTile(title: "平均记忆保持", value: overview.averageRetrievability.formatted(.percent.precision(.fractionLength(0))), detail: "FSRS 预测当前可回忆概率", systemImage: "brain.head.profile", tint: .purple)
                 }
 
@@ -122,8 +122,9 @@ struct StatisticsView: View {
         [
             Slice(label: "新卡", count: overview.newCards, color: .blue),
             Slice(label: "学习中", count: overview.learningCards, color: .orange),
-            Slice(label: "复习（年轻）", count: overview.reviewCards - overview.matureCards, color: .mint),
-            Slice(label: "复习（成熟 ≥21d）", count: overview.matureCards, color: .green),
+            Slice(label: "复习中", count: max(0, overview.reviewCards - overview.matureCards), color: .mint),
+            Slice(label: "成熟（≥21d）", count: overview.matureCards, color: .green),
+            Slice(label: "已熟悉（免复习）", count: overview.familiarCards, color: .teal),
             Slice(label: "已暂停", count: overview.suspendedCards, color: .gray),
         ].filter { $0.count > 0 }
     }

@@ -4,7 +4,12 @@ import UniformTypeIdentifiers
 
 /// Rename / create prompt state shared by library UIs.
 struct NamePrompt: Identifiable {
-    enum Kind { case newFolder(parent: RowID?), renameFolder(RowID), newDocument(folder: RowID?), renameDocument(RowID) }
+    enum Kind {
+        case newFolder(parent: RowID?)
+        case renameFolder(RowID)
+        case newDocument(folder: RowID?)
+        case renameDocument(RowID)
+    }
     let id = UUID()
     var kind: Kind
     var text: String
@@ -13,7 +18,7 @@ struct NamePrompt: Identifiable {
         switch kind {
         case .newFolder: "新建文件夹"
         case .renameFolder: "重命名文件夹"
-        case .newDocument: "新建文档"
+        case .newDocument: "新建思维导图"
         case .renameDocument: "重命名文档"
         }
     }
@@ -33,29 +38,15 @@ extension AppModel {
     }
 }
 
-/// Recursive folder/document tree for the macOS / iPad sidebar.
+/// Recursive folder/document tree for the macOS / iPad sidebar under the 思维导图 tab.
 struct LibrarySidebarSection: View {
     @Environment(AppModel.self) private var app
     @Binding var prompt: NamePrompt?
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
-        Section {
+        Section("我的文档") {
             FolderContents(parentID: nil, prompt: $prompt, deleteTarget: $deleteTarget)
-        } header: {
-            HStack {
-                Text("文件夹与文档")
-                Spacer()
-                Menu {
-                    Button("新建文档") { prompt = NamePrompt(kind: .newDocument(folder: nil), text: "") }
-                    Button("新建文件夹") { prompt = NamePrompt(kind: .newFolder(parent: nil), text: "") }
-                    Divider()
-                    Button("导入 Anki 牌组 (.apkg)…") { app.transfer.beginImport(into: nil) }
-                } label: { Image(systemName: "plus") }
-                .menuIndicator(.hidden)
-                .buttonStyle(.borderless)
-                .fixedSize()
-            }
         }
     }
 }
@@ -97,8 +88,8 @@ struct FolderContents: View {
             }
         }
         ForEach(app.documents(in: parentID)) { doc in
-            NavigationLink(value: SidebarItem.document(doc.id!)) {
-                Label(doc.title, systemImage: "doc.text")
+            NavigationLink(value: doc.id!) {
+                Label(doc.title, systemImage: "point.3.connected.trianglepath.dotted")
                     .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
             }
             .contextMenu { documentMenu(doc) }
@@ -121,7 +112,7 @@ struct FolderContents: View {
 
     @ViewBuilder
     private func folderMenu(_ folder: Folder) -> some View {
-        Button("新建文档") { prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "") }
+        Button("新建思维导图") { prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "") }
         Button("新建子文件夹") { prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "") }
         Button("导入 .apkg 到此文件夹…") { app.transfer.beginImport(into: folder.id) }
         Button("导出为 .apkg…") {
@@ -134,7 +125,7 @@ struct FolderContents: View {
 
     @ViewBuilder
     private func documentMenu(_ doc: Document) -> some View {
-        Button("复习") { app.startReview(.daily(documentID: doc.id)) }
+        Button("复习此导图卡片") { app.startReview(.daily(documentID: doc.id)) }
         Button("导出为 .apkg…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
         Menu("移动到") {
             Button("根目录") { app.perform { try app.outline.moveDocument(doc.id!, toFolder: nil) } }
@@ -174,21 +165,22 @@ struct LibraryDialogs: ViewModifier {
             .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
                 Button("删除（含所有节点与卡片）", role: .destructive) {
                     switch deleteTarget {
-                    case .folder(let f): app.perform { try app.outline.deleteFolder(f.id!) }
+                    case .folder(let f):
+                        app.perform { try app.outline.deleteFolder(f.id!) }
                     case .document(let d):
                         app.perform { try app.outline.deleteDocument(d.id!) }
-                        if app.selection == .document(d.id!) { app.selection = .section(.today) }
-                    case nil: break
+                    case nil:
+                        break
                     }
                     deleteTarget = nil
                 }
             } message: {
-                Text("此操作无法撤销。复习历史会保留在统计中。")
+                Text("此操作无法撤销。复习历史会保留在学习统计中。")
             }
     }
 }
 
-/// iPhone 文档库: folder drill-down + global FTS5 search.
+/// Compact (iPhone) root of the 思维导图 tab: Apple native inset-grouped folder & document browser.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     var folderID: RowID? = nil
@@ -199,69 +191,118 @@ struct LibraryView: View {
 
     var body: some View {
         List {
-            if !query.isEmpty {
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Section("搜索结果") {
-                    if hits.isEmpty { Text("没有匹配的节点").foregroundStyle(.secondary) }
+                    if hits.isEmpty {
+                        Text("没有匹配的节点").foregroundStyle(.secondary)
+                    }
                     ForEach(hits) { hit in
-                        NavigationLink(value: SidebarItem.document(hit.documentID)) {
+                        NavigationLink(value: hit.documentID) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(ClozeRenderer.plainText(hit.content)).lineLimit(2)
                                 Text(hit.documentTitle).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .simultaneousGesture(TapGesture().onEnded { app.pendingReveal = (hit.documentID, hit.nodeID) })
+                        .simultaneousGesture(TapGesture().onEnded {
+                            app.pendingReveal = (hit.documentID, hit.nodeID)
+                        })
                     }
                 }
             } else {
-                if folderID == nil, app.totalDue > 0 {
-                    Section {
-                        Button { app.startReview(.daily(documentID: nil)) } label: {
-                            Label("今日待复习 \(app.totalDue) 张", systemImage: "play.circle.fill")
+                let folders = app.folders(in: folderID)
+                let docs = app.documents(in: folderID)
+                if !folders.isEmpty {
+                    Section("文件夹") {
+                        ForEach(folders) { folder in
+                            NavigationLink {
+                                LibraryView(folderID: folder.id).navigationTitle(folder.name)
+                            } label: {
+                                Label(folder.name, systemImage: "folder.fill")
+                                    .symbolRenderingMode(.hierarchical)
+                            }
+                            .swipeActions {
+                                Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
+                                Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
+                            }
                         }
                     }
                 }
-                Section {
-                    ForEach(app.folders(in: folderID)) { folder in
-                        NavigationLink {
-                            LibraryView(folderID: folder.id).navigationTitle(folder.name)
-                        } label: {
-                            Label(folder.name, systemImage: "folder")
-                        }
-                        .swipeActions {
-                            Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
-                            Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
+                Section(folders.isEmpty ? "全部文档" : "文档") {
+                    if docs.isEmpty && folders.isEmpty {
+                        ContentUnavailableView {
+                            Label("暂无思维导图", systemImage: "point.3.connected.trianglepath.dotted")
+                        } description: {
+                            Text("轻点右上角「+」新建思维导图或导入 Anki 牌组。")
                         }
                     }
-                    ForEach(app.documents(in: folderID)) { doc in
-                        NavigationLink(value: SidebarItem.document(doc.id!)) {
-                            HStack {
-                                Label(doc.title, systemImage: "doc.text")
+                    ForEach(docs) { doc in
+                        let c = app.library.counts[doc.id!] ?? DeckCounts()
+                        NavigationLink(value: doc.id!) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "point.3.connected.trianglepath.dotted")
+                                    .font(.title3)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(doc.title)
+                                        .font(.body.weight(.medium))
+                                        .lineLimit(1)
+                                    Text(c.total > 0 ? "\(c.total) 张卡片 · \(doc.mapTheme.title)" : "\(doc.mapStructure.title) · \(doc.mapTheme.title)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                                 Spacer()
-                                CountBadge(count: app.library.counts[doc.id!]?.dueTotal ?? 0)
+                                CountBadge(count: c.dueTotal)
                             }
+                            .padding(.vertical, 2)
                         }
                         .swipeActions {
                             Button("删除", role: .destructive) { deleteTarget = .document(doc) }
                             Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
                         }
                         .contextMenu {
-                            Button("复习") { app.startReview(.daily(documentID: doc.id)) }
+                            Button("复习此导图卡片") { app.startReview(.daily(documentID: doc.id)) }
+                            Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
                             Button("导出为 .apkg…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
+                            Divider()
+                            Button("删除", role: .destructive) { deleteTarget = .document(doc) }
                         }
                     }
                 }
             }
         }
-        .navigationTitle(folderID == nil ? "文档库" : "")
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #endif
+        .navigationTitle(folderID == nil ? "思维导图" : "")
         .searchable(text: $query, prompt: "搜索节点内容或 #标签")
         .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { prompt = NamePrompt(kind: .newDocument(folder: folderID), text: "") } label: { Label("新建文档", systemImage: "doc.badge.plus") }
-                    Button { prompt = NamePrompt(kind: .newFolder(parent: folderID), text: "") } label: { Label("新建文件夹", systemImage: "folder.badge.plus") }
-                    Button { app.transfer.beginImport(into: folderID) } label: { Label("导入 Anki 牌组", systemImage: "square.and.arrow.down") }
-                } label: { Image(systemName: "plus") }
+                    Button {
+                        app.createDocument(in: folderID)
+                    } label: {
+                        Label("新建思维导图", systemImage: "doc.badge.plus")
+                    }
+                    Button {
+                        prompt = NamePrompt(kind: .newFolder(parent: folderID), text: "")
+                    } label: {
+                        Label("新建文件夹", systemImage: "folder.badge.plus")
+                    }
+                    Divider()
+                    Button {
+                        app.transfer.beginImport(into: folderID)
+                    } label: {
+                        Label("导入 Anki 牌组 (.apkg)", systemImage: "square.and.arrow.down")
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.title3)
+                } primaryAction: {
+                    app.createDocument(in: folderID)
+                }
             }
         }
         .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))

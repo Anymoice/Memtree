@@ -16,9 +16,10 @@ Memtree/
 │   ├── Features/
 │   │   ├── Library/                 # 文件夹/文档树、FTS5 搜索            (M2)
 │   │   ├── Outliner/                # 大纲编辑器、NSTextView/UITextView 桥接 (M2)
-│   │   ├── MindMap/                 # Canvas 导图、布局引擎、热力图层       (M3)
-│   │   ├── Review/                  # 复习大厅、卡片渲染、上下文抽屉        (M4)
-│   │   ├── CardBrowser/             # 卡片表格、批量操作                    (M4)
+│   │   ├── MindMap/                 # Canvas 导图、布局引擎、底部悬浮编辑栏 (M3)
+│   │   ├── Cards/                   # 合并卡片页（今日复习 + 三档筛选 + 旗标/收藏/熟悉）
+│   │   ├── Review/                  # 三档卡片学习会话、导图脉络抽屉        (M4)
+│   │   ├── Settings/                # 外观、导图默认、旗标名称、FSRS 与同步设置
 │   │   └── Statistics/              # Swift Charts 统计                    (M4)
 │   ├── Platform/
 │   │   ├── macOS/                   # Settings、键盘命令、NSTextView 桥接

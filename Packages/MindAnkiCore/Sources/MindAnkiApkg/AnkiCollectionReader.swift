@@ -175,7 +175,7 @@ public enum AnkiCollectionReader {
     }
 
     static func readCards(_ db: Database) throws -> [AnkiCard] {
-        let sql = "SELECT id, nid, did, odid, ord, type, queue, due, odue, ivl, factor, reps, lapses, data FROM cards ORDER BY id"
+        let sql = "SELECT id, nid, did, odid, ord, type, queue, due, odue, ivl, factor, reps, lapses, flags, data FROM cards ORDER BY id"
         return try Row.fetchAll(db, sql: sql).map { row in
             AnkiCard(
                 id: row["id"],
@@ -191,6 +191,7 @@ public enum AnkiCollectionReader {
                 easeFactor: row["factor"],
                 reps: row["reps"],
                 lapses: row["lapses"],
+                flags: row["flags"] ?? 0,
                 memoryState: memoryState(fromCardData: row["data"] ?? "")
             )
         }

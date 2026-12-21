@@ -21,11 +21,12 @@ final class ReviewSession: Identifiable {
     private(set) var preview: FSRSPreview?
     private(set) var revealed = false
     private(set) var reviewedCount = 0
-    private(set) var againCount = 0
+    private(set) var hardCount = 0
+    private(set) var familiarMarkedCount = 0
     private(set) var finished = false
     /// Incremented on each grade — drives haptics.
     private(set) var gradeTick = 0
-    private(set) var lastRating: Rating?
+    private(set) var lastGrade: CardGrade?
 
     var showContext = false
     var isEditing = false
@@ -41,7 +42,9 @@ final class ReviewSession: Identifiable {
         var queue: [RowID]
         var position: Int
         var reviewedCount: Int
-        var againCount: Int
+        var hardCount: Int
+        var familiarMarkedCount: Int
+        var wasRevealed: Bool
     }
 
     init(app: AppModel, database: AppDatabase, scope: ReviewScope, cards: [Flashcard], updatesSchedule: Bool) {
@@ -63,16 +66,24 @@ final class ReviewSession: Identifiable {
     var title: String {
         switch scope {
         case .daily(let doc): doc.flatMap { app.document($0)?.title } ?? "今日复习"
-        case .document(let doc): app.document(doc)?.title ?? "文档"
+        case .document(let doc): app.document(doc)?.title ?? "文档复习"
         case .subtree: "分支专项"
         case .tag(let t): "#" + t.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        case .mistakes: "错题本"
+        case .mistakes: "需巩固卡片"
+        case .starred: "收藏卡片"
+        case .flagged(let flag):
+            if let flag, flag != .none { "\(app.preferences.flagName(flag))旗标" } else { "旗标卡片" }
+        case .grade(let g): "\(g.title)卡片"
         }
     }
 
-    func intervalLabel(_ rating: Rating) -> String {
+    func rating(for grade: CardGrade) -> Rating {
+        grade.fsrsRating(hardTriggersRelearn: app.preferences.hardTriggersRelearn)
+    }
+
+    func intervalLabel(_ grade: CardGrade) -> String {
         guard let preview else { return "" }
-        return IntervalFormatter.short(preview[rating].interval)
+        return IntervalFormatter.short(preview[rating(for: grade)].interval)
     }
 
     /// Lineage of the current node (for the mini map highlight).
@@ -99,30 +110,85 @@ final class ReviewSession: Identifiable {
         revealed = true
     }
 
-    func grade(_ rating: Rating) {
+    /// Grades the current card using one of the 3 choices ("困难", "一般", "简单").
+    func grade(_ choice: CardGrade) {
         guard let card, let cardID = card.id, revealed else { return }
+        let fsrsRating = rating(for: choice)
         let duration = Int(min(Date().timeIntervalSince(shownAt), 600) * 1000)
-        var entry = UndoEntry(undo: nil, queue: queue, position: position, reviewedCount: reviewedCount, againCount: againCount)
+        var entry = UndoEntry(
+            undo: nil, queue: queue, position: position,
+            reviewedCount: reviewedCount, hardCount: hardCount,
+            familiarMarkedCount: familiarMarkedCount, wasRevealed: true
+        )
         do {
             if updatesSchedule {
-                let result = try app.review.grade(cardID: cardID, rating: rating, scheduler: app.scheduler, durationMs: duration)
+                let result = try app.review.grade(cardID: cardID, rating: fsrsRating, scheduler: app.scheduler, durationMs: duration)
                 entry.undo = result.undo
-                // Learning steps due soon come back later in this session.
                 let updated = result.card
                 if updated.state == .learning || updated.state == .relearning,
                    updated.dueAt.timeIntervalSinceNow < 3600 {
                     queue.append(cardID)
                 }
-            } else if rating == .again {
-                queue.append(cardID)
+            } else {
+                // Even in cram mode, persist the 3-tier difficulty tag so the Cards tab reflects it.
+                let before = card
+                try app.review.setGrade([cardID], choice)
+                entry.undo = ReviewUndo(before: before, logID: nil)
+                if choice == .hard {
+                    queue.append(cardID)
+                }
             }
             undoStack.append(entry)
             reviewedCount += 1
-            if rating == .again { againCount += 1 }
-            lastRating = rating
+            if choice == .hard { hardCount += 1 }
+            lastGrade = choice
             gradeTick += 1
             position += 1
             loadCurrent()
+        } catch {
+            app.show(error)
+        }
+    }
+
+    /// Marks the current card as permanently familiar (no future scheduled review) and advances.
+    func markCurrentFamiliar() {
+        guard let card, let cardID = card.id else { return }
+        let entry = UndoEntry(
+            undo: nil, queue: queue, position: position,
+            reviewedCount: reviewedCount, hardCount: hardCount,
+            familiarMarkedCount: familiarMarkedCount, wasRevealed: revealed
+        )
+        do {
+            let undo = try app.review.markFamiliar(cardID)
+            var saved = entry
+            saved.undo = undo
+            undoStack.append(saved)
+            familiarMarkedCount += 1
+            lastGrade = .easy
+            gradeTick += 1
+            position += 1
+            app.info("已标记为熟悉，后续不再安排复习")
+            loadCurrent()
+        } catch {
+            app.show(error)
+        }
+    }
+
+    func toggleStar() {
+        guard let cardID = card?.id else { return }
+        do {
+            let starred = try app.review.toggleStarred(cardID)
+            self.card?.isStarred = starred
+        } catch {
+            app.show(error)
+        }
+    }
+
+    func setFlag(_ flag: CardFlag) {
+        guard let cardID = card?.id else { return }
+        do {
+            try app.review.setFlag([cardID], flag)
+            self.card?.flag = flag
         } catch {
             app.show(error)
         }
@@ -135,10 +201,11 @@ final class ReviewSession: Identifiable {
             queue = entry.queue
             position = entry.position
             reviewedCount = entry.reviewedCount
-            againCount = entry.againCount
+            hardCount = entry.hardCount
+            familiarMarkedCount = entry.familiarMarkedCount
             finished = false
             loadCurrent()
-            revealed = true
+            revealed = entry.wasRevealed
         } catch {
             app.show(error)
         }
@@ -186,7 +253,7 @@ final class ReviewSession: Identifiable {
                 shownAt = Date()
                 return
             }
-            position += 1 // card vanished (node edited / deleted) – skip it
+            position += 1
         }
         card = nil
         projection = nil
@@ -207,7 +274,9 @@ final class ReviewSession: Identifiable {
 
     private func load(_ cardID: RowID) -> Bool {
         do {
-            guard let c = try database.reader.read({ try ReviewRepository.card($0, id: cardID) }), !c.isSuspended || !scope.isDaily else {
+            guard let c = try database.reader.read({ try ReviewRepository.card($0, id: cardID) }),
+                  !c.isFamiliar,
+                  (!c.isSuspended || !scope.isDaily) else {
                 return false
             }
             let t: OutlineTree

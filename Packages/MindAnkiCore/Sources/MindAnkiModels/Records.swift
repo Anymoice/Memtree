@@ -141,6 +141,16 @@ public struct Flashcard: Codable, Sendable, Hashable, Identifiable {
     public var clozeIndex: Int
     public var isSuspended: Bool
 
+    // Card organisation (schema v4)
+    /// Bookmarked / favourite card.
+    public var isStarred: Bool
+    /// Category flag (0 = none, 1…7 = coloured flags compatible with Anki).
+    public var flag: CardFlag
+    /// Permanently familiar: excluded from future scheduled reviews until unmarked.
+    public var isFamiliar: Bool
+    /// Latest 3-tier user grade (`hard` / `normal` / `easy`), or `nil` if ungraded.
+    public var lastGrade: CardGrade?
+
     // FSRS memory state
     public var state: CardState
     public var dueAt: Date
@@ -162,6 +172,10 @@ public struct Flashcard: Codable, Sendable, Hashable, Identifiable {
         cardType: CardType,
         clozeIndex: Int,
         isSuspended: Bool = false,
+        isStarred: Bool = false,
+        flag: CardFlag = .none,
+        isFamiliar: Bool = false,
+        lastGrade: CardGrade? = nil,
         state: CardState = .new,
         dueAt: Date = .now,
         stability: Double = 0,
@@ -180,6 +194,10 @@ public struct Flashcard: Codable, Sendable, Hashable, Identifiable {
         self.cardType = cardType
         self.clozeIndex = clozeIndex
         self.isSuspended = isSuspended
+        self.isStarred = isStarred
+        self.flag = flag
+        self.isFamiliar = isFamiliar
+        self.lastGrade = lastGrade
         self.state = state
         self.dueAt = dueAt
         self.stability = stability
@@ -191,6 +209,17 @@ public struct Flashcard: Codable, Sendable, Hashable, Identifiable {
         self.lapses = lapses
         self.lastReviewAt = lastReviewAt
         self.createdAt = createdAt
+    }
+
+    /// Deterministic 3-tier classification ("困难", "一般", "简单") for every card,
+    /// using explicit `lastGrade` when available and falling back to FSRS metrics.
+    public var effectiveGrade: CardGrade {
+        if let lastGrade { return lastGrade }
+        if lapses >= 2 || difficulty >= 6.8 { return .hard }
+        if isFamiliar || (state == .review && scheduledDays >= 21 && difficulty > 0 && difficulty <= 4.5) {
+            return .easy
+        }
+        return .normal
     }
 }
 

@@ -66,6 +66,10 @@ final class DocumentStore {
     var focusRequest: FocusRequest?
     /// Nodes whose note editor is expanded.
     var expandedNotes: Set<RowID> = []
+    /// One-shot triggers for canvas commands from floating header buttons.
+    var exportPNGToken: UUID?
+    var centerRootToken: UUID?
+    var fitViewportToken: UUID?
 
     @ObservationIgnored private var task: Task<Void, Never>?
 

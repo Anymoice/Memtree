@@ -97,6 +97,8 @@ public struct AnkiCard: Sendable, Hashable {
     public var easeFactor: Int
     public var reps: Int
     public var lapses: Int
+    /// Anki card flags (`flags & 7` = flag colour 0…7).
+    public var flags: Int = 0
     /// FSRS memory state written by Anki ≥ 23.10 into `cards.data` (`{"s":…,"d":…}`).
     public var memoryState: MemoryState?
 

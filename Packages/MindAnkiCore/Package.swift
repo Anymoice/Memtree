@@ -67,7 +67,7 @@ let package = Package(
                 "MindAnkiFSRS",
                 .product(name: "GRDB", package: "GRDB.swift"),
             ],
-            resources: [.copy("Resources/SchemaV1.sql"), .copy("Resources/SchemaV2.sql"), .copy("Resources/SchemaV3.sql")],
+            resources: [.copy("Resources/SchemaV1.sql"), .copy("Resources/SchemaV2.sql"), .copy("Resources/SchemaV3.sql"), .copy("Resources/SchemaV4.sql")],
             swiftSettings: commonSettings
         ),
 

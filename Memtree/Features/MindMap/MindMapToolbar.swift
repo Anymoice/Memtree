@@ -1,9 +1,7 @@
 import MindAnkiCore
 import SwiftUI
 
-/// Formatting commands for the focused / selected node. Shared by the
-/// document toolbar (with keyboard shortcuts), the floating map toolbar and
-/// node context menus.
+/// Formatting commands for the focused / selected node.
 struct NodeFormatMenu: View {
     let store: DocumentStore
     /// Explicit targets (context menu); `nil` = the focused node.
@@ -15,17 +13,21 @@ struct NodeFormatMenu: View {
 
     var body: some View {
         let node = node
-        Section("层级标题") {
+        Section("标题层级") {
             ForEach(0...3, id: \.self) { level in
                 Button {
                     store.setHeading(level, ids: targets)
                 } label: {
-                    if node?.heading == level { Label(NodeHeading.title(level), systemImage: "checkmark") } else { Text(NodeHeading.title(level)) }
+                    if node?.heading == level {
+                        Label(NodeHeading.title(level), systemImage: "checkmark")
+                    } else {
+                        Text(NodeHeading.title(level))
+                    }
                 }
                 .shortcut(withShortcuts ? KeyEquivalent(Character("\(level)")) : nil, modifiers: [.command, .option])
             }
         }
-        Section("文字") {
+        Section("文字样式") {
             styleButton("加粗", .bold, image: "bold", key: "b", modifiers: .command)
             styleButton("斜体", .italic, image: "italic", key: "i", modifiers: .command)
             styleButton("下划线", .underline, image: "underline", key: "u", modifiers: .command)
@@ -34,7 +36,11 @@ struct NodeFormatMenu: View {
                 Button("默认") { store.setTextColor(nil, ids: targets) }
                 ForEach(NodeColor.allCases, id: \.self) { color in
                     Button { store.setTextColor(color, ids: targets) } label: {
-                        if node?.textColor == color { Label(color.title, systemImage: "checkmark") } else { Text(color.title) }
+                        if node?.textColor == color {
+                            Label(color.title, systemImage: "checkmark")
+                        } else {
+                            Text(color.title)
+                        }
                     }
                 }
             } label: { Label("文字颜色", systemImage: "paintbrush.pointed") }
@@ -42,7 +48,11 @@ struct NodeFormatMenu: View {
                 Button("无") { store.setHighlight(nil, ids: targets) }
                 ForEach(NodeColor.allCases, id: \.self) { color in
                     Button { store.setHighlight(color, ids: targets) } label: {
-                        if node?.highlight == color { Label(color.title, systemImage: "checkmark") } else { Text(color.title) }
+                        if node?.highlight == color {
+                            Label(color.title, systemImage: "checkmark")
+                        } else {
+                            Text(color.title)
+                        }
                     }
                 }
             } label: { Label("背景高亮", systemImage: "highlighter") }
@@ -52,7 +62,9 @@ struct NodeFormatMenu: View {
                 Label(node?.isDone == true ? "取消完成" : "标记完成", systemImage: "checkmark.circle")
             }
             .shortcut(withShortcuts ? .return : nil, modifiers: .command)
-            Button { store.clearFormatting(ids: targets) } label: { Label("清除格式", systemImage: "eraser") }
+            Button { store.clearFormatting(ids: targets) } label: {
+                Label("清除格式", systemImage: "eraser")
+            }
         }
         .disabled(targets.isEmpty)
     }
@@ -74,12 +86,12 @@ private extension View {
     }
 }
 
-/// Map appearance: structure, theme and connector style.
+/// Map appearance: structure, colour theme and connector style.
 struct MapAppearanceMenu: View {
     let store: DocumentStore
 
     var body: some View {
-        Section("结构") {
+        Section("导图结构") {
             ForEach(MapStructure.allCases, id: \.self) { s in
                 Button { store.setMapStructure(s) } label: {
                     Label(s.title, systemImage: store.mapStructure == s ? "checkmark" : s.systemImage)
@@ -93,7 +105,7 @@ struct MapAppearanceMenu: View {
                 }
             }
         }
-        Section("连线") {
+        Section("分支连线") {
             ForEach(MapEdgeStyle.allCases, id: \.self) { e in
                 Button { store.setMapEdge(e) } label: {
                     Label(e.title, systemImage: store.mapEdge == e ? "checkmark" : e.systemImage)
@@ -117,11 +129,16 @@ struct ExpandLevelMenu: View {
     }
 }
 
-/// Floating command bar of the mind map.
-struct MindMapToolbar: View {
+/// Apple Freeform-inspired bottom-centre floating editing dock for the mind map.
+struct MindMapBottomBar: View {
     let store: DocumentStore
     let selected: RowID?
-    let onExport: () -> Void
+    let scale: CGFloat
+    let onZoom: (CGFloat) -> Void
+    let onResetZoom: () -> Void
+    let onEditNote: (RowID) -> Void
+    let onDelete: (RowID) -> Void
+
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -136,64 +153,180 @@ struct MindMapToolbar: View {
 
     var body: some View {
         let node = selected.flatMap { store.tree[$0] }
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: compact ? 4 : 6) {
-                item("子主题", "arrow.turn.down.right", help: "添加子主题 (Tab)") {
-                    store.insertChild(of: selected ?? store.hoisted)
+        let hasCard = (node?.qaCardMode ?? .none) != .none
+        let hasNote = node?.hasNote == true
+        let hasChildren = selected.map { store.tree.hasChildren($0) } ?? false
+
+        HStack(spacing: compact ? 4 : 6) {
+            // 1. Add Child & Sibling
+            dockButton(
+                title: "子主题",
+                symbol: "arrow.turn.down.right",
+                help: "添加子主题 (Tab)"
+            ) {
+                store.insertChild(of: selected ?? store.hoisted)
+            }
+
+            dockButton(
+                title: "同级",
+                symbol: "plus",
+                help: "添加同级主题 (Return)"
+            ) {
+                if let selected { store.insertSibling(after: selected) }
+            }
+            .disabled(selected == nil)
+
+            divider
+
+            // 2. Make / Cancel Branch Card
+            Button {
+                if let selected { store.toggleBranchCard(selected) }
+            } label: {
+                dockLabel(
+                    title: hasCard ? "已制卡" : "制卡",
+                    symbol: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus"
+                )
+                .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (hasCard ? .white : Color.accentColor))
+                .padding(.horizontal, compact ? 8 : 11)
+                .frame(height: 32)
+                .background {
+                    if hasCard && selected != nil {
+                        Capsule().fill(Color.accentColor)
+                    } else if selected != nil {
+                        Capsule().fill(Color.accentColor.opacity(0.12))
+                    }
                 }
-                item("同级", "plus", help: "添加同级主题 (Return)") {
-                    if let selected { store.insertSibling(after: selected) }
-                }
-                .disabled(selected == nil)
-                separator
-                Button {
-                    if let selected { store.toggleBranchCard(selected) }
-                } label: {
-                    label(node?.qaCardMode == QACardMode.none || node == nil ? "制卡" : "取消制卡",
-                          node?.qaCardMode == QACardMode.none || node == nil ? "rectangle.stack.badge.plus" : "rectangle.stack.badge.minus")
-                        .foregroundStyle(selected == nil ? Color.secondary : Color(hex: 0xF26B3A))
-                }
-                .disabled(selected == nil)
-                .help("把选中主题及其整个分支做成一张卡片 (⌘K)")
-                separator
-                Menu { NodeFormatMenu(store: store, ids: selected.map { [$0] } ?? []) } label: { label("样式", "textformat") }
-                    .disabled(selected == nil)
-                Menu { ExpandLevelMenu(store: store) } label: { label("层级", "square.3.layers.3d.down.right") }
-                Menu { MapAppearanceMenu(store: store) } label: { label("外观", "paintpalette") }
-                separator
-                Menu {
-                    Button("导出为图片 (PNG)…", action: onExport)
-                    Button("导出为 Anki 牌组 (.apkg)…") { store.exportApkg() }
-                } label: { label("导出", "square.and.arrow.up") }
+            }
+            .buttonStyle(.plain)
+            .disabled(selected == nil)
+            .help("将此节点及其下属分支制作成一张闪卡 (⌘K)")
+
+            // 3. Edit Note
+            dockButton(
+                title: "备注",
+                symbol: hasNote ? "note.text" : "note.text.badge.plus",
+                tint: hasNote ? .accentColor : .primary,
+                help: "添加或编辑节点备注"
+            ) {
+                if let selected { onEditNote(selected) }
+            }
+            .disabled(selected == nil)
+
+            // 4. Node Format Menu
+            Menu {
+                NodeFormatMenu(store: store, ids: selected.map { [$0] } ?? [], withShortcuts: true)
+            } label: {
+                dockItemSurface(title: "样式", symbol: "textformat")
             }
             .menuIndicator(.hidden)
-            .buttonStyle(.borderless)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .buttonStyle(.plain)
+            .disabled(selected == nil)
+            .help("文字大小、加粗、颜色、高亮与完成标记")
+
+            // 5. Collapse / Expand
+            if hasChildren, let selected {
+                dockButton(
+                    title: node?.isCollapsed == true ? "展开" : "收起",
+                    symbol: node?.isCollapsed == true ? "chevron.right.circle" : "chevron.down.circle",
+                    help: "折叠或展开下属分支 (⌘.)"
+                ) {
+                    store.toggleCollapsed(selected)
+                }
+            }
+
+            divider
+
+            // 6. Compact Zoom Control (macOS & iPad, or menu on compact iPhone)
+            if !compact {
+                HStack(spacing: 2) {
+                    Button { onZoom(1 / 1.2) } label: {
+                        Image(systemName: "minus")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 26, height: 30)
+                    }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .help("缩小 (⌘-)")
+
+                    Button(action: onResetZoom) {
+                        Text("\(Int((scale * 100).rounded()))%")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 40, minHeight: 30)
+                    }
+                    .help("点击重置为 100%")
+
+                    Button { onZoom(1.2) } label: {
+                        Image(systemName: "plus")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 26, height: 30)
+                    }
+                    .keyboardShortcut("=", modifiers: .command)
+                    .help("放大 (⌘=)")
+                }
+                .buttonStyle(.plain)
+            }
+
+            // 7. Delete Node
+            Button(role: .destructive) {
+                if let selected { onDelete(selected) }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : .red)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(selected == nil)
+            .help("删除选中节点及其子节点 (Delete)")
         }
-        .fixedSize(horizontal: !compact, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
-        .padding(.top, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .appleGlassBar(cornerRadius: 24)
         .padding(.horizontal, 12)
+        .padding(.bottom, 12)
     }
 
-    private var separator: some View {
-        Divider().frame(height: 18).padding(.horizontal, 2)
+    private var divider: some View {
+        Divider()
+            .frame(height: 18)
+            .padding(.horizontal, 2)
     }
 
     @ViewBuilder
-    private func label(_ title: String, _ image: String) -> some View {
+    private func dockLabel(title: String, symbol: String) -> some View {
         if compact {
-            Image(systemName: image).frame(minWidth: 26, minHeight: 24)
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
         } else {
-            Label(title, systemImage: image).labelStyle(.titleAndIcon).font(.callout)
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .medium))
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+            }
         }
     }
 
-    private func item(_ title: String, _ image: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { label(title, image) }.help(help)
+    private func dockItemSurface(title: String, symbol: String, tint: Color = .primary) -> some View {
+        dockLabel(title: title, symbol: symbol)
+            .foregroundStyle(selected == nil && title != "子主题" ? Color.secondary.opacity(0.45) : tint)
+            .padding(.horizontal, compact ? 8 : 9)
+            .frame(height: 32)
+            .contentShape(Capsule())
+    }
+
+    private func dockButton(
+        title: String,
+        symbol: String,
+        tint: Color = .primary,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            dockItemSurface(title: title, symbol: symbol, tint: tint)
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }

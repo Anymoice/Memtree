@@ -1,0 +1,144 @@
+import Foundation
+import MindAnkiCore
+import Observation
+import SwiftUI
+
+/// Appearance override selectable in Settings.
+enum AppAppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+/// User-facing preferences persisted in `UserDefaults` and observed across UI views.
+@MainActor
+@Observable
+final class AppPreferences {
+    private let defaults: UserDefaults
+
+    var appearance: AppAppearanceMode {
+        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+    }
+
+    var defaultViewMode: DocumentViewMode {
+        didSet { defaults.set(defaultViewMode.rawValue, forKey: DocumentViewMode.defaultsKey) }
+    }
+
+    var defaultMapStructure: MapStructure {
+        didSet { defaults.set(defaultMapStructure.rawValue, forKey: Keys.mapStructure) }
+    }
+
+    var defaultMapTheme: MapTheme {
+        didSet { defaults.set(defaultMapTheme.rawValue, forKey: Keys.mapTheme) }
+    }
+
+    var defaultMapEdge: MapEdgeStyle {
+        didSet { defaults.set(defaultMapEdge.rawValue, forKey: Keys.mapEdge) }
+    }
+
+    var defaultDailyNewLimit: Int {
+        didSet { defaults.set(defaultDailyNewLimit, forKey: Keys.dailyNewLimit) }
+    }
+
+    /// When `true`, tapping "困难" in 3-option review triggers FSRS relearning (`.again`);
+    /// when `false`, it applies the FSRS `.hard` interval penalty without resetting.
+    var hardTriggersRelearn: Bool {
+        didSet { defaults.set(hardTriggersRelearn, forKey: Keys.hardTriggersRelearn) }
+    }
+
+    var showIntervalPreview: Bool {
+        didSet { defaults.set(showIntervalPreview, forKey: Keys.showIntervalPreview) }
+    }
+
+    var enableHaptics: Bool {
+        didSet { defaults.set(enableHaptics, forKey: Keys.enableHaptics) }
+    }
+
+    var showCanvasGrid: Bool {
+        didSet { defaults.set(showCanvasGrid, forKey: Keys.showCanvasGrid) }
+    }
+
+    private var customFlagNames: [Int: String] {
+        didSet {
+            let dict = Dictionary(uniqueKeysWithValues: customFlagNames.map { ("\($0.key)", $0.value) })
+            defaults.set(dict, forKey: Keys.flagNames)
+        }
+    }
+
+    private enum Keys {
+        static let appearance = "app.appearance"
+        static let mapStructure = "mindmap.defaultStructure"
+        static let mapTheme = "mindmap.defaultTheme"
+        static let mapEdge = "mindmap.defaultEdge"
+        static let dailyNewLimit = "cards.defaultDailyNewLimit"
+        static let hardTriggersRelearn = "review.hardTriggersRelearn"
+        static let showIntervalPreview = "review.showIntervalPreview"
+        static let enableHaptics = "review.enableHaptics"
+        static let showCanvasGrid = "mindmap.showCanvasGrid"
+        static let flagNames = "cards.flagNames"
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearanceMode.init(rawValue:)) ?? .system
+        defaultViewMode = defaults.string(forKey: DocumentViewMode.defaultsKey).flatMap(DocumentViewMode.init(rawValue:)) ?? .mindMap
+        defaultMapStructure = defaults.string(forKey: Keys.mapStructure).flatMap(MapStructure.init(rawValue:)) ?? .balanced
+        defaultMapTheme = defaults.string(forKey: Keys.mapTheme).flatMap(MapTheme.init(rawValue:)) ?? .mist
+        defaultMapEdge = defaults.string(forKey: Keys.mapEdge).flatMap(MapEdgeStyle.init(rawValue:)) ?? .curve
+        let storedLimit = defaults.object(forKey: Keys.dailyNewLimit) as? Int
+        defaultDailyNewLimit = max(0, storedLimit ?? Document.defaultDailyNewLimit)
+        hardTriggersRelearn = (defaults.object(forKey: Keys.hardTriggersRelearn) as? Bool) ?? true
+        showIntervalPreview = (defaults.object(forKey: Keys.showIntervalPreview) as? Bool) ?? true
+        enableHaptics = (defaults.object(forKey: Keys.enableHaptics) as? Bool) ?? true
+        showCanvasGrid = (defaults.object(forKey: Keys.showCanvasGrid) as? Bool) ?? true
+        if let raw = defaults.dictionary(forKey: Keys.flagNames) as? [String: String] {
+            var parsed: [Int: String] = [:]
+            for (k, v) in raw {
+                if let idx = Int(k), !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    parsed[idx] = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            customFlagNames = parsed
+        } else {
+            customFlagNames = [:]
+        }
+    }
+
+    func flagName(_ flag: CardFlag) -> String {
+        if flag == .none { return "无旗标" }
+        if let custom = customFlagNames[flag.rawValue], !custom.isEmpty { return custom }
+        return flag.defaultName
+    }
+
+    func setFlagName(_ name: String, for flag: CardFlag) {
+        guard flag != .none else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == flag.defaultName {
+            customFlagNames.removeValue(forKey: flag.rawValue)
+        } else {
+            customFlagNames[flag.rawValue] = trimmed
+        }
+    }
+
+    func resetFlagNames() {
+        customFlagNames = [:]
+    }
+}

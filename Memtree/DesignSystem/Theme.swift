@@ -1,11 +1,11 @@
 import MindAnkiCore
 import SwiftUI
 
-/// Visual language: calm neutrals, one accent, semantic memory colours.
+/// Apple Human Interface Guidelines design tokens and shared UI components.
 enum Theme {
     static let corner: CGFloat = 12
-    static let cardCorner: CGFloat = 20
-    static let clozeOrange = Color(red: 0.95, green: 0.55, blue: 0.10)
+    static let cardCorner: CGFloat = 18
+    static let clozeOrange = Color.orange
 
     static var windowBackground: Color {
         #if os(macOS)
@@ -30,13 +30,41 @@ enum Theme {
         Color(uiColor: .secondarySystemGroupedBackground)
         #endif
     }
+
+    static var tertiaryGroupedBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .underPageBackgroundColor)
+        #else
+        Color(uiColor: .tertiarySystemGroupedBackground)
+        #endif
+    }
+}
+
+/// Apple Freeform / Maps style floating glass container.
+struct GlassBarModifier: ViewModifier {
+    var cornerRadius: CGFloat = 22
+
+    func body(content: Content) -> some View {
+        content
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+    }
+}
+
+extension View {
+    func appleGlassBar(cornerRadius: CGFloat = 22) -> some View {
+        modifier(GlassBarModifier(cornerRadius: cornerRadius))
+    }
 }
 
 extension MasteryLevel {
-    /// 灰=未制卡 · 蓝=新卡 · 橙=学习中/今日待复习 · 红=逾期/易忘 · 绿=已掌握
     var color: Color {
         switch self {
-        case .noCards: .gray
+        case .noCards: .secondary
         case .fresh: .blue
         case .learning: .orange
         case .weak: .red
@@ -49,7 +77,7 @@ extension MasteryLevel {
         case .noCards: "未制卡"
         case .fresh: "新卡"
         case .learning: "学习中"
-        case .weak: "逾期/易忘"
+        case .weak: "需巩固"
         case .mastered: "已掌握"
         }
     }
@@ -76,12 +104,79 @@ extension CardType {
     }
 }
 
+extension CardGrade {
+    var title: String {
+        switch self {
+        case .hard: "困难"
+        case .normal: "一般"
+        case .easy: "简单"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .hard: "tortoise"
+        case .normal: "checkmark.circle"
+        case .easy: "hare"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .hard: .red
+        case .normal: .blue
+        case .easy: .green
+        }
+    }
+}
+
+extension CardFlag {
+    var color: Color {
+        switch self {
+        case .none: .secondary
+        case .red: .red
+        case .orange: .orange
+        case .green: .green
+        case .blue: .blue
+        case .pink: .pink
+        case .teal: .teal
+        case .purple: .purple
+        }
+    }
+
+    var colorName: String {
+        switch self {
+        case .none: "无"
+        case .red: "红色"
+        case .orange: "橙色"
+        case .green: "绿色"
+        case .blue: "蓝色"
+        case .pink: "粉色"
+        case .teal: "青色"
+        case .purple: "紫色"
+        }
+    }
+
+    var defaultName: String {
+        switch self {
+        case .none: "无旗标"
+        case .red: "重点"
+        case .orange: "易错"
+        case .green: "理解"
+        case .blue: "概念"
+        case .pink: "例题"
+        case .teal: "拓展"
+        case .purple: "待查"
+        }
+    }
+}
+
 extension Rating {
     var title: String {
         switch self {
         case .again: "重来"
         case .hard: "困难"
-        case .good: "良好"
+        case .good: "一般"
         case .easy: "简单"
         }
     }
@@ -90,13 +185,13 @@ extension Rating {
         switch self {
         case .again: .red
         case .hard: .orange
-        case .good: .green
-        case .easy: .blue
+        case .good: .blue
+        case .easy: .green
         }
     }
 }
 
-/// Small capsule badge.
+/// Small native capsule badge.
 struct Pill: View {
     var text: String
     var systemImage: String?
@@ -107,30 +202,31 @@ struct Pill: View {
             if let systemImage { Image(systemName: systemImage) }
             Text(text)
         }
-        .font(.caption2.weight(.semibold))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .font(.caption2.weight(.medium))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
         .foregroundStyle(tint)
-        .background(tint.opacity(0.13), in: Capsule())
+        .background(tint.opacity(0.12), in: Capsule())
     }
 }
 
-/// Due-count capsule for sidebars / lists.
+/// Due-count capsule for lists.
 struct CountBadge: View {
     var count: Int
+    var tint: Color = .accentColor
     var body: some View {
         if count > 0 {
             Text("\(count)")
-                .font(.caption2.weight(.bold).monospacedDigit())
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
                 .foregroundStyle(.white)
-                .background(Color.accentColor, in: Capsule())
+                .background(tint, in: Capsule())
         }
     }
 }
 
-/// Renders cloze runs as styled SwiftUI text (for cards and mind-map labels).
+/// Renders cloze runs as styled SwiftUI text.
 struct ClozeText: View {
     var source: String
     var activeIndex: Int
@@ -153,7 +249,7 @@ struct ClozeText: View {
     }
 }
 
-/// Simple markdown-ish text: renders `**bold**`, `*italic*` via AttributedString(markdown:).
+/// Simple inline Markdown text (`**bold**`, `*italic*`).
 struct RichLine: View {
     var text: String
     var font: Font = .body

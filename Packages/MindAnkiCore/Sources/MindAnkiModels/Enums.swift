@@ -47,7 +47,7 @@ public enum CardState: String, Codable, Sendable, CaseIterable, Hashable {
     case relearning
 }
 
-/// The four FSRS / Anki grading buttons.
+/// The four canonical FSRS / Anki grading outcomes stored in `review_logs`.
 public enum Rating: Int, Codable, Sendable, CaseIterable, Hashable, Comparable {
     case again = 1
     case hard = 2
@@ -55,4 +55,49 @@ public enum Rating: Int, Codable, Sendable, CaseIterable, Hashable, Comparable {
     case easy = 4
 
     public static func < (lhs: Rating, rhs: Rating) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// Three-tier card difficulty / review choice ("困难", "一般", "简单").
+public enum CardGrade: String, Codable, Sendable, CaseIterable, Hashable {
+    case hard
+    case normal
+    case easy
+
+    public init(rating: Rating) {
+        switch rating {
+        case .again, .hard: self = .hard
+        case .good: self = .normal
+        case .easy: self = .easy
+        }
+    }
+
+    /// Maps the 3-button UI choice to the underlying FSRS rating.
+    /// - Parameter hardTriggersRelearn: when `true` (default), `hard` uses `.again`
+    ///   so difficult / forgotten cards are re-learned promptly; when `false`, uses `.hard`.
+    public func fsrsRating(hardTriggersRelearn: Bool = true) -> Rating {
+        switch self {
+        case .hard: hardTriggersRelearn ? .again : .hard
+        case .normal: .good
+        case .easy: .easy
+        }
+    }
+}
+
+/// Category flag on a flashcard (values `0…7` match Anki's `cards.flags & 7`).
+public enum CardFlag: Int, Codable, Sendable, CaseIterable, Hashable {
+    case none = 0
+    case red = 1
+    case orange = 2
+    case green = 3
+    case blue = 4
+    case pink = 5
+    case teal = 6
+    case purple = 7
+
+    /// Non-empty flags in display order.
+    public static let palette: [CardFlag] = [.red, .orange, .green, .blue, .pink, .teal, .purple]
+
+    public init(ankiFlags: Int) {
+        self = CardFlag(rawValue: ankiFlags & 7) ?? .none
+    }
 }

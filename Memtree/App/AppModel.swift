@@ -3,12 +3,6 @@ import MindAnkiCore
 import Observation
 import SwiftUI
 
-/// Sidebar / navigation selection.
-enum SidebarItem: Hashable {
-    case section(AppSection)
-    case document(RowID)
-}
-
 /// Snapshot of the library observed from the database.
 struct LibrarySnapshot: Sendable, Equatable {
     var folders: [Folder] = []
@@ -16,8 +10,8 @@ struct LibrarySnapshot: Sendable, Equatable {
     var counts: [RowID: DeckCounts] = [:]
 }
 
-/// Process-wide application state: owns the database, repositories, the
-/// observed library and app-level navigation.
+/// Process-wide application state: owns the database, repositories, preferences,
+/// the observed library and 4-tab navigation.
 @MainActor
 @Observable
 final class AppModel {
@@ -28,12 +22,15 @@ final class AppModel {
     }
 
     private(set) var launchState: LaunchState = .launching
-    var selection: SidebarItem? = .section(.today)
-    /// iPhone tab selection.
-    var tab: AppSection = .library
+    /// Active top-level tab (1: 思维导图, 2: 卡片, 3: 学习统计, 4: 设置).
+    var tab: AppSection = .mindMap
+    /// Selected document inside the 思维导图 workspace.
+    var selectedDocumentID: RowID?
+    /// Incremented on explicit `open(_:)` calls so compact NavigationStack pushes reliably.
+    var openDocumentToken = UUID()
 
     private(set) var library = LibrarySnapshot()
-    /// Currently running review session (presented full screen / in a sheet).
+    /// Currently running review session (presented full screen on iOS / sheet on macOS).
     var session: ReviewSession?
     /// Global, user-visible error / info banner.
     var banner: Banner?
@@ -45,6 +42,7 @@ final class AppModel {
     private var clockTask: Task<Void, Never>?
     private var documentStores: [RowID: DocumentStore] = [:]
 
+    let preferences = AppPreferences()
     let updater = UpdateChecker()
     let cloud = CloudSyncController()
     let transfer = TransferController()
@@ -106,6 +104,9 @@ final class AppModel {
     private func attach(_ db: AppDatabase) {
         launchState = .ready(db)
         reloadSettings()
+        if let first = try? OutlineRepository(db).documents().first?.id {
+            selectedDocumentID = first
+        }
         startObserving(db)
     }
 
@@ -129,7 +130,12 @@ final class AppModel {
             do {
                 for try await snapshot in stream {
                     guard let self else { return }
-                    if snapshot != self.library { self.library = snapshot }
+                    if snapshot != self.library {
+                        self.library = snapshot
+                        if let sel = self.selectedDocumentID, !snapshot.documents.contains(where: { $0.id == sel }) {
+                            self.selectedDocumentID = snapshot.documents.first?.id
+                        }
+                    }
                 }
             } catch {
                 self?.show(error)
@@ -186,9 +192,16 @@ final class AppModel {
     }
 
     @discardableResult
-    func createDocument(in folderID: RowID? = nil, title: String = "未命名文档") -> Document? {
+    func createDocument(in folderID: RowID? = nil, title: String = "未命名导图") -> Document? {
         do {
-            let doc = try outline.createDocument(title: title, folderID: folderID)
+            let doc = try outline.createDocument(
+                title: title,
+                folderID: folderID,
+                dailyNewLimit: preferences.defaultDailyNewLimit,
+                mapStructure: preferences.defaultMapStructure,
+                mapTheme: preferences.defaultMapTheme,
+                mapEdge: preferences.defaultMapEdge
+            )
             open(doc.id!)
             return doc
         } catch {
@@ -199,8 +212,9 @@ final class AppModel {
 
     func open(_ documentID: RowID, revealing nodeID: RowID? = nil) {
         if let nodeID { pendingReveal = (documentID, nodeID) }
-        selection = .document(documentID)
-        tab = .library
+        selectedDocumentID = documentID
+        openDocumentToken = UUID()
+        tab = .mindMap
     }
 
     /// Starts a review session for a scope.
@@ -209,7 +223,7 @@ final class AppModel {
         do {
             let cards = try review.queue(scope)
             guard !cards.isEmpty else {
-                info(scope.isDaily ? "今天的卡片都复习完了 🎉" : "这个范围内没有可复习的卡片")
+                info(scope.isDaily ? "今天的卡片都复习完了" : "当前筛选范围内没有需要复习的卡片")
                 return
             }
             session = ReviewSession(app: self, database: db, scope: scope, cards: cards,

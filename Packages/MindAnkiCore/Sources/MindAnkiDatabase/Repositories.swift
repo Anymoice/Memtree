@@ -121,14 +121,59 @@ public struct BrowserRow: Sendable, Hashable, Identifiable {
 }
 
 public struct BrowserFilter: Sendable, Hashable {
-    public enum StateFilter: String, Sendable, CaseIterable { case all, new, learning, review, suspended, due, mistakes }
+    public enum StateFilter: String, Sendable, CaseIterable {
+        case all
+        case due
+        case starred
+        case flagged
+        case familiar
+        case new
+        case learning
+        case review
+        case suspended
+        case mistakes
+    }
     public var text: String = ""
     public var documentID: RowID?
     public var state: StateFilter = .all
-    public init(text: String = "", documentID: RowID? = nil, state: StateFilter = .all) {
+    public var grade: CardGrade?
+    public var flag: CardFlag?
+
+    public init(
+        text: String = "",
+        documentID: RowID? = nil,
+        state: StateFilter = .all,
+        grade: CardGrade? = nil,
+        flag: CardFlag? = nil
+    ) {
         self.text = text
         self.documentID = documentID
         self.state = state
+        self.grade = grade
+        self.flag = flag
+    }
+}
+
+public struct BrowserSummary: Sendable, Hashable {
+    public var total = 0
+    public var due = 0
+    public var hard = 0
+    public var normal = 0
+    public var easy = 0
+    public var starred = 0
+    public var flagged = 0
+    public var familiar = 0
+    public var suspended = 0
+    public var byFlag: [CardFlag: Int] = [:]
+
+    public init() {}
+
+    public func count(for grade: CardGrade) -> Int {
+        switch grade {
+        case .hard: hard
+        case .normal: normal
+        case .easy: easy
+        }
     }
 }
 
@@ -146,12 +191,22 @@ public struct BrowserRepository: Sendable {
         if let doc = filter.documentID { clauses.append("c.document_id = ?"); args.append(doc) }
         switch filter.state {
         case .all: break
-        case .new: clauses.append("c.state = 'new' AND c.is_suspended = 0")
-        case .learning: clauses.append("c.state IN ('learning','relearning') AND c.is_suspended = 0")
-        case .review: clauses.append("c.state = 'review' AND c.is_suspended = 0")
+        case .new: clauses.append("c.state = 'new' AND c.is_suspended = 0 AND c.is_familiar = 0")
+        case .learning: clauses.append("c.state IN ('learning','relearning') AND c.is_suspended = 0 AND c.is_familiar = 0")
+        case .review: clauses.append("c.state = 'review' AND c.is_suspended = 0 AND c.is_familiar = 0")
         case .suspended: clauses.append("c.is_suspended = 1")
-        case .due: clauses.append("c.due_at <= ? AND c.state <> 'new' AND c.is_suspended = 0"); args.append(now.timeIntervalSince1970)
-        case .mistakes: clauses.append("c.lapses >= 2")
+        case .due: clauses.append("c.due_at <= ? AND c.state <> 'new' AND c.is_suspended = 0 AND c.is_familiar = 0"); args.append(now.timeIntervalSince1970)
+        case .mistakes: clauses.append("c.lapses >= 2 AND c.is_familiar = 0")
+        case .starred: clauses.append("c.is_starred = 1")
+        case .flagged: clauses.append("c.flag > 0")
+        case .familiar: clauses.append("c.is_familiar = 1")
+        }
+        if let grade = filter.grade {
+            clauses.append(ReviewRepository.gradePredicate(for: grade, alias: "c"))
+        }
+        if let flag = filter.flag, flag != .none {
+            clauses.append("c.flag = ?")
+            args.append(flag.rawValue)
         }
         let text = filter.text.trimmingCharacters(in: .whitespaces)
         if !text.isEmpty {
@@ -174,6 +229,35 @@ public struct BrowserRepository: Sendable {
         return try rows.map { row in
             BrowserRow(card: try Flashcard(row: row), content: row["n_content"], note: row["n_note"], documentTitle: row["d_title"])
         }
+    }
+
+    public static func summary(_ db: Database, documentID: RowID? = nil, now: Date = .now) throws -> BrowserSummary {
+        var s = BrowserSummary()
+        let cards: [Flashcard]
+        if let documentID {
+            cards = try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
+        } else {
+            cards = try Flashcard.fetchAll(db)
+        }
+        s.total = cards.count
+        for c in cards {
+            if c.isStarred { s.starred += 1 }
+            if c.flag != .none {
+                s.flagged += 1
+                s.byFlag[c.flag, default: 0] += 1
+            }
+            if c.isFamiliar { s.familiar += 1 }
+            if c.isSuspended { s.suspended += 1 }
+            if !c.isSuspended && !c.isFamiliar && c.state != .new && c.dueAt <= now {
+                s.due += 1
+            }
+            switch c.effectiveGrade {
+            case .hard: s.hard += 1
+            case .normal: s.normal += 1
+            case .easy: s.easy += 1
+            }
+        }
+        return s
     }
 }
 
@@ -201,6 +285,9 @@ public struct CollectionStats: Sendable, Hashable {
     public var learningCards = 0
     public var reviewCards = 0
     public var matureCards = 0
+    public var familiarCards = 0
+    public var starredCards = 0
+    public var flaggedCards = 0
     public var suspendedCards = 0
     public var totalReviews = 0
     public var streakDays = 0
@@ -248,7 +335,7 @@ public struct StatisticsRepository: Sendable {
     public func forecast(days: Int = 30, now: Date = .now) throws -> [ForecastStat] {
         try database.reader.read { db in
             let start = studyDay.start(of: now)
-            let dues = try Double.fetchAll(db, sql: "SELECT due_at FROM flashcards WHERE is_suspended = 0 AND state <> 'new' AND due_at < ?",
+            let dues = try Double.fetchAll(db, sql: "SELECT due_at FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state <> 'new' AND due_at < ?",
                                            arguments: [start.addingTimeInterval(Double(days) * 86_400).timeIntervalSince1970])
             var counts = Array(repeating: 0, count: days)
             for due in dues {
@@ -266,6 +353,9 @@ public struct StatisticsRepository: Sendable {
             s.totalCards = cards.count
             var rSum = 0.0, rN = 0
             for c in cards {
+                if c.isStarred { s.starredCards += 1 }
+                if c.flag != .none { s.flaggedCards += 1 }
+                if c.isFamiliar { s.familiarCards += 1; continue }
                 if c.isSuspended { s.suspendedCards += 1; continue }
                 switch c.state {
                 case .new: s.newCards += 1

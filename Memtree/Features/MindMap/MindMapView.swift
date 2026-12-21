@@ -25,7 +25,7 @@ struct MapNodeStyle: Hashable {
 
     var fontSize: CGFloat {
         let base: CGFloat = switch depth {
-        case 0: 19
+        case 0: 18
         case 1: 15
         default: 13.5
         }
@@ -36,7 +36,7 @@ struct MapNodeStyle: Hashable {
     var isSemibold: Bool { depth == 1 || heading > 0 }
 
     var font: Font {
-        var f = Font.system(size: fontSize, weight: isBold ? .bold : isSemibold ? .semibold : .regular)
+        var f = Font.system(size: fontSize, weight: isBold ? .bold : isSemibold ? .semibold : .regular, design: .rounded)
         if textStyle.contains(.italic) { f = f.italic() }
         return f
     }
@@ -55,13 +55,12 @@ struct MapNodeStyle: Hashable {
 
     var cornerRadius: CGFloat {
         switch depth {
-        case 0: 16
-        case 1: 11
+        case 0: 14
+        case 1: 10
         default: 8
         }
     }
 
-    /// Width of the done check and note glyph next to the label.
     var accessoryWidth: CGFloat { (isDone ? 19 : 0) + (hasNote ? 17 : 0) }
 }
 
@@ -93,7 +92,6 @@ final class MindMapMeasurer {
 // MARK: - Connectors
 
 enum MindMapEdges {
-    /// Where a connector leaves the parent and enters the child.
     static func anchors(parent a: CGRect, parentUnderline: Bool, child b: CGRect, childUnderline: Bool,
                         direction: MindMapLayout.Direction) -> (CGPoint, CGPoint) {
         let ay = parentUnderline ? a.maxY : a.midY
@@ -117,7 +115,6 @@ enum MindMapEdges {
         }
     }
 
-    /// Stroked connector path (all styles except `tapered`, and its fallback).
     static func path(_ s: CGPoint, _ e: CGPoint, direction: MindMapLayout.Direction, style: MapEdgeStyle) -> Path {
         var p = Path()
         p.move(to: s)
@@ -157,7 +154,6 @@ enum MindMapEdges {
         return p
     }
 
-    /// Filled branch that narrows from `w0` at the parent to `w1` at the child.
     static func tapered(_ s: CGPoint, _ e: CGPoint, direction: MindMapLayout.Direction, w0: CGFloat, w1: CGFloat) -> Path {
         let (c1, c2) = controls(s, e, direction)
         let n = 18
@@ -169,7 +165,6 @@ enum MindMapEdges {
                 x: u * u * u * s.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * e.x,
                 y: u * u * u * s.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * e.y
             )
-            // Derivative for the normal.
             var d = CGPoint(
                 x: 3 * u * u * (c1.x - s.x) + 6 * u * t * (c2.x - c1.x) + 3 * t * t * (e.x - c2.x),
                 y: 3 * u * u * (c1.y - s.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (e.y - c2.y)
@@ -189,8 +184,8 @@ enum MindMapEdges {
 
     static func lineWidth(childDepth: Int) -> CGFloat {
         switch childDepth {
-        case 1: 2.6
-        case 2: 1.9
+        case 1: 2.4
+        case 2: 1.8
         default: 1.4
         }
     }
@@ -198,8 +193,7 @@ enum MindMapEdges {
 
 // MARK: - Canvas
 
-/// Static rendering of a laid-out mind map (connectors + nodes). Used by the
-/// interactive view, the PNG export and the review context drawer.
+/// Static rendering of a laid-out mind map (connectors + nodes).
 struct MindMapCanvas: View {
     let tree: OutlineTree
     let root: RowID?
@@ -209,6 +203,7 @@ struct MindMapCanvas: View {
     var edgeStyle: MapEdgeStyle = .curve
     var mastery: [RowID: MasteryLevel] = [:]
     var heatmap = false
+    var showGrid = false
     var selected: RowID?
     /// Nodes to emphasise (review context: the card node and its lineage).
     var highlight: Set<RowID> = []
@@ -223,7 +218,7 @@ struct MindMapCanvas: View {
     var onDrop: ((RowID, RowID?) -> Void)?
     var contextMenu: ((RowID) -> AnyView)?
 
-    static let margin: CGFloat = 48
+    static let margin: CGFloat = 64
 
     private var palette: MapPalette { theme.palette }
 
@@ -241,8 +236,8 @@ struct MindMapCanvas: View {
             tree: tree, root: root,
             rootSize: measurer.size(rootTitle, style: rootStyle),
             config: MindMapLayout.Config(
-                horizontalGap: structure == .tree ? 40 : 52,
-                verticalGap: structure.usesUnderlineTopics ? 12 : 16,
+                horizontalGap: structure == .tree ? 40 : 54,
+                verticalGap: structure.usesUnderlineTopics ? 13 : 16,
                 structure: structure,
                 treeIndent: 34
             )
@@ -263,8 +258,13 @@ struct MindMapCanvas: View {
         let m = Self.margin
         let size = CGSize(width: result.bounds.width + m * 2, height: result.bounds.height + m * 2)
         ZStack(alignment: .topLeading) {
-            Canvas { ctx, _ in drawEdges(ctx, result: result, margin: m) }
-                .frame(width: size.width, height: size.height)
+            Canvas { ctx, canvasSize in
+                if showGrid {
+                    drawDotGrid(ctx, size: canvasSize)
+                }
+                drawEdges(ctx, result: result, margin: m)
+            }
+            .frame(width: size.width, height: size.height)
 
             ForEach(result.order, id: \.self) { key in
                 if let frame = result.frames[key] {
@@ -283,6 +283,22 @@ struct MindMapCanvas: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .background { if drawsBackground { palette.canvas } }
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
+    }
+
+    /// Subtle Apple Freeform-style dot grid.
+    private func drawDotGrid(_ ctx: GraphicsContext, size: CGSize) {
+        let step: CGFloat = 24
+        var dots = Path()
+        var y: CGFloat = step / 2
+        while y < size.height {
+            var x: CGFloat = step / 2
+            while x < size.width {
+                dots.addEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
+                x += step
+            }
+            y += step
+        }
+        ctx.fill(dots, with: .color(palette.dotGrid.opacity(0.65)))
     }
 
     // MARK: Connectors
@@ -311,7 +327,6 @@ struct MindMapCanvas: View {
                 ctx.stroke(path, with: .color(color.opacity(0.85)),
                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
             }
-            // Underline topics: the branch line continues under the child's label.
             if isUnderline(b) {
                 var line = Path()
                 line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
@@ -346,7 +361,7 @@ struct MindMapCanvas: View {
             if isSelected || isHighlighted {
                 RoundedRectangle(cornerRadius: style.cornerRadius + 3, style: .continuous)
                     .strokeBorder(Color.accentColor.opacity(isSelected ? 1 : 0.6), lineWidth: 2)
-                    .padding(-4)
+                    .padding(-3)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -366,16 +381,16 @@ struct MindMapCanvas: View {
         let shape = RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
         if isRoot {
             shape.fill(palette.rootFill)
-                .shadow(color: .black.opacity(palette.isDark ? 0.4 : 0.14), radius: 8, y: 2)
+                .shadow(color: .black.opacity(palette.isDark ? 0.35 : 0.12), radius: 8, y: 2)
         } else if style.depth == 1 {
             shape.fill((heat ?? branch).opacity(palette.topicFillOpacity + (heat != nil ? 0.08 : 0)))
-                .overlay(shape.strokeBorder((heat ?? branch).opacity(0.9), lineWidth: 1.4))
+                .overlay(shape.strokeBorder((heat ?? branch).opacity(0.85), lineWidth: 1.2))
                 .background(shape.fill(palette.canvas))
         } else if style.underlineTopic {
             if let heat { shape.fill(heat.opacity(0.18)) } else { Color.clear }
         } else {
             shape.fill(heat.map { $0.opacity(0.2) } ?? palette.boxFill)
-                .overlay(shape.strokeBorder((heat ?? branch).opacity(0.55), lineWidth: 1))
+                .overlay(shape.strokeBorder((heat ?? branch).opacity(0.5), lineWidth: 1))
         }
     }
 
@@ -408,38 +423,34 @@ struct MindMapCanvas: View {
                     .opacity(style.isDone ? 0.55 : 1)
                     .fixedSize(horizontal: false, vertical: true)
                 if style.hasNote {
-                    Image(systemName: "text.alignleft")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(isRoot ? palette.rootText.opacity(0.7) : palette.secondaryText)
+                    Image(systemName: "note.text")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(isRoot ? palette.rootText.opacity(0.75) : palette.secondaryText)
                         .frame(width: 13)
                 }
             }
         }
     }
 
-    /// Card marker: a branch / Q&A card shows a "卡" tag on the node's corner;
-    /// clozes show a small dashed marker.
+    /// Clean Apple-native card indicator pill on the node's top-right corner.
     @ViewBuilder
     private func cardBadge(node: OutlineNode, level: MasteryLevel) -> some View {
-        let tint: Color = heatmap && level != .noCards ? level.color : Color(hex: 0xF26B3A)
+        let tint: Color = (heatmap && level != .noCards) ? level.color : .accentColor
         if node.qaCardMode != .none {
-            HStack(spacing: 2) {
-                Image(systemName: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.fill.on.rectangle.fill")
-                Text("卡")
-            }
-            .font(.system(size: 9, weight: .heavy))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(tint))
-            .overlay(Capsule().strokeBorder(palette.canvas, lineWidth: 1.5))
-            .offset(x: 10, y: -9)
-            .help(node.isBranchCard ? "分支卡：本节点 + 整个分支" : "问答卡：答案为备注")
+            Image(systemName: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(tint))
+                .overlay(Capsule().strokeBorder(palette.canvas, lineWidth: 1.5))
+                .offset(x: 9, y: -8)
+                .help(node.isBranchCard ? "分支卡：此节点及下属分支已制卡" : "问答卡：已制卡")
         } else if ClozeParser.containsCloze(node.content) {
             Image(systemName: "rectangle.dashed")
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(heatmap && level != .noCards ? level.color : Theme.clozeOrange)
-                .padding(2)
+                .padding(2.5)
                 .background(Circle().fill(palette.canvas))
                 .offset(x: 7, y: -7)
         }
@@ -515,17 +526,19 @@ private struct NodeDragDrop: ViewModifier {
     }
 }
 
-// MARK: - Interactive view
+// MARK: - Interactive Mind Map View
 
-/// Interactive mind map for a document: zoom / pan, keyboard editing, styles,
-/// structures / themes / connectors, card making, heat map and PNG export.
+/// Interactive mind map with Apple Freeform-style bottom-center floating editing dock.
 struct MindMapView: View {
+    @Environment(AppModel.self) private var app
     @Bindable var store: DocumentStore
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
     @State private var selected: RowID?
     @State private var editing: RowID?
     @State private var editText = ""
+    @State private var noteEditingID: RowID?
+    @State private var noteEditText = ""
     @State private var exportDocument: PNGDocument?
     @State private var isExporting = false
     @FocusState private var focused: Bool
@@ -535,7 +548,7 @@ struct MindMapView: View {
             ScrollViewReader { proxy in
                 ScrollView([.horizontal, .vertical]) {
                     let natural = canvasSize
-                    canvas(interactive: true)
+                    canvas(interactive: true, showGrid: app.preferences.showCanvasGrid)
                         .scaleEffect(scale, anchor: .topLeading)
                         .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
                         .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .center)
@@ -546,9 +559,31 @@ struct MindMapView: View {
                         .onChanged { scale = clamp(baseScale * $0.magnification) }
                         .onEnded { _ in baseScale = scale }
                 )
-                .overlay(alignment: .top) { MindMapToolbar(store: store, selected: selected, onExport: exportPNG) }
-                .overlay(alignment: .bottomTrailing) { zoomControls(proxy: proxy, viewport: geo.size) }
-                .overlay(alignment: .bottomLeading) { if store.heatmap { legend } }
+                // Bottom-centre Apple floating editing dock
+                .overlay(alignment: .bottom) {
+                    VStack(spacing: 8) {
+                        if store.heatmap {
+                            legend
+                        }
+                        MindMapBottomBar(
+                            store: store,
+                            selected: selected,
+                            scale: scale,
+                            onZoom: zoom,
+                            onResetZoom: {
+                                withAnimation(.easeOut(duration: 0.15)) { scale = 1 }
+                                baseScale = 1
+                            },
+                            onEditNote: beginNoteEditing,
+                            onDelete: { id in
+                                let parent = store.tree.parent(of: id)
+                                store.delete(id)
+                                selected = parent
+                                store.focusedNodeID = parent
+                            }
+                        )
+                    }
+                }
                 .onChange(of: store.focusRequest) { _, req in
                     guard let req else { return }
                     selected = req.nodeID
@@ -563,8 +598,23 @@ struct MindMapView: View {
                 .onChange(of: store.mapStructure) { _, _ in
                     DispatchQueue.main.async { withAnimation { proxy.scrollTo("root", anchor: .center) } }
                 }
+                .onChange(of: store.centerRootToken) { _, _ in
+                    withAnimation { proxy.scrollTo("root", anchor: .center) }
+                }
+                .onChange(of: store.fitViewportToken) { _, _ in
+                    let s = canvasSize
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        scale = clamp(min(geo.size.width / max(s.width, 1), geo.size.height / max(s.height, 1), 1.2))
+                    }
+                    baseScale = scale
+                }
+                .onChange(of: store.exportPNGToken) { _, _ in
+                    exportPNG()
+                }
                 .onAppear {
-                    DispatchQueue.main.async { proxy.scrollTo("root", anchor: store.mapStructure == .balanced ? .center : .leading) }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("root", anchor: store.mapStructure == .balanced ? .center : .leading)
+                    }
                 }
             }
         }
@@ -573,17 +623,20 @@ struct MindMapView: View {
         .focusEffectDisabled()
         .onKeyPress(phases: .down, action: handleKey)
         .onAppear { focused = true }
+        .sheet(isPresented: Binding(get: { noteEditingID != nil }, set: { if !$0 { noteEditingID = nil } })) {
+            noteEditorSheet
+        }
         .fileExporter(isPresented: $isExporting, document: exportDocument, contentType: .png,
                       defaultFilename: "\(rootTitle).png") { result in
             if case .failure(let error) = result { store.reportError(error) }
         }
     }
 
-    private func canvas(interactive: Bool) -> MindMapCanvas {
+    private func canvas(interactive: Bool, showGrid: Bool = false) -> MindMapCanvas {
         MindMapCanvas(
             tree: store.tree, root: store.hoisted, rootTitle: rootTitle,
             structure: store.mapStructure, theme: store.mapTheme, edgeStyle: store.mapEdge,
-            mastery: store.mastery, heatmap: store.heatmap,
+            mastery: store.mastery, heatmap: store.heatmap, showGrid: showGrid,
             selected: interactive ? selected : nil, editing: interactive ? editing : nil, editText: $editText,
             onTap: select, onDoubleTap: beginEditing,
             onToggleCollapse: { store.toggleCollapsed($0) },
@@ -598,7 +651,7 @@ struct MindMapView: View {
             let t = ClozeRenderer.plainText(n.content)
             return t.isEmpty ? "未命名" : t
         }
-        return store.title.isEmpty ? "未命名文档" : store.title
+        return store.title.isEmpty ? "未命名导图" : store.title
     }
 
     private var canvasSize: CGSize {
@@ -608,10 +661,52 @@ struct MindMapView: View {
 
     private func clamp(_ s: CGFloat) -> CGFloat { min(max(s, 0.2), 3) }
 
+    // MARK: Note Sheet
+
+    private func beginNoteEditing(_ id: RowID) {
+        noteEditText = store.tree[id]?.note ?? ""
+        noteEditingID = id
+    }
+
+    private var noteEditorSheet: some View {
+        NavigationStack {
+            Form {
+                if let id = noteEditingID, let node = store.tree[id] {
+                    Section("主题") {
+                        Text(ClozeRenderer.plainText(node.content).isEmpty ? "（未命名主题）" : ClozeRenderer.plainText(node.content))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("备注内容") {
+                    TextField("补充说明（问答卡的背面答案或分支卡补充说明）", text: $noteEditText, axis: .vertical)
+                        .lineLimit(4...12)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("节点备注")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { noteEditingID = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        if let id = noteEditingID {
+                            store.setNote(id, noteEditText)
+                        }
+                        noteEditingID = nil
+                    }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 280)
+        #endif
+    }
+
     // MARK: Export
 
     private func exportPNG() {
-        let renderer = ImageRenderer(content: canvas(interactive: false))
+        let renderer = ImageRenderer(content: canvas(interactive: false, showGrid: false))
         renderer.scale = 2
         #if os(macOS)
         let data = renderer.nsImage.flatMap { image -> Data? in
@@ -626,56 +721,23 @@ struct MindMapView: View {
         isExporting = true
     }
 
-    // MARK: Controls
-
-    private func zoomControls(proxy: ScrollViewProxy, viewport: CGSize) -> some View {
-        VStack(spacing: 2) {
-            Button { zoom(1.2) } label: { Image(systemName: "plus").frame(width: 28, height: 26) }
-                .keyboardShortcut("=", modifiers: .command)
-                .help("放大 (⌘=)")
-            Text("\(Int(scale * 100))%")
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-            Button { zoom(1 / 1.2) } label: { Image(systemName: "minus").frame(width: 28, height: 26) }
-                .keyboardShortcut("-", modifiers: .command)
-                .help("缩小 (⌘-)")
-            Divider().frame(width: 20)
-            Button {
-                let s = canvasSize
-                scale = clamp(min(viewport.width / s.width, viewport.height / s.height, 1.2))
-                baseScale = scale
-            } label: { Image(systemName: "arrow.down.left.and.arrow.up.right").frame(width: 28, height: 26) }
-                .help("适应窗口")
-            Button {
-                withAnimation { proxy.scrollTo("root", anchor: .center) }
-            } label: { Image(systemName: "dot.circle.viewfinder").frame(width: 28, height: 26) }
-                .help("回到中心主题")
-        }
-        .buttonStyle(.borderless)
-        .padding(.vertical, 6)
-        .padding(.horizontal, 3)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(14)
-    }
-
     private func zoom(_ factor: CGFloat) {
         withAnimation(.easeOut(duration: 0.15)) { scale = clamp(scale * factor) }
         baseScale = scale
     }
 
     private var legend: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             ForEach([MasteryLevel.fresh, .learning, .weak, .mastered], id: \.self) { level in
                 HStack(spacing: 4) {
-                    Circle().fill(level.color).frame(width: 8, height: 8)
+                    Circle().fill(level.color).frame(width: 7, height: 7)
                     Text(level.label).font(.caption2)
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule())
-        .padding(14)
+        .appleGlassBar(cornerRadius: 16)
     }
 
     // MARK: Selection & editing
@@ -719,6 +781,7 @@ struct MindMapView: View {
             return .handled
         case .return:
             if command, let t = target { store.toggleDone(ids: [t]); return .handled }
+            if press.modifiers.contains(.shift), let t = target { beginNoteEditing(t); return .handled }
             if let t = target { store.insertSibling(after: t) } else { store.insertChild(of: store.hoisted) }
             return .handled
         case .space:
@@ -728,6 +791,7 @@ struct MindMapView: View {
                 let parent = store.tree.parent(of: t)
                 store.delete(t)
                 selected = parent
+                store.focusedNodeID = parent
             }
             return .handled
         case .leftArrow:
@@ -757,8 +821,6 @@ struct MindMapView: View {
         return .ignored
     }
 
-    /// Arrow keys follow the visual direction: on the left side of a balanced
-    /// map, ← goes to children and → to the parent.
     private func horizontalNeighbour(of id: RowID, towardsRight: Bool) -> RowID {
         let layout = canvas(interactive: false).layout
         let direction = layout.frames[id]?.direction ?? .right

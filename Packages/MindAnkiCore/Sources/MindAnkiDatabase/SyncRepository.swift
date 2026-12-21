@@ -313,8 +313,8 @@ public struct SyncRepository: Sendable {
                 SELECT c.*, n.sync_id AS node_sync_id FROM flashcards c
                 JOIN outline_nodes n ON n.id = c.node_id WHERE c.sync_id = ?
                 """
-            text = ["node_sync_id", "card_type", "state"]
-            ints = ["cloze_index", "is_suspended", "elapsed_days", "scheduled_days", "learning_steps", "reps", "lapses"]
+            text = ["node_sync_id", "card_type", "state", "last_grade"]
+            ints = ["cloze_index", "is_suspended", "is_starred", "flag", "is_familiar", "elapsed_days", "scheduled_days", "learning_steps", "reps", "lapses"]
             doubles = ["stability", "difficulty"]
             dates = ["due_at", "last_review_at", "created_at", "updated_at"]
         case .reviewLog:
@@ -603,7 +603,8 @@ public struct SyncRepository: Sendable {
     }
 
     static let cardStateColumns = [
-        "is_suspended", "state", "due_at", "stability", "difficulty", "elapsed_days", "scheduled_days",
+        "is_suspended", "is_starred", "flag", "is_familiar", "last_grade",
+        "state", "due_at", "stability", "difficulty", "elapsed_days", "scheduled_days",
         "learning_steps", "reps", "lapses", "last_review_at", "created_at", "updated_at",
     ]
 
@@ -612,8 +613,14 @@ public struct SyncRepository: Sendable {
         guard CardState(rawValue: state) != nil else { throw SyncError.invalidValue(.card, "state") }
         let createdAt = try r.requiredTime("created_at")
         let dueAt = try r.requiredTime("due_at")
+        let flag = min(max(r["flag"].intValue ?? 0, 0), 7)
+        let lastGrade = r["last_grade"].textValue.flatMap(CardGrade.init(rawValue:))?.rawValue
         let values: [DatabaseValue] = [
-            (r["is_suspended"].intValue ?? 0).databaseValue,
+            ((r["is_suspended"].intValue ?? 0) != 0 ? Int64(1) : Int64(0)).databaseValue,
+            ((r["is_starred"].intValue ?? 0) != 0 ? Int64(1) : Int64(0)).databaseValue,
+            flag.databaseValue,
+            ((r["is_familiar"].intValue ?? 0) != 0 ? Int64(1) : Int64(0)).databaseValue,
+            lastGrade?.databaseValue ?? .null,
             state.databaseValue,
             dueAt.databaseValue,
             (r["stability"].doubleValue ?? 0).databaseValue,

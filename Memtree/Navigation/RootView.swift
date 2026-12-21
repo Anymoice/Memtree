@@ -2,12 +2,9 @@ import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Chooses the platform-appropriate shell once the database is ready.
+/// Chooses the platform-appropriate Apple-native 4-tab shell once the database is ready.
 struct RootView: View {
     @Environment(AppModel.self) private var app
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
 
     var body: some View {
         Group {
@@ -15,9 +12,13 @@ struct RootView: View {
             case .launching:
                 ProgressView("正在打开资料库…")
             case let .failed(message):
-                ContentUnavailableView("无法打开本地数据库", systemImage: "externaldrive.badge.exclamationmark", description: Text(message))
+                ContentUnavailableView(
+                    "无法打开本地数据库",
+                    systemImage: "externaldrive.badge.exclamationmark",
+                    description: Text(message)
+                )
             case .ready:
-                shell
+                platformShell
                     .modifier(SessionPresenter())
                     .modifier(TransferPresenter())
             }
@@ -26,127 +27,247 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private var shell: some View {
+    private var platformShell: some View {
         #if os(macOS)
-        SplitShellView()
+        MacTabShellView()
         #else
-        if horizontalSizeClass == .regular {
-            SplitShellView()
-        } else {
-            TabShellView()
-        }
+        IOSTabShellView()
         #endif
     }
 }
 
-// MARK: - Split shell (macOS / iPad)
+// MARK: - iOS & iPadOS 4-Tab Shell
 
-struct SplitShellView: View {
+#if os(iOS)
+struct IOSTabShellView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        @Bindable var app = app
+        TabView(selection: $app.tab) {
+            Group {
+                if horizontalSizeClass == .regular {
+                    MindMapSplitWorkspace()
+                } else {
+                    MindMapCompactWorkspace()
+                }
+            }
+            .tabItem {
+                Label(AppSection.mindMap.title, systemImage: AppSection.mindMap.systemImage)
+            }
+            .tag(AppSection.mindMap)
+
+            NavigationStack {
+                CardsView()
+            }
+            .tabItem {
+                Label(AppSection.cards.title, systemImage: AppSection.cards.systemImage)
+            }
+            .badge(app.totalDue)
+            .tag(AppSection.cards)
+
+            NavigationStack {
+                StatisticsView()
+            }
+            .tabItem {
+                Label(AppSection.statistics.title, systemImage: AppSection.statistics.systemImage)
+            }
+            .tag(AppSection.statistics)
+
+            NavigationStack {
+                SettingsView(embeddedInTab: true)
+            }
+            .tabItem {
+                Label(AppSection.settings.title, systemImage: AppSection.settings.systemImage)
+            }
+            .tag(AppSection.settings)
+        }
+    }
+}
+
+/// Compact (iPhone) mind-map tab: folders & documents list pushing into the canvas.
+struct MindMapCompactWorkspace: View {
+    @Environment(AppModel.self) private var app
+    @State private var path: [RowID] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            LibraryView()
+                .navigationDestination(for: RowID.self) { docID in
+                    DocumentView(store: app.store(for: docID), showsBackButton: true)
+                        .id(docID)
+                        .toolbar(.hidden, for: .navigationBar)
+                        .toolbar(.hidden, for: .tabBar)
+                }
+        }
+        .onChange(of: app.openDocumentToken) { _, _ in
+            guard let id = app.selectedDocumentID else { return }
+            if path.last != id {
+                path = [id]
+            }
+        }
+    }
+}
+#endif
+
+// MARK: - macOS Unified 4-Tab Shell
+
+#if os(macOS)
+struct MacTabShellView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Group {
+            switch app.tab {
+            case .mindMap:
+                MindMapSplitWorkspace()
+            case .cards:
+                NavigationStack {
+                    CardsView()
+                        .modifier(MacPrincipalTabToolbar())
+                }
+            case .statistics:
+                NavigationStack {
+                    StatisticsView()
+                        .modifier(MacPrincipalTabToolbar())
+                }
+            case .settings:
+                NavigationStack {
+                    SettingsView(embeddedInTab: true)
+                        .modifier(MacPrincipalTabToolbar())
+                }
+            }
+        }
+    }
+}
+
+/// Places the 4-tab Apple segmented control in the unified macOS window toolbar.
+struct MacPrincipalTabToolbar: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        @Bindable var app = app
+        content.toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("页面", selection: $app.tab) {
+                    ForEach(AppSection.allCases) { section in
+                        if section == .cards, app.totalDue > 0 {
+                            Label("\(section.labelText) (\(app.totalDue))", systemImage: section.systemImage)
+                                .tag(section)
+                        } else {
+                            Label(section.labelText, systemImage: section.systemImage)
+                                .tag(section)
+                        }
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 340, idealWidth: 420)
+            }
+        }
+    }
+}
+#endif
+
+// MARK: - Regular-width Mind Map Split Workspace (macOS & iPad)
+
+struct MindMapSplitWorkspace: View {
+    @Environment(AppModel.self) private var app
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var query = ""
+    @State private var hits: [SearchHit] = []
     @State private var prompt: NamePrompt?
     @State private var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
         @Bindable var app = app
-        NavigationSplitView {
-            List(selection: $app.selection) {
-                Section {
-                    sectionRow(.today, badge: app.totalDue)
-                    sectionRow(.cardBrowser)
-                    sectionRow(.statistics)
-                    #if os(iOS)
-                    sectionRow(.settings)
-                    #endif
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            List(selection: $app.selectedDocumentID) {
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Section("搜索结果") {
+                        if hits.isEmpty {
+                            Text("没有匹配的节点")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(hits) { hit in
+                            Button {
+                                app.open(hit.documentID, revealing: hit.nodeID)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ClozeRenderer.plainText(hit.content))
+                                        .lineLimit(2)
+                                    Text(hit.documentTitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else {
+                    LibrarySidebarSection(prompt: $prompt, deleteTarget: $deleteTarget)
                 }
-                LibrarySidebarSection(prompt: $prompt, deleteTarget: $deleteTarget)
             }
             .listStyle(.sidebar)
+            .searchable(text: $query, placement: .sidebar, prompt: "搜索导图节点或 #标签")
+            .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
             .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 340)
-            .navigationTitle("Memtree")
+            .navigationTitle("思维导图")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            prompt = NamePrompt(kind: .newDocument(folder: nil), text: "")
+                        } label: {
+                            Label("新建思维导图", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            prompt = NamePrompt(kind: .newFolder(parent: nil), text: "")
+                        } label: {
+                            Label("新建文件夹", systemImage: "folder.badge.plus")
+                        }
+                        Divider()
+                        Button {
+                            app.transfer.beginImport(into: nil)
+                        } label: {
+                            Label("导入 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.down")
+                        }
+                    } label: {
+                        Label("新建", systemImage: "plus")
+                    } primaryAction: {
+                        app.createDocument()
+                    }
+                    .help("点击新建思维导图，长按或点箭头查看更多")
+                }
+            }
             .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
         } detail: {
-            NavigationStack {
-                DetailDestination(item: app.selection ?? .section(.today))
-            }
-        }
-    }
-
-    private func sectionRow(_ section: AppSection, badge: Int = 0) -> some View {
-        NavigationLink(value: SidebarItem.section(section)) {
-            Label(section.title, systemImage: section.systemImage)
-                .badge(badge)
-        }
-    }
-}
-
-/// Detail column content for a sidebar selection.
-struct DetailDestination: View {
-    @Environment(AppModel.self) private var app
-    let item: SidebarItem
-
-    var body: some View {
-        switch item {
-        case .section(.today): ReviewHallView()
-        case .section(.cardBrowser): CardBrowserView()
-        case .section(.statistics): StatisticsView()
-        case .section(.library): LibraryView()
-        case .section(.settings): SettingsView()
-        case .document(let id):
-            DocumentView(store: app.store(for: id))
-                .id(id)
-        }
-    }
-}
-
-// MARK: - Tab shell (iPhone)
-
-struct TabShellView: View {
-    @Environment(AppModel.self) private var app
-    @State private var libraryPath = NavigationPath()
-
-    var body: some View {
-        @Bindable var app = app
-        TabView(selection: $app.tab) {
-            NavigationStack(path: $libraryPath) {
-                LibraryView()
-                    .navigationDestination(for: SidebarItem.self) { item in
-                        DetailDestination(item: item)
+            Group {
+                if let id = app.selectedDocumentID {
+                    DocumentView(
+                        store: app.store(for: id),
+                        onToggleSidebar: {
+                            withAnimation {
+                                columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+                            }
+                        }
+                    )
+                    .id(id)
+                } else {
+                    ContentUnavailableView {
+                        Label("选择或新建一份思维导图", systemImage: "point.3.connected.trianglepath.dotted")
+                    } description: {
+                        Text("在脉络中梳理知识，选中任意节点即可一键制卡。")
+                    } actions: {
+                        Button("新建思维导图") { app.createDocument() }
+                            .buttonStyle(.borderedProminent)
                     }
+                }
             }
-            .tabItem { Label(AppSection.library.title, systemImage: AppSection.library.systemImage) }
-            .tag(AppSection.library)
-
-            NavigationStack { ReviewHallView() }
-                .tabItem { Label(AppSection.today.title, systemImage: AppSection.today.systemImage) }
-                .badge(app.totalDue)
-                .tag(AppSection.today)
-
-            NavigationStack { ManageView() }
-                .tabItem { Label("统计与管理", systemImage: AppSection.statistics.systemImage) }
-                .tag(AppSection.statistics)
+            #if os(macOS)
+            .modifier(MacPrincipalTabToolbar())
+            #endif
         }
-        // Programmatic navigation (search hits, "edit in outline" from review / browser).
-        .onChange(of: app.selection) { _, selection in
-            guard case .document(let id)? = selection else { return }
-            if libraryPath.count > 0 { libraryPath.removeLast(libraryPath.count) }
-            libraryPath.append(SidebarItem.document(id))
-        }
-    }
-}
-
-/// iPhone "统计与管理" tab: statistics, card browser, settings.
-struct ManageView: View {
-    var body: some View {
-        List {
-            Section {
-                NavigationLink { StatisticsView() } label: { Label("学习统计", systemImage: "chart.bar.xaxis") }
-                NavigationLink { CardBrowserView() } label: { Label("卡片浏览器", systemImage: "rectangle.stack") }
-            }
-            Section {
-                NavigationLink { SettingsView() } label: { Label("设置", systemImage: "gearshape") }
-            }
-        }
-        .navigationTitle("统计与管理")
     }
 }
 
@@ -199,13 +320,13 @@ struct TransferPresenter: ViewModifier {
                         Text(status).font(.callout)
                     }
                     .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .appleGlassBar(cornerRadius: 18)
                 }
             }
     }
 }
 
-/// Auto-dismissing info / error banner.
+/// Auto-dismissing Apple-style capsule banner.
 struct BannerOverlay: View {
     @Environment(AppModel.self) private var app
 
@@ -227,8 +348,7 @@ struct BannerOverlay: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.regularMaterial, in: Capsule())
-            .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+            .appleGlassBar(cornerRadius: 24)
             .padding(.top, 10)
             .transition(.move(edge: .top).combined(with: .opacity))
             .task(id: banner.id) {

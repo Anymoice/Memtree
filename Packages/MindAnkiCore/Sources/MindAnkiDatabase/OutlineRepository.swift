@@ -62,10 +62,28 @@ public struct OutlineRepository: Sendable {
 
     /// Creates a document with one empty top-level node ready for typing.
     @discardableResult
-    public func createDocument(title: String, folderID: RowID? = nil, now: Date = .now) throws -> Document {
+    public func createDocument(
+        title: String,
+        folderID: RowID? = nil,
+        dailyNewLimit: Int = Document.defaultDailyNewLimit,
+        mapStructure: MapStructure = .balanced,
+        mapTheme: MapTheme = .mist,
+        mapEdge: MapEdgeStyle = .curve,
+        now: Date = .now
+    ) throws -> Document {
         try writer.write { db in
             let order = try nextOrder(db, sql: "SELECT MAX(sort_order) FROM documents WHERE folder_id IS ?", folderID)
-            var doc = Document(folderID: folderID, title: Self.cleanName(title, fallback: "未命名文档"), sortOrder: order, createdAt: now, updatedAt: now)
+            var doc = Document(
+                folderID: folderID,
+                title: Self.cleanName(title, fallback: "未命名文档"),
+                sortOrder: order,
+                dailyNewLimit: max(0, dailyNewLimit),
+                createdAt: now,
+                updatedAt: now,
+                mapStructure: mapStructure,
+                mapTheme: mapTheme,
+                mapEdge: mapEdge
+            )
             try doc.insert(db)
             var first = OutlineNode(documentID: doc.id!, sortOrder: 1, createdAt: now, updatedAt: now)
             try first.insert(db)
@@ -90,6 +108,12 @@ public struct OutlineRepository: Sendable {
     public func setDailyNewLimit(_ id: RowID, _ limit: Int) throws {
         try writer.write { db in
             try db.execute(sql: "UPDATE documents SET daily_new_limit = ? WHERE id = ?", arguments: [max(0, limit), id])
+        }
+    }
+
+    public func setAllDailyNewLimits(_ limit: Int) throws {
+        try writer.write { db in
+            try db.execute(sql: "UPDATE documents SET daily_new_limit = ?", arguments: [max(0, limit)])
         }
     }
 
