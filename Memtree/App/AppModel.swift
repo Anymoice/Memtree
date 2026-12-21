@@ -141,7 +141,8 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard let self, let db = self.database else { return }
-                if let counts = try? db.reader.read({ try ReviewRepository.deckCounts($0, now: .now, studyDay: self.studyDay) }) {
+                let day = self.studyDay
+                if let counts = try? await db.reader.read({ try ReviewRepository.deckCounts($0, now: .now, studyDay: day) }) {
                     self.library.counts = counts
                 }
             }
