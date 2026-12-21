@@ -5,7 +5,7 @@
 // Module graph (arrows = "depends on"):
 //
 //   MindAnkiCore (umbrella, re-exports everything)
-//     ├── MindAnkiApkg ──► MindAnkiDatabase, MindAnkiSync, ZIPFoundation, GRDB
+//     ├── MindAnkiApkg ──► MindAnkiDatabase, MindAnkiSync, ZIPFoundation, zstd, GRDB
 //     ├── MindAnkiSync ──► MindAnkiModels
 //     ├── MindAnkiDatabase ──► MindAnkiModels, MindAnkiSync, MindAnkiFSRS, GRDB
 //     ├── MindAnkiFSRS ──► MindAnkiModels (pure Swift, no third-party deps)
@@ -38,6 +38,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", from: "0.9.19"),
+        // Official zstd C library — decodes modern Anki packages (collection.anki21b, media).
+        .package(url: "https://github.com/facebook/zstd.git", from: "1.5.6"),
     ],
     targets: [
         // MARK: Pure domain
@@ -78,6 +80,7 @@ let package = Package(
                 "MindAnkiDatabase",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "ZIPFoundation", package: "ZIPFoundation"),
+                .product(name: "libzstd", package: "zstd"),
             ],
             resources: [.copy("Resources/Templates")],
             swiftSettings: commonSettings
@@ -112,6 +115,8 @@ let package = Package(
             dependencies: [
                 "MindAnkiApkg",
                 .product(name: "GRDB", package: "GRDB.swift"),
+                .product(name: "ZIPFoundation", package: "ZIPFoundation"),
+                .product(name: "libzstd", package: "zstd"),
             ]
         ),
     ],

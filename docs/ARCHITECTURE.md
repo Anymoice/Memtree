@@ -35,7 +35,7 @@ Memtree/
 │   │   ├── MindAnkiSync/            # 挖空解析/编辑、#标签解析、节点→卡片差分规划器
 │   │   ├── MindAnkiDatabase/        # GRDB：迁移、Record 映射、Repository（M1）
 │   │   │   └── Resources/SchemaV1.sql
-│   │   ├── MindAnkiApkg/            # Anki schema-11 DDL、SHA-1/csum、模板、导入导出引擎（M4）
+│   │   ├── MindAnkiApkg/            # 全版本 .apkg 读取（2.0/2.1/2.1.50+ zstd）、schema-11 DDL、SHA-1/csum、模板
 │   │   │   └── Resources/Templates/ # MindAnki Basic / Cloze HTML+CSS
 │   │   └── MindAnkiCore/            # 伞模块：@_exported 全部子模块
 │   └── Tests/                       # Swift Testing，每个模块一个测试 target
@@ -55,6 +55,7 @@ flowchart TD
     Apkg --> DB
     Apkg --> Sync
     Apkg --> ZIP[(ZIPFoundation)]
+    Apkg --> ZSTD[(facebook/zstd)]
     DB --> GRDB[(GRDB.swift 7)]
     DB --> Sync[MindAnkiSync]
     DB --> FSRS[MindAnkiFSRS]
@@ -118,7 +119,7 @@ sequenceDiagram
 
 | 阶段 | 交付 |
 | --- | --- |
-| **M0（本次）** | 仓库骨架、Schema v1 + 迁移、领域模型、挖空/标签/差分纯函数、FSRS 参数与记忆公式、Anki schema-11 常量与模板，全部带测试 |
+| **M0** | 仓库骨架、Schema v1 + 迁移、领域模型、挖空/标签/差分纯函数、FSRS 参数与记忆公式、Anki schema-11 常量与模板，全部带测试；全版本 `.apkg` 读取层（zstd + protobuf + schema 11/18 归一化） |
 | M1 | Repository 层（节点 CRUD + 卡片同步 + 标签）、FSRS 完整调度器（短期步进/模糊）、复习队列查询、示例知识库 |
 | M2 | 侧栏文档树、大纲编辑器（桥接文本视图、键盘命令、聚焦、挖空渲染、设卡徽章） |
 | M3 | 导图布局引擎（Reingold–Tilford/Walker 线性改进）、Canvas 渲染、分屏联动、热力图层、分支复习 |

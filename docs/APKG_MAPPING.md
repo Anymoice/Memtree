@@ -69,12 +69,18 @@ flowchart LR
 | 进度（可选） | FSRS → `type/queue/due/ivl/factor`；或全部导出为新卡 |
 | 模板 | 两套模型 JSON 写入 `col.models`（`css`、`tmpls`、`flds`、`sortf`、`req`） |
 
-## 5. 现代格式 `collection.anki21b`（需决策）
+## 5. 全版本兼容矩阵（已实现读取层）
 
-Anki 2.1.50+ 默认导出 `anki21b`（zstd 压缩、schema 18：`notetypes`/`decks`/`fields`/`templates` 独立表，`meta` 为 protobuf，`media` 为 zstd+protobuf），
-此时包内的 `collection.anki21`/`anki2` 只是一张“请升级 Anki”的占位卡。
+| Anki 客户端 | 包内容 | `ApkgFormat` | 读取方式 |
+| --- | --- | --- | --- |
+| Anki 2.0 | `collection.anki2`（schema 11）+ JSON `media` + 原始媒体 | `.legacy1` | 直接读取 |
+| Anki 2.1.0 – 2.1.49 / 新版勾选「支持旧版」 | `collection.anki21`（schema 11）+ JSON `media` | `.legacy2` | 直接读取 |
+| Anki ≥ 2.1.50 默认 / AnkiMobile / AnkiDroid 2.16+ | `meta`(protobuf v3) + zstd `collection.anki21b`（schema 18）+ 占位 `collection.anki2` + zstd/protobuf `media` + zstd 媒体 | `.latest` | `Zstd` 流式解压 → `ProtobufReader` 解析配置 |
 
-- iOS/macOS 系统不自带 zstd 解码。方案：引入 `facebook/zstd` 官方 SwiftPM C 目标（BSD 许可，纯本地，体积约 300 KB），在 M4 实现 schema 18 读取器。
-- 若不引入：检测到 `anki21b` 时提示用户在 Anki 导出时勾选「支持旧版 Anki（Support older Anki versions）」。
+实现要点（`MindAnkiApkg`）：
+- [`ApkgPackage`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/ApkgPackage.swift)：按 `meta` → `anki21b` → `anki21` → `anki2` 顺序判定格式，**绝不误读新版包里的“请升级 Anki”占位库**；媒体按需解压，拒绝含路径分隔符的文件名（zip-slip 防护）。
+- [`Zstd`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/Zstd.swift)：基于官方 `facebook/zstd` SwiftPM 包的流式解码（Anki 写入的帧不带内容长度），支持多帧拼接与解压炸弹上限。
+- [`ProtobufReader`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/ProtobufReader.swift)：零依赖 wire-format 解析，只解 `PackageMetadata`、`MediaEntries`、`Notetype.Config`(kind/sort_field_idx/css)、`CardTemplate.Config`(q/a_format)、`DeckKind`(normal/filtered)。
+- [`AnkiCollectionReader`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/AnkiCollectionReader.swift)：schema 11（`col` JSON）与 schema 15–18（独立表 + protobuf）统一归一化为 [`AnkiCollection`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/AnkiCollection.swift)；注册 Anki 自定义 `unicase` 排序规则；牌组名分隔符 `::` / `\u{1F}` 均支持；筛选牌组中的卡片解析回原牌组（`odid`/`odue`）；读取 Anki ≥ 23.10 写入 `cards.data` 的 FSRS 记忆状态 `{"s","d"}`，导入时**直接沿用稳定性与难度**而非近似换算。
 
-导出始终使用 schema 11（所有 Anki 客户端均可导入），不受此影响。
+导出始终写 schema 11 的 `collection.anki21` + `collection.anki2`（所有 Anki 客户端均可导入）。
