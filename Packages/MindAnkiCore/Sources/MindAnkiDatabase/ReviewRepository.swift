@@ -1,0 +1,315 @@
+import Foundation
+import GRDB
+import MindAnkiFSRS
+import MindAnkiModels
+import MindAnkiSync
+
+/// What a review session draws from.
+public enum ReviewScope: Sendable, Hashable, Codable {
+    /// Daily FSRS queue (due + daily new limit). `nil` = every document.
+    case daily(documentID: RowID?)
+    /// Every card of a document (cram).
+    case document(RowID)
+    /// Every card under a node, the node included (mind-map branch review).
+    case subtree(RowID)
+    /// Every card on nodes carrying `#tag`.
+    case tag(String)
+    /// Mistake book: `lapses >= 2`.
+    case mistakes
+
+    public var isDaily: Bool { if case .daily = self { true } else { false } }
+}
+
+/// Per-deck counters shown as badges.
+public struct DeckCounts: Sendable, Hashable {
+    public var newAvailable: Int
+    public var learning: Int
+    public var review: Int
+    public var total: Int
+    public var dueTotal: Int { newAvailable + learning + review }
+
+    public init(newAvailable: Int = 0, learning: Int = 0, review: Int = 0, total: Int = 0) {
+        self.newAvailable = newAvailable
+        self.learning = learning
+        self.review = review
+        self.total = total
+    }
+}
+
+/// Heat-map classification of a node (worst card wins).
+public enum MasteryLevel: Int, Sendable, Hashable, Comparable, CaseIterable {
+    /// No cards on the node.
+    case none = 0
+    /// Stable, not due.
+    case mastered = 1
+    /// New, never studied.
+    case fresh = 2
+    /// Learning / relearning, or due today.
+    case learning = 3
+    /// Overdue, or a frequently forgotten card.
+    case weak = 4
+
+    public static func < (l: MasteryLevel, r: MasteryLevel) -> Bool { l.rawValue < r.rawValue }
+}
+
+/// Snapshot needed to undo one review.
+public struct ReviewUndo: Sendable, Hashable {
+    public var before: Flashcard
+    public var logID: RowID?
+}
+
+/// Day boundary (Anki-style rollover hour, default 4 am local time).
+public struct StudyDay: Sendable, Hashable {
+    public var rolloverHour: Int
+    public var calendar: Calendar
+
+    public init(rolloverHour: Int = 4, calendar: Calendar = .current) {
+        self.rolloverHour = rolloverHour
+        self.calendar = calendar
+    }
+
+    public func start(of date: Date) -> Date {
+        let shifted = date.addingTimeInterval(TimeInterval(-rolloverHour * 3600))
+        return calendar.startOfDay(for: shifted).addingTimeInterval(TimeInterval(rolloverHour * 3600))
+    }
+
+    public func end(of date: Date) -> Date {
+        calendar.date(byAdding: .day, value: 1, to: start(of: date)) ?? start(of: date).addingTimeInterval(86_400)
+    }
+}
+
+/// Queue building, grading and scheduling statistics.
+public struct ReviewRepository: Sendable {
+    public let database: AppDatabase
+    public var studyDay: StudyDay
+    /// Learning cards due within this window are shown now (Anki "learn ahead").
+    public var learnAhead: TimeInterval = 20 * 60
+
+    public init(_ database: AppDatabase, studyDay: StudyDay = StudyDay()) {
+        self.database = database
+        self.studyDay = studyDay
+    }
+
+    // MARK: Counts
+
+    /// Counters for every document (missing documents have no cards).
+    public func deckCounts(now: Date = .now) throws -> [RowID: DeckCounts] {
+        try database.reader.read { db in try Self.deckCounts(db, now: now, studyDay: studyDay, learnAhead: learnAhead) }
+    }
+
+    public static func deckCounts(_ db: Database, now: Date, studyDay: StudyDay = StudyDay(), learnAhead: TimeInterval = 1200) throws -> [RowID: DeckCounts] {
+        let dayStart = studyDay.start(of: now).timeIntervalSince1970
+        let dayEnd = studyDay.end(of: now).timeIntervalSince1970
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT d.id AS doc, d.daily_new_limit AS lim,
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0 AND c.state = 'new') AS new_count,
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0
+                    AND c.state IN ('learning','relearning') AND c.due_at <= ?) AS lrn,
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id AND c.is_suspended = 0
+                    AND c.state = 'review' AND c.due_at < ?) AS rev,
+              (SELECT COUNT(*) FROM flashcards c WHERE c.document_id = d.id) AS total,
+              (SELECT COUNT(DISTINCT l.card_id) FROM review_logs l JOIN flashcards c ON c.id = l.card_id
+                    WHERE c.document_id = d.id AND l.state_before = 'new' AND l.reviewed_at >= ?) AS introduced
+            FROM documents d
+            """, arguments: [now.timeIntervalSince1970 + learnAhead, dayEnd, dayStart])
+        var result: [RowID: DeckCounts] = [:]
+        for row in rows {
+            let limit: Int = row["lim"]
+            let introduced: Int = row["introduced"]
+            let newCount: Int = row["new_count"]
+            result[row["doc"]] = DeckCounts(
+                newAvailable: max(0, min(newCount, limit - introduced)),
+                learning: row["lrn"],
+                review: row["rev"],
+                total: row["total"]
+            )
+        }
+        return result
+    }
+
+    // MARK: Queue
+
+    /// Ordered card IDs for a session.
+    /// - Daily: due learning cards → due reviews (oldest first) → new cards
+    ///   (per-document limit minus cards already introduced today, in outline order).
+    /// - Cram scopes: every unsuspended card in scope, most urgent first.
+    public func queue(_ scope: ReviewScope, now: Date = .now) throws -> [Flashcard] {
+        try database.reader.read { db in try queue(db, scope, now: now) }
+    }
+
+    func queue(_ db: Database, _ scope: ReviewScope, now: Date) throws -> [Flashcard] {
+        switch scope {
+        case .daily(let documentID):
+            let counts = try Self.deckCounts(db, now: now, studyDay: studyDay, learnAhead: learnAhead)
+            let docFilter = documentID.map { "AND document_id = \($0)" } ?? ""
+            let learning = try Flashcard.fetchAll(db, sql: """
+                SELECT * FROM flashcards WHERE is_suspended = 0 AND state IN ('learning','relearning')
+                AND due_at <= ? \(docFilter) ORDER BY due_at
+                """, arguments: [now.timeIntervalSince1970 + learnAhead])
+            let reviews = try Flashcard.fetchAll(db, sql: """
+                SELECT * FROM flashcards WHERE is_suspended = 0 AND state = 'review'
+                AND due_at < ? \(docFilter) ORDER BY due_at
+                """, arguments: [studyDay.end(of: now).timeIntervalSince1970])
+            var fresh: [Flashcard] = []
+            let docs = documentID.map { [$0] } ?? Array(counts.keys).sorted()
+            for doc in docs {
+                let limit = counts[doc]?.newAvailable ?? 0
+                guard limit > 0 else { continue }
+                fresh += try Flashcard.fetchAll(db, sql: """
+                    SELECT c.* FROM flashcards c JOIN outline_nodes n ON n.id = c.node_id
+                    WHERE c.document_id = ? AND c.is_suspended = 0 AND c.state = 'new'
+                    ORDER BY c.created_at, n.sort_order, c.cloze_index LIMIT ?
+                    """, arguments: [doc, limit])
+            }
+            return learning + reviews + fresh
+        case .document(let id):
+            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE document_id = ? AND is_suspended = 0 ORDER BY due_at, id", arguments: [id])
+        case .subtree(let root):
+            let ids = try OutlineRepository.subtreeIDs(db, rootID: root)
+            let all = try Flashcard.filter(ids.contains(Column("node_id"))).filter(Column("is_suspended") == false).fetchAll(db)
+            // Keep outline order: pre-order of the subtree, then cloze index.
+            let rank = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+            let node = try OutlineNode.fetchOne(db, key: root)
+            if let doc = node?.documentID {
+                let tree = OutlineTree(nodes: try OutlineRepository.nodes(db, documentID: doc))
+                let pre = Dictionary(uniqueKeysWithValues: tree.subtree(of: root).enumerated().map { ($1, $0) })
+                return all.sorted { (pre[$0.nodeID] ?? 0, $0.clozeIndex) < (pre[$1.nodeID] ?? 0, $1.clozeIndex) }
+            }
+            return all.sorted { (rank[$0.nodeID] ?? 0, $0.clozeIndex) < (rank[$1.nodeID] ?? 0, $1.clozeIndex) }
+        case .tag(let tag):
+            let clean = tag.hasPrefix("#") ? String(tag.dropFirst()) : tag
+            return try Flashcard.fetchAll(db, sql: """
+                SELECT c.* FROM flashcards c JOIN node_tags t ON t.node_id = c.node_id
+                WHERE (t.tag = ? OR t.tag LIKE ? ESCAPE '\\') AND c.is_suspended = 0
+                GROUP BY c.id ORDER BY c.due_at, c.id
+                """, arguments: [clean, Self.likeEscape(clean) + "/%"])
+        case .mistakes:
+            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE lapses >= 2 AND is_suspended = 0 ORDER BY lapses DESC, due_at")
+        }
+    }
+
+    // MARK: Grading
+
+    /// Preview of all four outcomes (for button labels).
+    public func preview(_ card: Flashcard, scheduler: FSRSScheduler, now: Date = .now) -> FSRSPreview {
+        scheduler.preview(card.fsrsCard, now: now, seed: UInt64(bitPattern: card.id ?? 0))
+    }
+
+    /// Applies a rating: updates the card and appends a log in one transaction.
+    @discardableResult
+    public func grade(
+        cardID: RowID,
+        rating: Rating,
+        scheduler: FSRSScheduler,
+        durationMs: Int = 0,
+        now: Date = .now
+    ) throws -> (card: Flashcard, undo: ReviewUndo) {
+        try database.writer.write { db in
+            guard var card = try Flashcard.fetchOne(db, key: cardID) else { throw OutlineError.nodeNotFound(cardID) }
+            let before = card
+            let outcome = scheduler.review(card.fsrsCard, rating: rating, now: now, seed: UInt64(bitPattern: cardID))
+            card.apply(outcome.card)
+            try card.update(db)
+            var log = ReviewLog(
+                cardID: cardID, rating: rating,
+                stateBefore: outcome.log.stateBefore,
+                stabilityBefore: outcome.log.stabilityBefore,
+                difficultyBefore: outcome.log.difficultyBefore,
+                elapsedDays: outcome.log.elapsedDays,
+                scheduledDays: outcome.log.scheduledDays,
+                reviewDurationMs: max(0, durationMs),
+                reviewedAt: now
+            )
+            try log.insert(db)
+            return (card, ReviewUndo(before: before, logID: log.id))
+        }
+    }
+
+    /// Reverts a `grade` call.
+    public func undo(_ undo: ReviewUndo) throws {
+        try database.writer.write { db in
+            if try Flashcard.exists(db, key: undo.before.id ?? -1) {
+                try undo.before.update(db)
+            }
+            if let logID = undo.logID { _ = try ReviewLog.deleteOne(db, key: logID) }
+        }
+    }
+
+    public func setSuspended(_ cardIDs: [RowID], _ suspended: Bool) throws {
+        try database.writer.write { db in
+            for id in cardIDs {
+                try db.execute(sql: "UPDATE flashcards SET is_suspended = ? WHERE id = ?", arguments: [suspended, id])
+            }
+        }
+    }
+
+    /// Forgets progress: back to `new`, due now.
+    public func reset(_ cardIDs: [RowID], now: Date = .now) throws {
+        try database.writer.write { db in
+            for id in cardIDs {
+                try db.execute(sql: """
+                    UPDATE flashcards SET state = 'new', due_at = ?, stability = 0, difficulty = 0, elapsed_days = 0,
+                    scheduled_days = 0, learning_steps = 0, reps = 0, lapses = 0, last_review_at = NULL WHERE id = ?
+                    """, arguments: [now.timeIntervalSince1970, id])
+            }
+        }
+    }
+
+    // MARK: Heat map
+
+    /// Mastery level per node of a document (nodes without cards are omitted).
+    public func mastery(documentID: RowID, now: Date = .now) throws -> [RowID: MasteryLevel] {
+        try database.reader.read { db in
+            let cards = try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
+            return Self.mastery(cards: cards, now: now, studyDay: studyDay)
+        }
+    }
+
+    public static func mastery(cards: [Flashcard], now: Date, studyDay: StudyDay = StudyDay()) -> [RowID: MasteryLevel] {
+        let dayStart = studyDay.start(of: now)
+        let dayEnd = studyDay.end(of: now)
+        var result: [RowID: MasteryLevel] = [:]
+        for card in cards {
+            let level: MasteryLevel
+            switch card.state {
+            case .new: level = .fresh
+            case .learning, .relearning: level = card.dueAt < dayStart ? .weak : .learning
+            case .review:
+                if card.dueAt < dayStart || card.lapses >= 3 { level = .weak }
+                else if card.dueAt < dayEnd { level = .learning }
+                else { level = .mastered }
+            }
+            result[card.nodeID] = max(result[card.nodeID] ?? .none, level)
+        }
+        return result
+    }
+
+    static func likeEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+    }
+}
+
+// MARK: - Flashcard ⇄ FSRSCard
+
+extension Flashcard {
+    public var fsrsCard: FSRSCard {
+        FSRSCard(
+            state: state, dueAt: dueAt, stability: stability, difficulty: difficulty,
+            elapsedDays: elapsedDays, scheduledDays: scheduledDays, learningSteps: learningSteps,
+            reps: reps, lapses: lapses, lastReviewAt: lastReviewAt
+        )
+    }
+
+    public mutating func apply(_ s: FSRSCard) {
+        state = s.state
+        dueAt = s.dueAt
+        stability = s.stability
+        difficulty = s.difficulty
+        elapsedDays = s.elapsedDays
+        scheduledDays = s.scheduledDays
+        learningSteps = s.learningSteps
+        reps = s.reps
+        lapses = s.lapses
+        lastReviewAt = s.lastReviewAt
+    }
+}

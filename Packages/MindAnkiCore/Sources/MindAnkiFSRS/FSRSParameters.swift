@@ -3,9 +3,8 @@ import MindAnkiModels
 
 /// FSRS-5 model parameters.
 ///
-/// The full scheduler (state transitions, short-term steps, fuzz) lands in
-/// milestone 1; this file pins down the parameter contract and the closed-form
-/// memory formulas every other component relies on.
+/// This file pins down the parameter contract and the closed-form memory
+/// formulas; `FSRSScheduler` builds the state machine on top of them.
 public struct FSRSParameters: Sendable, Hashable, Codable {
     /// Official FSRS-5 default weights `w[0] … w[18]`.
     public static let defaultWeights: [Double] = [

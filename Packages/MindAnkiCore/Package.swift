@@ -107,6 +107,9 @@ let package = Package(
             name: "MindAnkiDatabaseTests",
             dependencies: [
                 "MindAnkiDatabase",
+                "MindAnkiFSRS",
+                "MindAnkiSync",
+                "MindAnkiModels",
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),

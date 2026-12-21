@@ -1,0 +1,314 @@
+import Foundation
+import GRDB
+import MindAnkiFSRS
+import MindAnkiModels
+import MindAnkiSync
+
+// MARK: - Settings
+
+/// Typed access to the `app_settings` key/value table (JSON values).
+public struct SettingsRepository: Sendable {
+    public let database: AppDatabase
+    public init(_ database: AppDatabase) { self.database = database }
+
+    public enum Key: String, Sendable, CaseIterable {
+        case fsrsParameters = "fsrs.parameters"
+        case rolloverHour = "study.rolloverHour"
+        case sampleInstalled = "library.sampleInstalled"
+    }
+
+    public func value<T: Decodable & Sendable>(_ type: T.Type, for key: Key) throws -> T? {
+        try database.reader.read { db in try Self.value(db, type, for: key) }
+    }
+
+    public static func value<T: Decodable>(_ db: Database, _ type: T.Type, for key: Key) throws -> T? {
+        guard let json = try String.fetchOne(db, sql: "SELECT value FROM app_settings WHERE key = ?", arguments: [key.rawValue]) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    public func set<T: Encodable & Sendable>(_ value: T, for key: Key) throws {
+        try database.writer.write { db in try Self.set(db, value, for: key) }
+    }
+
+    public static func set<T: Encodable>(_ db: Database, _ value: T, for key: Key) throws {
+        let data = try JSONEncoder().encode(value)
+        try db.execute(sql: "INSERT INTO app_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                       arguments: [key.rawValue, String(decoding: data, as: UTF8.self)])
+    }
+
+    public func fsrsParameters() -> FSRSParameters {
+        (try? value(FSRSParameters.self, for: .fsrsParameters)) ?? .default
+    }
+
+    public func rolloverHour() -> Int {
+        min(max((try? value(Int.self, for: .rolloverHour)) ?? 4, 0), 23)
+    }
+}
+
+// MARK: - Search
+
+public struct SearchHit: Sendable, Hashable, Identifiable {
+    public var id: RowID { nodeID }
+    public var nodeID: RowID
+    public var documentID: RowID
+    public var documentTitle: String
+    public var content: String
+    public var note: String?
+}
+
+/// Full-text search over node content/notes (FTS5 trigram, CJK friendly) and `#tags`.
+public struct SearchRepository: Sendable {
+    public let database: AppDatabase
+    public init(_ database: AppDatabase) { self.database = database }
+
+    public func search(_ query: String, limit: Int = 100) throws -> [SearchHit] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        return try database.reader.read { db in
+            let rows: [Row]
+            if q.hasPrefix("#") {
+                let tag = String(q.dropFirst())
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT n.id, n.document_id, d.title, n.content, n.note FROM node_tags t
+                    JOIN outline_nodes n ON n.id = t.node_id JOIN documents d ON d.id = n.document_id
+                    WHERE t.tag LIKE ? ESCAPE '\\' GROUP BY n.id ORDER BY d.title, n.sort_order LIMIT ?
+                    """, arguments: [ReviewRepository.likeEscape(tag) + "%", limit])
+            } else if q.count >= 3 {
+                let phrase = "\"" + q.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT n.id, n.document_id, d.title, n.content, n.note FROM outline_nodes_fts f
+                    JOIN outline_nodes n ON n.id = f.rowid JOIN documents d ON d.id = n.document_id
+                    WHERE outline_nodes_fts MATCH ? ORDER BY rank LIMIT ?
+                    """, arguments: [phrase, limit])
+            } else {
+                let like = "%" + ReviewRepository.likeEscape(q) + "%"
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT n.id, n.document_id, d.title, n.content, n.note FROM outline_nodes n
+                    JOIN documents d ON d.id = n.document_id
+                    WHERE n.content LIKE ? ESCAPE '\\' OR n.note LIKE ? ESCAPE '\\'
+                    ORDER BY d.title, n.sort_order LIMIT ?
+                    """, arguments: [like, like, limit])
+            }
+            return rows.map {
+                SearchHit(nodeID: $0[0], documentID: $0[1], documentTitle: $0[2], content: $0[3], note: $0[4])
+            }
+        }
+    }
+
+    /// All tags with usage counts.
+    public func allTags() throws -> [(tag: String, count: Int)] {
+        try database.reader.read { db in
+            try Row.fetchAll(db, sql: "SELECT tag, COUNT(*) AS n FROM node_tags GROUP BY tag COLLATE NOCASE ORDER BY n DESC, tag")
+                .map { ($0["tag"], $0["n"]) }
+        }
+    }
+}
+
+// MARK: - Card browser
+
+public struct BrowserRow: Sendable, Hashable, Identifiable {
+    public var id: RowID { card.id ?? 0 }
+    public var card: Flashcard
+    public var content: String
+    public var note: String?
+    public var documentTitle: String
+}
+
+public struct BrowserFilter: Sendable, Hashable {
+    public enum StateFilter: String, Sendable, CaseIterable { case all, new, learning, review, suspended, due, mistakes }
+    public var text: String = ""
+    public var documentID: RowID?
+    public var state: StateFilter = .all
+    public init(text: String = "", documentID: RowID? = nil, state: StateFilter = .all) {
+        self.text = text
+        self.documentID = documentID
+        self.state = state
+    }
+}
+
+public struct BrowserRepository: Sendable {
+    public let database: AppDatabase
+    public init(_ database: AppDatabase) { self.database = database }
+
+    public func rows(_ filter: BrowserFilter, now: Date = .now, limit: Int = 2000) throws -> [BrowserRow] {
+        try database.reader.read { db in try Self.rows(db, filter, now: now, limit: limit) }
+    }
+
+    public static func rows(_ db: Database, _ filter: BrowserFilter, now: Date = .now, limit: Int = 2000) throws -> [BrowserRow] {
+        var clauses: [String] = []
+        var args: [any DatabaseValueConvertible] = []
+        if let doc = filter.documentID { clauses.append("c.document_id = ?"); args.append(doc) }
+        switch filter.state {
+        case .all: break
+        case .new: clauses.append("c.state = 'new' AND c.is_suspended = 0")
+        case .learning: clauses.append("c.state IN ('learning','relearning') AND c.is_suspended = 0")
+        case .review: clauses.append("c.state = 'review' AND c.is_suspended = 0")
+        case .suspended: clauses.append("c.is_suspended = 1")
+        case .due: clauses.append("c.due_at <= ? AND c.state <> 'new' AND c.is_suspended = 0"); args.append(now.timeIntervalSince1970)
+        case .mistakes: clauses.append("c.lapses >= 2")
+        }
+        let text = filter.text.trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty {
+            if text.hasPrefix("#") {
+                clauses.append("EXISTS(SELECT 1 FROM node_tags t WHERE t.node_id = n.id AND t.tag LIKE ? ESCAPE '\\')")
+                args.append(ReviewRepository.likeEscape(String(text.dropFirst())) + "%")
+            } else {
+                clauses.append("(n.content LIKE ? ESCAPE '\\' OR n.note LIKE ? ESCAPE '\\')")
+                let like = "%" + ReviewRepository.likeEscape(text) + "%"
+                args.append(like); args.append(like)
+            }
+        }
+        args.append(limit)
+        let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT c.*, n.content AS n_content, n.note AS n_note, d.title AS d_title
+            FROM flashcards c JOIN outline_nodes n ON n.id = c.node_id JOIN documents d ON d.id = c.document_id
+            \(whereSQL) ORDER BY c.due_at, c.id LIMIT ?
+            """, arguments: StatementArguments(args))
+        return try rows.map { row in
+            BrowserRow(card: try Flashcard(row: row), content: row["n_content"], note: row["n_note"], documentTitle: row["d_title"])
+        }
+    }
+}
+
+// MARK: - Statistics
+
+public struct DailyReviewStat: Sendable, Hashable, Identifiable {
+    public var id: Date { day }
+    public var day: Date
+    public var count: Int
+    public var again: Int
+    public var newCards: Int
+    public var durationMs: Int
+    public var retention: Double { count == 0 ? 0 : Double(count - again) / Double(count) }
+}
+
+public struct ForecastStat: Sendable, Hashable, Identifiable {
+    public var id: Int { dayOffset }
+    public var dayOffset: Int
+    public var count: Int
+}
+
+public struct CollectionStats: Sendable, Hashable {
+    public var totalCards = 0
+    public var newCards = 0
+    public var learningCards = 0
+    public var reviewCards = 0
+    public var matureCards = 0
+    public var suspendedCards = 0
+    public var totalReviews = 0
+    public var streakDays = 0
+    public var todayReviews = 0
+    public var todayRetention: Double = 0
+    public var averageRetrievability: Double = 0
+    public init() {}
+}
+
+public struct StatisticsRepository: Sendable {
+    public let database: AppDatabase
+    public var studyDay: StudyDay
+    public init(_ database: AppDatabase, studyDay: StudyDay = StudyDay()) {
+        self.database = database
+        self.studyDay = studyDay
+    }
+
+    public func daily(days: Int = 30, documentID: RowID? = nil, now: Date = .now) throws -> [DailyReviewStat] {
+        let firstDay = studyDay.calendar.date(byAdding: .day, value: -(days - 1), to: studyDay.start(of: now)) ?? now
+        return try database.reader.read { db in
+            let docJoin = documentID == nil ? "" : "JOIN flashcards c ON c.id = l.card_id AND c.document_id = \(documentID!)"
+            let logs = try Row.fetchAll(db, sql: """
+                SELECT l.reviewed_at, l.rating, l.state_before, l.review_duration_ms FROM review_logs l \(docJoin)
+                WHERE l.reviewed_at >= ?
+                """, arguments: [firstDay.timeIntervalSince1970])
+            var buckets: [Date: DailyReviewStat] = [:]
+            for i in 0..<days {
+                let d = studyDay.calendar.date(byAdding: .day, value: i, to: firstDay) ?? firstDay
+                buckets[d] = DailyReviewStat(day: d, count: 0, again: 0, newCards: 0, durationMs: 0)
+            }
+            for row in logs {
+                let at = Date(timeIntervalSince1970: row[0])
+                let day = studyDay.start(of: at)
+                guard var s = buckets[day] else { continue }
+                s.count += 1
+                if (row[1] as Int) == 1 { s.again += 1 }
+                if (row[2] as String) == "new" { s.newCards += 1 }
+                s.durationMs += row[3] as Int
+                buckets[day] = s
+            }
+            return buckets.values.sorted { $0.day < $1.day }
+        }
+    }
+
+    public func forecast(days: Int = 30, now: Date = .now) throws -> [ForecastStat] {
+        try database.reader.read { db in
+            let start = studyDay.start(of: now)
+            let dues = try Double.fetchAll(db, sql: "SELECT due_at FROM flashcards WHERE is_suspended = 0 AND state <> 'new' AND due_at < ?",
+                                           arguments: [start.addingTimeInterval(Double(days) * 86_400).timeIntervalSince1970])
+            var counts = Array(repeating: 0, count: days)
+            for due in dues {
+                let offset = max(0, Int((due - start.timeIntervalSince1970) / 86_400))
+                if offset < days { counts[offset] += 1 }
+            }
+            return counts.enumerated().map { ForecastStat(dayOffset: $0, count: $1) }
+        }
+    }
+
+    public func overview(now: Date = .now, scheduler: FSRSScheduler = FSRSScheduler()) throws -> CollectionStats {
+        try database.reader.read { db in
+            var s = CollectionStats()
+            let cards = try Flashcard.fetchAll(db)
+            s.totalCards = cards.count
+            var rSum = 0.0, rN = 0
+            for c in cards {
+                if c.isSuspended { s.suspendedCards += 1; continue }
+                switch c.state {
+                case .new: s.newCards += 1
+                case .learning, .relearning: s.learningCards += 1
+                case .review:
+                    s.reviewCards += 1
+                    if c.scheduledDays >= 21 { s.matureCards += 1 }
+                }
+                if c.state != .new {
+                    rSum += scheduler.retrievability(of: c.fsrsCard, at: now); rN += 1
+                }
+            }
+            s.averageRetrievability = rN == 0 ? 0 : rSum / Double(rN)
+            s.totalReviews = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM review_logs") ?? 0
+            let todayStart = studyDay.start(of: now).timeIntervalSince1970
+            let today = try Row.fetchOne(db, sql: "SELECT COUNT(*), SUM(rating = 1) FROM review_logs WHERE reviewed_at >= ?", arguments: [todayStart])
+            s.todayReviews = today?[0] ?? 0
+            let again: Int = today?[1] ?? 0
+            s.todayRetention = s.todayReviews == 0 ? 0 : Double(s.todayReviews - again) / Double(s.todayReviews)
+            // Streak: consecutive study days ending today (or yesterday if nothing yet today).
+            let times = try Double.fetchAll(db, sql: "SELECT reviewed_at FROM review_logs ORDER BY reviewed_at DESC")
+            let days = Set(times.map { studyDay.start(of: Date(timeIntervalSince1970: $0)) })
+            var cursor = studyDay.start(of: now)
+            if !days.contains(cursor) { cursor = studyDay.calendar.date(byAdding: .day, value: -1, to: cursor) ?? cursor }
+            while days.contains(cursor) {
+                s.streakDays += 1
+                cursor = studyDay.calendar.date(byAdding: .day, value: -1, to: cursor) ?? cursor
+            }
+            return s
+        }
+    }
+}
+
+// MARK: - Observation
+
+extension AppDatabase {
+    /// Async stream of a value re-fetched whenever the tables it reads change.
+    /// Lets the UI layer observe the database without importing GRDB.
+    public func observe<T: Sendable>(_ fetch: @escaping @Sendable (Database) throws -> T) -> AsyncThrowingStream<T, any Error> {
+        let observation = ValueObservation.tracking(fetch)
+        let reader = self.reader
+        return AsyncThrowingStream { continuation in
+            let cancellable = observation.start(
+                in: reader,
+                scheduling: .async(onQueue: .main),
+                onError: { continuation.finish(throwing: $0) },
+                onChange: { continuation.yield($0) }
+            )
+            continuation.onTermination = { _ in cancellable.cancel() }
+        }
+    }
+}
