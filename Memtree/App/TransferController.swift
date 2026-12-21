@@ -24,8 +24,8 @@ struct ApkgFile: FileDocument {
 @MainActor
 @Observable
 final class TransferController {
-    static let apkgType = UTType(importedAs: "net.ankiweb.apkg", conformingTo: .zip)
-    static var importTypes: [UTType] {
+    nonisolated static let apkgType = UTType(importedAs: "net.ankiweb.apkg", conformingTo: .zip)
+    nonisolated static var importTypes: [UTType] {
         var types: [UTType] = [UTType(importedAs: "net.ankiweb.apkg", conformingTo: .zip)]
         if let byExtension = UTType(filenameExtension: "apkg"), !types.contains(byExtension) { types.append(byExtension) }
         if let colpkg = UTType(filenameExtension: "colpkg") { types.append(colpkg) }

@@ -22,7 +22,7 @@ final class CloudSyncController {
         case failed(String)
     }
 
-    static let containerIdentifier = "iCloud.com.anymoice.memtree"
+    nonisolated static let containerIdentifier = "iCloud.com.anymoice.memtree"
     private static let enabledKey = "cloud.enabled"
 
     /// `true` when this binary was built with the CloudKit entitlements.
