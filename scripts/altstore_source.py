@@ -47,7 +47,7 @@ source = {
             "developerName": "Anymoice",
             "subtitle": "在结构中理解，在脉络中记忆",
             "localizedDescription": (
-                "幕布式树状大纲 + 一键思维导图 + FSRS 间隔重复闪卡，原生 Anki .apkg 导入导出，"
+                "思维导图为核心的树状笔记 + 依附导图节点制卡 + FSRS 间隔重复，原生 Anki .apkg 导入导出，"
                 "100% 本地离线。"
             ),
             "iconURL": args.icon_url,

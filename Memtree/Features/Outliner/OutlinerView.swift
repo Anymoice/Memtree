@@ -2,8 +2,8 @@ import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Mubu-style outliner: infinite nesting, hoist/zoom with breadcrumbs,
-/// full keyboard control (via `OutlineTextEditor`), card badges and heat colours.
+/// Outliner: infinite nesting, hoist/zoom with breadcrumbs, full keyboard
+/// control (via `OutlineTextEditor`), node formatting, card badges and heat colours.
 struct OutlinerView: View {
     @Bindable var store: DocumentStore
 
@@ -141,8 +141,10 @@ struct OutlineRowView: View {
                     HStack(alignment: .top, spacing: 6) {
                         OutlineTextEditor(
                             nodeID: id, text: node.content, placeholder: "",
+                            appearance: NodeAppearance(node: node),
                             focusRequest: store.focusRequest, callbacks: contentCallbacks
                         )
+                        .padding(.top, node.heading > 0 ? 2 : 0)
                         badges(node)
                     }
                     if node.hasNote || store.expandedNotes.contains(id) {
@@ -214,16 +216,40 @@ struct OutlineRowView: View {
         #endif
     }
 
+    /// Bullets take the colour of their top-level branch in the mind map theme,
+    /// so the outline and the map read as one structure.
+    private var branchTint: Color {
+        let lineage = store.tree.ancestors(of: id) + [id]
+        let top: RowID? = if let h = store.hoisted, let i = lineage.firstIndex(of: h) {
+            i + 1 < lineage.count ? lineage[i + 1] : nil
+        } else {
+            lineage.first
+        }
+        guard let top, let index = store.tree.children(of: store.tree.parent(of: top)).firstIndex(of: top) else {
+            return .primary.opacity(0.75)
+        }
+        return store.mapTheme.palette.branchColor(index)
+    }
+
     private func bullet(_ node: OutlineNode) -> some View {
         let heat = store.heatmap ? (store.mastery[id] ?? MasteryLevel.noCards) : nil
-        let color: Color = heat.map { $0 == .noCards ? .secondary.opacity(0.6) : $0.color } ?? .primary.opacity(0.75)
+        let color: Color = heat.map { $0 == .noCards ? .secondary.opacity(0.6) : $0.color } ?? branchTint
+        let big = heat != nil && heat != MasteryLevel.noCards
         return Button { store.hoist(id) } label: {
             ZStack {
-                if row.hasChildren && row.isCollapsed {
-                    Circle().fill(color.opacity(0.22)).frame(width: 16, height: 16)
+                if node.isDone {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.green)
+                } else {
+                    if row.hasChildren && row.isCollapsed {
+                        Circle().strokeBorder(color.opacity(0.55), lineWidth: 1.5).frame(width: 15, height: 15)
+                    }
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color)
+                        .frame(width: big ? 8 : 6, height: big ? 8 : 6)
+                        .rotationEffect(.degrees(45))
                 }
-                Circle().fill(color).frame(width: heat != nil && heat != MasteryLevel.noCards ? 8 : 6,
-                                           height: heat != nil && heat != MasteryLevel.noCards ? 8 : 6)
             }
             .frame(width: 20, height: 24)
             .contentShape(Rectangle())
@@ -240,7 +266,7 @@ struct OutlineRowView: View {
             let tint: Color = store.heatmap ? level.color : .accentColor
             HStack(spacing: 4) {
                 if node.qaCardMode != .none {
-                    Pill(text: node.qaCardMode == .note ? "问答" : "问答·子", systemImage: "rectangle.on.rectangle", tint: tint)
+                    Pill(text: node.isBranchCard ? "分支卡" : "问答卡", systemImage: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle", tint: tint)
                 }
                 let clozes = cards.filter { $0.cardType == .cloze }.count
                 if clozes > 0 {
@@ -327,12 +353,30 @@ struct NodeContextMenu: View {
         }
         .disabled(cardCount == 0)
         Divider()
+        Button { store.toggleBranchCard(nodeID) } label: {
+            if node?.qaCardMode == QACardMode.none {
+                Label(store.tree.hasChildren(nodeID) ? "制卡（本节点及整个分支）" : "制卡（答案为备注）", systemImage: "rectangle.stack.badge.plus")
+            } else {
+                Label("取消制卡", systemImage: "rectangle.stack.badge.minus")
+            }
+        }
         Menu {
-            Button("关闭") { store.setQAMode(nodeID, .none) }
-            Button("答案 = 备注") { store.setQAMode(nodeID, .note) }
-            Button("答案 = 子节点") { store.setQAMode(nodeID, .children) }
+            Button { store.setQAMode(nodeID, .children) } label: {
+                cardModeLabel("分支卡：答案 = 整个分支", node?.qaCardMode == .children)
+            }
+            Button { store.setQAMode(nodeID, .note) } label: {
+                cardModeLabel("问答卡：答案 = 备注", node?.qaCardMode == .note)
+            }
+            Button { store.setQAMode(nodeID, .none) } label: {
+                cardModeLabel("不制卡", node?.qaCardMode == QACardMode.none)
+            }
         } label: {
-            Label(node?.qaCardMode == QACardMode.none ? "设为问答卡" : "问答卡模式", systemImage: "rectangle.on.rectangle")
+            Label("卡片类型", systemImage: "rectangle.on.rectangle")
+        }
+        Menu {
+            NodeFormatMenu(store: store, ids: [nodeID])
+        } label: {
+            Label("样式", systemImage: "textformat")
         }
         Button { store.toggleNote(nodeID) } label: { Label("编辑备注", systemImage: "note.text") }
         Divider()
@@ -347,5 +391,10 @@ struct NodeContextMenu: View {
         Button { store.duplicate(nodeID) } label: { Label("复制节点", systemImage: "plus.square.on.square") }
         Divider()
         Button(role: .destructive) { store.delete(nodeID) } label: { Label("删除（含子节点）", systemImage: "trash") }
+    }
+
+    @ViewBuilder
+    private func cardModeLabel(_ title: String, _ on: Bool) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 }

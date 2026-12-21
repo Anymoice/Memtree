@@ -66,9 +66,36 @@ struct DocumentView: View {
             }
             .pickerStyle(.segmented)
             .labelStyle(.iconOnly)
-            .help("大纲 / 思维导图 / 分屏")
+            .help("思维导图 / 大纲 / 分屏")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if allowsSplit {
+                formatItems
+            }
+            heatmapAndMore
+        }
+    }
+
+    @ViewBuilder
+    private var formatItems: some View {
+            Menu {
+                NodeFormatMenu(store: store, withShortcuts: true)
+            } label: {
+                Label("样式", systemImage: "textformat")
+            }
+            .help("标题层级、加粗、颜色、高亮、完成标记")
+            Button {
+                if let id = store.focusedNodeID { store.toggleBranchCard(id) }
+            } label: {
+                Label(store.focusedNode.map { $0.qaCardMode != .none } == true ? "取消制卡" : "制卡",
+                      systemImage: "rectangle.stack.badge.plus")
+            }
+            .disabled(store.focusedNodeID == nil)
+            .help("把当前节点及其整个分支做成一张卡片 (⌘K)")
+    }
+
+    @ViewBuilder
+    private var heatmapAndMore: some View {
             Toggle(isOn: $store.heatmap) {
                 Label("记忆热力图", systemImage: "flame")
             }
@@ -78,8 +105,8 @@ struct DocumentView: View {
             }
             .help("复习本文档今日到期的卡片")
             Menu {
-                Button("全部展开") { store.setAllCollapsed(false) }
-                Button("全部折叠") { store.setAllCollapsed(true) }
+                Menu("展开层级") { ExpandLevelMenu(store: store) }
+                Menu("导图外观") { MapAppearanceMenu(store: store) }
                 if store.hoisted != nil {
                     Button("退出聚焦") { store.hoist(nil) }
                 }
@@ -99,7 +126,6 @@ struct DocumentView: View {
             } label: {
                 Label("更多", systemImage: "ellipsis.circle")
             }
-        }
     }
 }
 

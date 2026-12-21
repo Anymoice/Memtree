@@ -35,16 +35,48 @@ struct OutlineEditorCallbacks {
     var onEscape: () -> Void = {}
 }
 
-/// Syntax styling for node text: cloze markup, `#tags`, `**bold**`.
+/// Node-level formatting applied to the whole content editor.
+struct NodeAppearance: Equatable {
+    var heading = 0
+    var textStyle: NodeTextStyle = []
+    var textColor: NodeColor?
+    var highlight: NodeColor?
+    var isDone = false
+
+    static let plain = NodeAppearance()
+
+    init() {}
+
+    init(node: OutlineNode) {
+        heading = node.heading
+        textStyle = node.textStyle
+        textColor = node.textColor
+        highlight = node.highlight
+        isDone = node.isDone
+    }
+}
+
+/// Syntax styling for node text: cloze markup, `#tags`, `**bold**`, plus node formatting.
 @MainActor
 enum OutlineTextStyler {
-    static func font(note: Bool, title: Bool = false) -> PlatformFont {
+    static func font(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> PlatformFont {
         #if os(macOS)
         let size: CGFloat = title ? 22 : (note ? 12.5 : 14.5)
         #else
         let size: CGFloat = title ? 24 : (note ? 14 : 16.5)
         #endif
-        return title ? .systemFont(ofSize: size, weight: .bold) : .systemFont(ofSize: size)
+        let a = note ? NodeAppearance.plain : appearance
+        let boosted = size + NodeHeading.sizeBoost(a.heading)
+        let weight: PlatformFont.Weight = title || a.textStyle.contains(.bold) ? .bold : (a.heading > 0 ? .semibold : .regular)
+        let base = PlatformFont.systemFont(ofSize: boosted, weight: weight)
+        guard a.textStyle.contains(.italic) else { return base }
+        #if os(macOS)
+        let descriptor = base.fontDescriptor.withSymbolicTraits(.italic)
+        return NSFont(descriptor: descriptor, size: boosted) ?? base
+        #else
+        guard let descriptor = base.fontDescriptor.withSymbolicTraits(.traitItalic) else { return base }
+        return UIFont(descriptor: descriptor, size: boosted)
+        #endif
     }
 
     static var textColor: PlatformColor {
@@ -73,23 +105,30 @@ enum OutlineTextStyler {
 
     static let clozeColor = PlatformColor(red: 0.95, green: 0.55, blue: 0.10, alpha: 1)
 
-    static func baseAttributes(note: Bool, title: Bool = false) -> [NSAttributedString.Key: Any] {
+    static func baseAttributes(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = note ? 2 : 3
-        return [
-            .font: font(note: note, title: title),
-            .foregroundColor: note ? secondaryColor : textColor,
+        let a = note ? NodeAppearance.plain : appearance
+        var color: PlatformColor = note ? secondaryColor : (a.textColor.map { PlatformColor($0.color) } ?? textColor)
+        if a.isDone { color = color.withAlphaComponent(0.5) }
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font(note: note, title: title, appearance: a),
+            .foregroundColor: color,
             .paragraphStyle: paragraph,
         ]
+        if a.textStyle.contains(.underline) { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if a.textStyle.contains(.strikethrough) || a.isDone { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if let h = a.highlight { attrs[.backgroundColor] = PlatformColor(h.highlightColor) }
+        return attrs
     }
 
     /// Re-applies attributes over the whole storage (text unchanged → caret unchanged).
-    static func style(_ storage: NSMutableAttributedString, note: Bool, title: Bool = false) {
+    static func style(_ storage: NSMutableAttributedString, note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) {
         let text = storage.string
         let full = NSRange(location: 0, length: (text as NSString).length)
         storage.beginEditing()
-        storage.setAttributes(baseAttributes(note: note, title: title), range: full)
-        let base = font(note: note, title: title)
+        storage.setAttributes(baseAttributes(note: note, title: title, appearance: appearance), range: full)
+        let base = font(note: note, title: title, appearance: appearance)
 
         for cloze in ClozeParser.clozes(in: text) {
             let r = NSRange(cloze.range, in: text)
@@ -139,6 +178,7 @@ struct OutlineTextEditor {
     var isNote = false
     var isTitle = false
     var placeholder: String = ""
+    var appearance: NodeAppearance = .plain
     var focusRequest: FocusRequest?
     var callbacks: OutlineEditorCallbacks
 
@@ -178,6 +218,7 @@ struct OutlineTextEditor {
 final class OutlineNSTextView: NSTextView {
     var callbacks = OutlineEditorCallbacks()
     var isNote = false
+    var nodeAppearance = NodeAppearance.plain
     var placeholder = ""
 
     override var acceptsFirstResponder: Bool { true }
@@ -214,7 +255,7 @@ final class OutlineNSTextView: NSTextView {
             NSSound.beep(); return
         }
         string = text
-        OutlineTextStyler.style(textStorage!, note: isNote)
+        OutlineTextStyler.style(textStorage!, note: isNote, appearance: nodeAppearance)
         setSelectedRange(NSRange(location: caret, length: 0))
     }
 
@@ -267,13 +308,14 @@ extension OutlineTextEditor: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
-        view.font = OutlineTextStyler.font(note: isNote, title: isTitle)
-        view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle)
+        view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
+        view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
         view.isNote = isNote
+        view.nodeAppearance = appearance
         view.placeholder = placeholder
         view.callbacks = callbacks
         view.string = text
-        OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle)
+        OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return view
     }
@@ -282,11 +324,18 @@ extension OutlineTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         view.callbacks = callbacks
         view.placeholder = placeholder
+        if view.nodeAppearance != appearance {
+            view.nodeAppearance = appearance
+            view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
+            view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
+            OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
+            view.invalidateIntrinsicContentSize()
+        }
         let editing = view.window?.firstResponder === view
         if view.string != text && (!editing || !view.hasMarkedText()) && !editing {
             context.coordinator.isApplyingModel = true
             view.string = text
-            OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle)
+            OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
             context.coordinator.isApplyingModel = false
         }
         if let req = pendingFocus(context.coordinator) {
@@ -294,7 +343,7 @@ extension OutlineTextEditor: NSViewRepresentable {
                 guard let window = view.window else { return }
                 if view.string != text {
                     view.string = text
-                    OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle)
+                    OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
                 }
                 window.makeFirstResponder(view)
                 view.setSelectedRange(NSRange(location: Self.caretOffset(req.caret, in: view.string), length: 0))
@@ -319,7 +368,7 @@ extension OutlineTextEditor.Coordinator: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         guard let view = notification.object as? OutlineNSTextView, !isApplyingModel else { return }
         guard !view.hasMarkedText() else { return } // IME composition in progress
-        OutlineTextStyler.style(view.textStorage!, note: parent.isNote, title: parent.isTitle)
+        OutlineTextStyler.style(view.textStorage!, note: parent.isNote, title: parent.isTitle, appearance: parent.appearance)
         view.invalidateIntrinsicContentSize()
         parent.callbacks.onChange(view.string)
     }
@@ -378,6 +427,7 @@ extension OutlineTextEditor.Coordinator: NSTextViewDelegate {
 final class OutlineUITextView: UITextView {
     var callbacks = OutlineEditorCallbacks()
     var isNote = false
+    var nodeAppearance = NodeAppearance.plain
     var isTitle = false
     let placeholderLabel = UILabel()
 
@@ -425,7 +475,7 @@ final class OutlineUITextView: UITextView {
         backtab.wantsPriorityOverSystemBehavior = true
         let up = UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [.command, .alternate], action: #selector(kMoveUp))
         let down = UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [.command, .alternate], action: #selector(kMoveDown))
-        let qa = UIKeyCommand(title: "设为问答卡", action: #selector(kQA), input: "k", modifierFlags: .command)
+        let qa = UIKeyCommand(title: "制卡", action: #selector(kQA), input: "k", modifierFlags: .command)
         let cloze = UIKeyCommand(title: "挖空", action: #selector(kCloze), input: "c", modifierFlags: [.command, .shift])
         let note = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(kNote))
         let collapse = UIKeyCommand(input: ".", modifierFlags: .command, action: #selector(kCollapse))
@@ -448,7 +498,7 @@ final class OutlineUITextView: UITextView {
             return
         }
         text = newText
-        OutlineTextStyler.style(textStorage, note: isNote, title: isTitle)
+        OutlineTextStyler.style(textStorage, note: isNote, title: isTitle, appearance: nodeAppearance)
         selectedRange = NSRange(location: caret, length: 0)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -469,7 +519,7 @@ final class OutlineUITextView: UITextView {
             item("arrow.down", "下移", #selector(kMoveDown)), flex(),
             item("note.text", "备注", #selector(kNote)), flex(),
             item("rectangle.dashed", "划词挖空", #selector(kCloze)), flex(),
-            item("questionmark.square", "设为问答卡", #selector(kQA)), flex(),
+            item("rectangle.stack.badge.plus", "制卡（本节点及分支）", #selector(kQA)), flex(),
             item("chevron.down.circle", "折叠", #selector(kCollapse)), flex(),
             item("keyboard.chevron.compact.down", "收起键盘", #selector(kDismiss)),
         ]
@@ -491,16 +541,17 @@ extension OutlineTextEditor: UIViewRepresentable {
         view.autocorrectionType = .default
         view.smartQuotesType = .no
         view.smartDashesType = .no
-        view.font = OutlineTextStyler.font(note: isNote, title: isTitle)
-        view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle)
+        view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
+        view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
         view.isNote = isNote
         view.isTitle = isTitle
+        view.nodeAppearance = appearance
         view.callbacks = callbacks
         view.text = text
         view.placeholderLabel.text = placeholder
-        view.placeholderLabel.font = OutlineTextStyler.font(note: isNote, title: isTitle)
+        view.placeholderLabel.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
         view.refreshPlaceholder()
-        OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle)
+        OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if !isTitle { view.installAccessoryToolbar() }
         return view
@@ -510,10 +561,19 @@ extension OutlineTextEditor: UIViewRepresentable {
         context.coordinator.parent = self
         view.callbacks = callbacks
         view.placeholderLabel.text = placeholder
+        if view.nodeAppearance != appearance {
+            let selection = view.selectedRange
+            view.nodeAppearance = appearance
+            view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
+            view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
+            OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
+            view.selectedRange = selection
+            view.invalidateIntrinsicContentSize()
+        }
         if view.text != text && !view.isFirstResponder {
             context.coordinator.isApplyingModel = true
             view.text = text
-            OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle)
+            OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
             view.refreshPlaceholder()
             context.coordinator.isApplyingModel = false
         }
@@ -521,7 +581,7 @@ extension OutlineTextEditor: UIViewRepresentable {
             Task { @MainActor in
                 if view.text != text {
                     view.text = text
-                    OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle)
+                    OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
                 }
                 _ = view.becomeFirstResponder()
                 view.selectedRange = NSRange(location: Self.caretOffset(req.caret, in: view.text), length: 0)
@@ -565,7 +625,7 @@ extension OutlineTextEditor.Coordinator: UITextViewDelegate {
         view.refreshPlaceholder()
         guard view.markedTextRange == nil else { return } // IME composition
         let selection = view.selectedRange
-        OutlineTextStyler.style(view.textStorage, note: parent.isNote, title: parent.isTitle)
+        OutlineTextStyler.style(view.textStorage, note: parent.isNote, title: parent.isTitle, appearance: parent.appearance)
         view.selectedRange = selection
         view.invalidateIntrinsicContentSize()
         parent.callbacks.onChange(view.text)

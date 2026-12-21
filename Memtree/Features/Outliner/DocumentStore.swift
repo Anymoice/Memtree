@@ -19,7 +19,7 @@ struct FocusRequest: Equatable {
 }
 
 enum DocumentViewMode: String, CaseIterable, Identifiable {
-    case outline, mindMap, split
+    case mindMap, outline, split
     var id: Self { self }
     var title: LocalizedStringKey {
         switch self {
@@ -28,6 +28,12 @@ enum DocumentViewMode: String, CaseIterable, Identifiable {
         case .split: "分屏"
         }
     }
+    /// User preference (Settings → 默认视图); the mind map leads by default.
+    static let defaultsKey = "document.defaultViewMode"
+    static var preferredDefault: DocumentViewMode {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(DocumentViewMode.init(rawValue:)) ?? .mindMap
+    }
+
     var systemImage: String {
         switch self {
         case .outline: "list.bullet.indent"
@@ -53,7 +59,7 @@ final class DocumentStore {
     private(set) var isLoaded = false
 
     var hoisted: RowID?
-    var viewMode: DocumentViewMode = .outline
+    var viewMode: DocumentViewMode = DocumentViewMode.preferredDefault
     var heatmap = false
     /// Node with keyboard focus in the outline (or selection in the mind map).
     var focusedNodeID: RowID?
@@ -257,6 +263,93 @@ final class DocumentStore {
         app.perform { try repo.setQAMode(id, mode) }
     }
 
+    /// Mind-map "制卡": the node plus its whole branch becomes one card (front =
+    /// node, back = every descendant). A leaf becomes a note card instead.
+    func toggleBranchCard(_ id: RowID) {
+        guard let node = tree[id] else { return }
+        if node.qaCardMode != .none {
+            setQAMode(id, .none)
+        } else if tree.hasChildren(id) {
+            setQAMode(id, .children)
+        } else {
+            toggleQA(id)
+        }
+    }
+
+    // MARK: Formatting
+
+    /// Nodes a format command applies to: the focused / selected node.
+    var formatTargets: [RowID] {
+        guard let id = focusedNodeID, tree[id] != nil else { return [] }
+        return [id]
+    }
+
+    var focusedNode: OutlineNode? { focusedNodeID.flatMap { tree[$0] } }
+
+    func setHeading(_ level: Int, ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        app.perform { try repo.setHeading(ids, level) }
+    }
+
+    func toggleStyle(_ style: NodeTextStyle, ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        app.perform { try repo.toggleTextStyle(ids, style) }
+    }
+
+    func setTextColor(_ color: NodeColor?, ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        app.perform { try repo.setTextColor(ids, color) }
+    }
+
+    func setHighlight(_ color: NodeColor?, ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        app.perform { try repo.setHighlight(ids, color) }
+    }
+
+    func toggleDone(ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        app.perform { try repo.toggleDone(ids) }
+    }
+
+    func clearFormatting(ids: [RowID]? = nil) {
+        let ids = ids ?? formatTargets
+        app.perform { try repo.clearFormatting(ids) }
+    }
+
+    // MARK: Map presentation
+
+    var mapStructure: MapStructure { document?.mapStructure ?? .balanced }
+    var mapTheme: MapTheme { document?.mapTheme ?? .mist }
+    var mapEdge: MapEdgeStyle { document?.mapEdge ?? .curve }
+
+    func setMapStructure(_ structure: MapStructure) {
+        app.perform { try repo.setMapPresentation(documentID, structure: structure) }
+    }
+
+    func setMapTheme(_ theme: MapTheme) {
+        app.perform { try repo.setMapPresentation(documentID, theme: theme) }
+    }
+
+    func setMapEdge(_ edge: MapEdgeStyle) {
+        app.perform { try repo.setMapPresentation(documentID, edge: edge) }
+    }
+
+    /// Shows exactly `level` levels below the current root (hoisted node or document).
+    func expand(toLevel level: Int) {
+        app.perform { try repo.expand(documentID: documentID, under: hoisted, toLevel: level) }
+    }
+
+    /// Drag a node onto another in the mind map: it becomes the target's last child.
+    func reparent(_ id: RowID, under target: RowID?) {
+        guard id != target else { return }
+        if let target, tree.isDescendant(target, of: id) { return }
+        if tree.parent(of: id) == target, tree.children(of: target).last == id { return }
+        app.perform {
+            try repo.move(id, to: .lastChild(of: target ?? hoisted))
+            if let target, tree[target]?.isCollapsed == true { try repo.setCollapsed(target, false) }
+        }
+    }
+
     /// `Cmd+Shift+C`: wraps the selected UTF-16 range in a cloze. Returns the new text and caret.
     /// `sameCard` (`Cmd+Option+Shift+C`) reuses the last ordinal, like Anki.
     func wrapCloze(_ id: RowID, text: String, selection: NSRange, sameCard: Bool = false) -> (String, Int)? {
@@ -284,6 +377,14 @@ final class DocumentStore {
             expandedNotes.insert(id)
             focus(id, note: true)
         }
+    }
+
+    func exportApkg() {
+        app.transfer.beginExport(documentIDs: [documentID])
+    }
+
+    func reportError(_ error: Error) {
+        app.show(error)
     }
 
     // MARK: Hoist

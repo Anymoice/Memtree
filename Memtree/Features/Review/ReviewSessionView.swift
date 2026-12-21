@@ -313,15 +313,16 @@ struct CardFace: View {
                 Text("（备注为空——按 E 编辑补充答案）").foregroundStyle(.secondary)
             }
         case .qaChildren:
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(projection.childItems.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Circle().fill(Color.accentColor).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0.height }
-                        RichLine(text: item, font: .title3)
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(projection.branch.enumerated()), id: \.offset) { _, item in
+                    BranchLine(item: item)
                 }
-                if projection.childItems.isEmpty {
-                    Text("（没有子节点）").foregroundStyle(.secondary)
+                if projection.branchTruncated {
+                    Text("…（分支过长，仅显示前 \(CardProjection.maxBranchItems) 行）")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if projection.branch.isEmpty {
+                    Text("（该分支下还没有内容）").foregroundStyle(.secondary)
                 }
                 if let note = projection.note { noteView(note) }
             }
@@ -336,6 +337,46 @@ struct CardFace: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// One line of a branch card's answer, indented by depth with a guide rail.
+struct BranchLine: View {
+    let item: BranchItem
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            ForEach(0..<item.depth, id: \.self) { _ in
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.18))
+                    .frame(width: 1.5)
+                    .padding(.trailing, 16)
+                    .frame(maxHeight: .infinity)
+                    .alignmentGuide(.firstTextBaseline) { $0.height * 0.75 }
+            }
+            Group {
+                if item.isDone {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        .font(.system(size: item.depth == 0 ? 13 : 11))
+                } else {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(item.depth == 0 ? Color.accentColor : Color.secondary.opacity(0.6))
+                        .frame(width: item.depth == 0 ? 7 : 5, height: item.depth == 0 ? 7 : 5)
+                        .rotationEffect(.degrees(45))
+                }
+            }
+            .frame(width: 14)
+            .padding(.trailing, 8)
+            VStack(alignment: .leading, spacing: 3) {
+                RichLine(text: item.text, font: item.depth == 0 ? .title3.weight(.medium) : .body)
+                    .strikethrough(item.isDone)
+                    .foregroundStyle(item.isDone ? .secondary : .primary)
+                if let note = item.note {
+                    RichLine(text: note, font: .callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -69,8 +69,8 @@ extension CardState {
 extension CardType {
     var label: String {
         switch self {
-        case .qaNote: "问答·备注"
-        case .qaChildren: "问答·子节点"
+        case .qaNote: "问答卡"
+        case .qaChildren: "分支卡"
         case .cloze: "挖空"
         }
     }

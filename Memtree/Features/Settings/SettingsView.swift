@@ -11,6 +11,9 @@ struct SettingsView: View {
     var body: some View {
         #if os(macOS)
         TabView {
+            Form { EditorSettingsSection() }
+                .formStyle(.grouped)
+                .tabItem { Label("编辑", systemImage: "point.3.connected.trianglepath.dotted") }
             Form { ReviewSettingsSection() }
                 .formStyle(.grouped)
                 .tabItem { Label("复习", systemImage: "brain") }
@@ -24,6 +27,7 @@ struct SettingsView: View {
         .frame(width: 540, height: 560)
         #else
         Form {
+            EditorSettingsSection()
             ReviewSettingsSection()
             SyncSettingsSection()
             UpdateSettingsSection()
@@ -32,6 +36,26 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         #endif
+    }
+}
+
+// MARK: - Editor
+
+struct EditorSettingsSection: View {
+    @AppStorage(DocumentViewMode.defaultsKey) private var defaultView = DocumentViewMode.mindMap.rawValue
+
+    var body: some View {
+        Section {
+            Picker("打开文档时", selection: $defaultView) {
+                Text("思维导图").tag(DocumentViewMode.mindMap.rawValue)
+                Text("大纲").tag(DocumentViewMode.outline.rawValue)
+                Text("分屏（Mac / iPad）").tag(DocumentViewMode.split.rawValue)
+            }
+        } header: {
+            Text("默认视图")
+        } footer: {
+            Text("导图的结构、配色与连线按文档分别保存，在导图工具栏「外观」中切换。")
+        }
     }
 }
 

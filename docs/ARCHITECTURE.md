@@ -15,7 +15,7 @@ Memtree/
 │   ├── Navigation/                  # RootView：macOS/iPad = NavigationSplitView，iPhone = TabView
 │   ├── Features/
 │   │   ├── Library/                 # 文件夹/文档树、FTS5 搜索            (M2)
-│   │   ├── Outliner/                # 幕布式大纲、NSTextView/UITextView 桥接 (M2)
+│   │   ├── Outliner/                # 大纲编辑器、NSTextView/UITextView 桥接 (M2)
 │   │   ├── MindMap/                 # Canvas 导图、布局引擎、热力图层       (M3)
 │   │   ├── Review/                  # 复习大厅、卡片渲染、上下文抽屉        (M4)
 │   │   ├── CardBrowser/             # 卡片表格、批量操作                    (M4)
