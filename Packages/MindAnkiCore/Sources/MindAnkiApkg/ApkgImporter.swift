@@ -110,7 +110,7 @@ public struct ApkgImporter: Sendable {
 // MARK: - Session
 
 /// Mutable state of one import (lives only for the duration of the write transaction).
-private final class ImportSession {
+final class ImportSession {
     enum NoteKind {
         case memtreeBasic, memtreeCloze, cloze, standard
     }
@@ -120,7 +120,13 @@ private final class ImportSession {
         var note: String?
         var qaMode: QACardMode
         var breadcrumb: [String]
-        var childItems: [String]
+        var childItems: [ListItem]
+    }
+
+    /// One `<li>` of a branch-card answer (HTML text + nested items).
+    struct ListItem: Equatable {
+        var html: String
+        var children: [ListItem] = []
     }
 
     struct ParentKey: Hashable {
@@ -331,10 +337,17 @@ private final class ImportSession {
             let back = field(note, 1)
             var noteText: String?
             var qaMode = QACardMode.note
-            var children: [String] = []
+            var children: [ListItem] = []
             if let list = Self.parseChildrenList(back) {
                 qaMode = .children
-                children = list.items.map(markdown).filter { !$0.isEmpty }
+                func convert(_ items: [ListItem]) -> [ListItem] {
+                    items.compactMap { item in
+                        let text = markdown(item.html)
+                        let kids = convert(item.children)
+                        return text.isEmpty && kids.isEmpty ? nil : ListItem(html: text, children: kids)
+                    }
+                }
+                children = convert(list.items)
                 noteText = markdown(list.remainder).nilIfEmpty
             } else {
                 noteText = markdown(back).nilIfEmpty
@@ -391,23 +404,90 @@ private final class ImportSession {
             .filter { !$0.isEmpty }
     }
 
-    /// Splits a Memtree `qa_children` answer into list items and the trailing note HTML.
-    static func parseChildrenList(_ html: String) -> (items: [String], remainder: String)? {
+    /// Splits a Memtree branch-card answer into (nested) list items and the trailing note HTML.
+    static func parseChildrenList(_ html: String) -> (items: [ListItem], remainder: String)? {
         let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
         let open = "<ul class=\"\(ApkgExporter.childrenListClass)\">"
         guard trimmed.hasPrefix(open) else { return nil }
-        let afterOpen = trimmed.index(trimmed.startIndex, offsetBy: open.count)
-        let close = trimmed.range(of: "</ul>", range: afterOpen..<trimmed.endIndex)
-        let listBody = trimmed[afterOpen..<(close?.lowerBound ?? trimmed.endIndex)]
-        let remainder = close.map { String(trimmed[$0.upperBound...]) } ?? ""
-        var items: [String] = []
-        var cursor = listBody.startIndex
-        while let li = listBody.range(of: "<li>", range: cursor..<listBody.endIndex) {
-            let end = listBody.range(of: "</li>", range: li.upperBound..<listBody.endIndex)
-            items.append(String(listBody[li.upperBound..<(end?.lowerBound ?? listBody.endIndex)]))
-            cursor = end?.upperBound ?? listBody.endIndex
+        var cursor = trimmed.index(trimmed.startIndex, offsetBy: open.count)
+        let items = parseList(trimmed, cursor: &cursor)
+        return (items, String(trimmed[cursor...]))
+    }
+
+    /// Parses `<li>` items until the matching `</ul>` (consumed). `cursor` starts
+    /// just after the opening `<ul …>`.
+    private static func parseList(_ s: String, cursor: inout String.Index) -> [ListItem] {
+        var items: [ListItem] = []
+        while cursor < s.endIndex {
+            guard let tag = s.range(of: "<", range: cursor..<s.endIndex) else { cursor = s.endIndex; break }
+            let name = tagName(s, at: tag.lowerBound)
+            if name == "/ul" {
+                cursor = tagEnd(s, from: tag.lowerBound)
+                return items
+            }
+            if name == "li" {
+                cursor = tagEnd(s, from: tag.lowerBound)
+                items.append(parseItem(s, cursor: &cursor))
+            } else {
+                cursor = tagEnd(s, from: tag.lowerBound)
+            }
         }
-        return (items, remainder)
+        return items
+    }
+
+    /// Parses one `<li>` body (text + optional nested `<ul>`) through its `</li>`.
+    private static func parseItem(_ s: String, cursor: inout String.Index) -> ListItem {
+        var item = ListItem(html: "")
+        var text = ""
+        while cursor < s.endIndex {
+            guard let tag = s.range(of: "<", range: cursor..<s.endIndex) else {
+                text += s[cursor...]
+                cursor = s.endIndex
+                break
+            }
+            let name = tagName(s, at: tag.lowerBound)
+            switch name {
+            case "/li":
+                text += s[cursor..<tag.lowerBound]
+                cursor = tagEnd(s, from: tag.lowerBound)
+                item.html = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return item
+            case "ul", "ol":
+                text += s[cursor..<tag.lowerBound]
+                cursor = tagEnd(s, from: tag.lowerBound)
+                item.children += parseList(s, cursor: &cursor)
+            case "li", "/ul", "/ol":
+                // Unclosed <li>: let the caller handle the next tag.
+                text += s[cursor..<tag.lowerBound]
+                cursor = tag.lowerBound
+                item.html = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if name == "/ol" { cursor = tagEnd(s, from: tag.lowerBound) }
+                return item
+            default:
+                let end = tagEnd(s, from: tag.lowerBound)
+                text += s[cursor..<end]
+                cursor = end
+            }
+        }
+        item.html = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return item
+    }
+
+    /// Lower-cased tag name at `index` (pointing at `<`), e.g. `li`, `/ul`.
+    private static func tagName(_ s: String, at index: String.Index) -> String {
+        var name = ""
+        var i = s.index(after: index)
+        while i < s.endIndex {
+            let c = s[i]
+            if c == ">" || c == " " || c == "\t" || c == "\n" || (c == "/" && !name.isEmpty) { break }
+            name.append(c)
+            i = s.index(after: i)
+        }
+        return name.lowercased()
+    }
+
+    private static func tagEnd(_ s: String, from index: String.Index) -> String.Index {
+        s.range(of: ">", range: index..<s.endIndex)?.upperBound ?? s.endIndex
     }
 
     // MARK: Links
@@ -565,19 +645,23 @@ private final class ImportSession {
         return try insertNode(db, document: document, parent: parent, content: resolved.content, note: resolved.note, qaMode: resolved.qaMode)
     }
 
-    /// Children of a `qa_children` card, reusing existing children with the same text.
-    func createListChildren(_ db: Database, document: RowID, parent: RowID, items: [String]) throws {
+    /// Subtree of a branch card, reusing existing children with the same text.
+    func createListChildren(_ db: Database, document: RowID, parent: RowID, items: [ListItem]) throws {
         var used = Set<RowID>()
         for item in items {
-            let key = AnkiHTML.matchKey(item)
+            let key = AnkiHTML.matchKey(item.html)
+            let id: RowID
             if let existing = childIndex[ParentKey(document: document, parent: parent)]?
                 .first(where: { $0.key == key && !used.contains($0.id) }) {
-                used.insert(existing.id)
-                continue
+                id = existing.id
+            } else {
+                id = try insertNode(db, document: document, parent: parent, content: item.html, note: nil, qaMode: .none)
+                placeholders.insert(id)
             }
-            let id = try insertNode(db, document: document, parent: parent, content: item, note: nil, qaMode: .none)
-            placeholders.insert(id)
             used.insert(id)
+            if !item.children.isEmpty {
+                try createListChildren(db, document: document, parent: id, items: item.children)
+            }
         }
     }
 

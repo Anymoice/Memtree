@@ -106,14 +106,13 @@ public enum CardPlanner {
         plan(desired: desiredSlots(content: node.content, qaMode: node.qaCardMode), existing: existing)
     }
 
-    /// Smart default for `Cmd+K`: toggles a Q&A card on/off.
-    /// - Already a Q&A card → `.none`.
-    /// - Has a note → `.note`; otherwise has children → `.children`; otherwise `.note`
-    ///   (the user is then prompted to write the answer into the note).
+    /// Smart default for "make card" (`Cmd+K`): toggles a card on/off.
+    /// - Already a card → `.none`.
+    /// - Has children → `.children` (branch card: the node + its whole subtree;
+    ///   the note, if any, is shown on the back too).
+    /// - Leaf → `.note` (the user is then prompted to write the answer into the note).
     public static func toggledQAMode(current: QACardMode, hasNote: Bool, hasChildren: Bool) -> QACardMode {
         guard current == .none else { return .none }
-        if hasNote { return .note }
-        if hasChildren { return .children }
-        return .note
+        return hasChildren ? .children : .note
     }
 }

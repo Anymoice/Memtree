@@ -272,6 +272,101 @@ public struct OutlineRepository: Sendable {
         }
     }
 
+    // MARK: - Formatting
+
+    /// Applies `change` to every node in `ids` (one transaction, one `updated_at`).
+    public func format(_ ids: [RowID], now: Date = .now, _ change: (inout OutlineNode) -> Void) throws {
+        guard !ids.isEmpty else { return }
+        try writer.write { db in
+            for id in ids {
+                var node = try Self.require(db, id)
+                let before = node
+                change(&node)
+                node.heading = NodeHeading.clamp(node.heading)
+                guard node != before else { continue }
+                node.updatedAt = now
+                try node.update(db)
+            }
+        }
+    }
+
+    public func setHeading(_ ids: [RowID], _ level: Int, now: Date = .now) throws {
+        try format(ids, now: now) { $0.heading = level }
+    }
+
+    /// Toggles a character style: removed if every node already has it, added otherwise.
+    public func toggleTextStyle(_ ids: [RowID], _ style: NodeTextStyle, now: Date = .now) throws {
+        let all = try database.reader.read { db in
+            try ids.allSatisfy { try Self.require(db, $0).textStyle.contains(style) }
+        }
+        try format(ids, now: now) { node in
+            if all { node.textStyle.remove(style) } else { node.textStyle.insert(style) }
+        }
+    }
+
+    public func setTextColor(_ ids: [RowID], _ color: NodeColor?, now: Date = .now) throws {
+        try format(ids, now: now) { $0.textColor = color }
+    }
+
+    public func setHighlight(_ ids: [RowID], _ color: NodeColor?, now: Date = .now) throws {
+        try format(ids, now: now) { $0.highlight = color }
+    }
+
+    /// Toggles completion: all done → all undone, otherwise all done.
+    public func toggleDone(_ ids: [RowID], now: Date = .now) throws {
+        let all = try database.reader.read { db in try ids.allSatisfy { try Self.require(db, $0).isDone } }
+        try format(ids, now: now) { $0.isDone = !all }
+    }
+
+    public func clearFormatting(_ ids: [RowID], now: Date = .now) throws {
+        try format(ids, now: now) { node in
+            node.heading = 0
+            node.textStyle = []
+            node.textColor = nil
+            node.highlight = nil
+        }
+    }
+
+    // MARK: - Mind map presentation
+
+    public func setMapPresentation(
+        _ documentID: RowID,
+        structure: MapStructure? = nil,
+        theme: MapTheme? = nil,
+        edge: MapEdgeStyle? = nil,
+        now: Date = .now
+    ) throws {
+        try writer.write { db in
+            guard var doc = try Document.fetchOne(db, key: documentID) else { throw OutlineError.documentNotFound(documentID) }
+            if let structure { doc.mapStructure = structure }
+            if let theme { doc.mapTheme = theme }
+            if let edge { doc.mapEdge = edge }
+            doc.updatedAt = now
+            try doc.update(db)
+        }
+    }
+
+    /// Shows exactly `level` levels below `rootID` (or the document top level):
+    /// nodes shallower than `level` are expanded, nodes at `level` are collapsed.
+    /// Deeper nodes keep their state (they are hidden anyway).
+    public func expand(documentID: RowID, under rootID: RowID? = nil, toLevel level: Int) throws {
+        try writer.write { db in
+            let nodes = try Self.nodes(db, documentID: documentID)
+            let tree = OutlineTree(nodes: nodes)
+            func walk(_ parent: RowID?, depth: Int) throws {
+                for id in tree.children(of: parent) {
+                    guard tree.hasChildren(id) else { continue }
+                    let collapse = depth >= level
+                    if tree[id]?.isCollapsed != collapse {
+                        try db.execute(sql: "UPDATE outline_nodes SET is_collapsed = ? WHERE id = ?", arguments: [collapse, id])
+                    }
+                    if !collapse { try walk(id, depth: depth + 1) }
+                }
+            }
+            try walk(rootID, depth: 1)
+        }
+    }
+
     public func setCollapsed(_ id: RowID, _ collapsed: Bool) throws {
         try writer.write { db in
             try db.execute(sql: "UPDATE outline_nodes SET is_collapsed = ? WHERE id = ?", arguments: [collapsed, id])
@@ -404,8 +499,16 @@ public struct OutlineRepository: Sendable {
             let tree = OutlineTree(nodes: try Self.nodes(db, documentID: root.documentID))
             func copy(_ source: RowID, placement: Placement) throws -> OutlineNode {
                 guard let n = tree[source] else { throw OutlineError.nodeNotFound(source) }
-                let clone = try Self.insertNode(db, documentID: n.documentID, placement, content: n.content, note: n.note,
+                var clone = try Self.insertNode(db, documentID: n.documentID, placement, content: n.content, note: n.note,
                                                 qaMode: n.qaCardMode, isCollapsed: n.isCollapsed, now: now)
+                if n.heading != 0 || !n.textStyle.isEmpty || n.textColor != nil || n.highlight != nil || n.isDone {
+                    clone.heading = n.heading
+                    clone.textStyle = n.textStyle
+                    clone.textColor = n.textColor
+                    clone.highlight = n.highlight
+                    clone.isDone = n.isDone
+                    try clone.update(db)
+                }
                 for child in tree.children(of: source) {
                     _ = try copy(child, placement: .lastChild(of: clone.id))
                 }

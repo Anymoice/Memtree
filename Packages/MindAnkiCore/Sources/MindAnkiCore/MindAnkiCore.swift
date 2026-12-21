@@ -7,5 +7,5 @@
 
 public enum MindAnkiCoreInfo {
     /// Bumped whenever the on-disk schema gains a migration.
-    public static let schemaVersion = 2
+    public static let schemaVersion = 3
 }

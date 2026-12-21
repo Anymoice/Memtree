@@ -60,6 +60,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v2_sync") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV2"))
         }
+        // Mind-map-first: node formatting + per-document map presentation.
+        migrator.registerMigration("v3_mindmap_styles") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV3"))
+        }
         return migrator
     }
 }

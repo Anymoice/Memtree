@@ -132,36 +132,98 @@ public struct OutlineTree: Sendable, Hashable {
 
 // MARK: - Card projection
 
+/// One line of a branch card's answer: a descendant of the card node.
+public struct BranchItem: Sendable, Hashable {
+    /// Plain text (clozes revealed, tags kept).
+    public var text: String
+    /// 0 = direct child of the card node, 1 = grandchild, …
+    public var depth: Int
+    /// Plain note of that descendant, if any.
+    public var note: String?
+    public var isDone: Bool
+
+    public init(text: String, depth: Int, note: String? = nil, isDone: Bool = false) {
+        self.text = text
+        self.depth = depth
+        self.note = note
+        self.isDone = isDone
+    }
+}
+
 /// Text projection of one flashcard, computed from the live outline.
 public struct CardProjection: Sendable, Hashable {
+    /// Hard cap on answer lines so a card on a huge branch stays reviewable.
+    public static let maxBranchItems = 400
+
     public var cardType: CardType
     public var clozeIndex: Int
     /// Raw node content (with cloze markup) – used for cloze rendering.
     public var source: String
     public var note: String?
-    /// Plain text of the direct children (for `qa_children`).
+    /// Plain text of the direct children.
     public var childItems: [String]
+    /// The whole subtree below the card node in pre-order (branch cards).
+    public var branch: [BranchItem]
+    /// `true` when `branch` was cut at `maxBranchItems`.
+    public var branchTruncated: Bool
     public var breadcrumb: [String]
 
-    public init(cardType: CardType, clozeIndex: Int, source: String, note: String?, childItems: [String], breadcrumb: [String]) {
+    public init(
+        cardType: CardType,
+        clozeIndex: Int,
+        source: String,
+        note: String?,
+        childItems: [String],
+        branch: [BranchItem]? = nil,
+        branchTruncated: Bool = false,
+        breadcrumb: [String]
+    ) {
         self.cardType = cardType
         self.clozeIndex = clozeIndex
         self.source = source
         self.note = note
         self.childItems = childItems
+        self.branch = branch ?? childItems.map { BranchItem(text: $0, depth: 0) }
+        self.branchTruncated = branchTruncated
         self.breadcrumb = breadcrumb
     }
 
     public init?(card: Flashcard, tree: OutlineTree) {
         guard let node = tree[card.nodeID] else { return nil }
+        let (branch, truncated) = Self.branch(of: card.nodeID, in: tree)
         self.init(
             cardType: card.cardType,
             clozeIndex: card.clozeIndex,
             source: node.content,
             note: node.hasNote ? node.note : nil,
             childItems: tree.children(of: card.nodeID).compactMap { tree[$0].map { ClozeRenderer.plainText($0.content) } },
+            branch: branch,
+            branchTruncated: truncated,
             breadcrumb: tree.breadcrumb(for: card.nodeID)
         )
+    }
+
+    /// Pre-order descendants of `id` (collapse state is ignored: a card always
+    /// shows the full branch).
+    public static func branch(of id: RowID, in tree: OutlineTree, limit: Int = maxBranchItems) -> ([BranchItem], Bool) {
+        var items: [BranchItem] = []
+        var truncated = false
+        func walk(_ parent: RowID, depth: Int) {
+            for child in tree.children(of: parent) {
+                guard let n = tree[child] else { continue }
+                if items.count >= limit { truncated = true; return }
+                items.append(BranchItem(
+                    text: ClozeRenderer.plainText(n.content),
+                    depth: depth,
+                    note: n.hasNote ? n.note : nil,
+                    isDone: n.isDone
+                ))
+                walk(child, depth: depth + 1)
+                if truncated { return }
+            }
+        }
+        walk(id, depth: 0)
+        return (items, truncated)
     }
 
     /// Question side as plain text.
@@ -172,7 +234,8 @@ public struct CardProjection: Sendable, Hashable {
         }
     }
 
-    /// Answer side as plain text (lines).
+    /// Answer side as plain text (lines). Branch cards render the subtree as an
+    /// indented bullet list (two spaces per level).
     public var backText: String {
         switch cardType {
         case .cloze:
@@ -180,7 +243,9 @@ public struct CardProjection: Sendable, Hashable {
         case .qaNote:
             return note ?? ""
         case .qaChildren:
-            let list = childItems.map { "• " + $0 }.joined(separator: "\n")
+            var lines = branch.map { String(repeating: "  ", count: $0.depth) + "• " + $0.text }
+            if branchTruncated { lines.append("…") }
+            let list = lines.joined(separator: "\n")
             return [list, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
     }

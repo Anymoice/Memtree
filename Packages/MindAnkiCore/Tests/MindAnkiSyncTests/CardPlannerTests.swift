@@ -57,7 +57,8 @@ struct CardPlannerTests {
 
     @Test("Cmd+K smart toggle")
     func toggle() {
-        #expect(CardPlanner.toggledQAMode(current: .none, hasNote: true, hasChildren: true) == .note)
+        #expect(CardPlanner.toggledQAMode(current: .none, hasNote: true, hasChildren: true) == .children)
+        #expect(CardPlanner.toggledQAMode(current: .none, hasNote: true, hasChildren: false) == .note)
         #expect(CardPlanner.toggledQAMode(current: .none, hasNote: false, hasChildren: true) == .children)
         #expect(CardPlanner.toggledQAMode(current: .none, hasNote: false, hasChildren: false) == .note)
         #expect(CardPlanner.toggledQAMode(current: .children, hasNote: false, hasChildren: true) == .none)

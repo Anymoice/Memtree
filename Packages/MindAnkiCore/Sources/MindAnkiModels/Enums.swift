@@ -14,7 +14,9 @@ public enum QACardMode: String, Codable, Sendable, CaseIterable, Hashable {
     case none
     /// Front = `content`, back = `note`.
     case note
-    /// Front = `content`, back = ordered list of the direct children.
+    /// Branch card: front = `content`, back = the node's whole subtree
+    /// (children, grandchildren … as a nested list, plus the node note).
+    /// The raw value stays `children` for schema / Anki compatibility.
     case children
 }
 

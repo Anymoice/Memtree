@@ -64,6 +64,113 @@ struct MindMapLayoutTests {
         #expect(gap < 6 * 34 / 2)
     }
 
+    func assertNoOverlap(_ r: MindMapLayout.Result) {
+        let rects = Array(r.frames.values.map(\.rect))
+        for i in rects.indices {
+            for j in rects.indices where j > i {
+                #expect(!rects[i].insetBy(dx: 1, dy: 1).intersects(rects[j]))
+            }
+        }
+        #expect(abs(r.bounds.minX) < 0.001 && abs(r.bounds.minY) < 0.001)
+        for f in r.frames.values {
+            #expect(f.rect.minX >= -0.001 && f.rect.minY >= -0.001)
+            #expect(f.rect.maxX <= r.bounds.maxX + 0.001 && f.rect.maxY <= r.bounds.maxY + 0.001)
+        }
+    }
+
+    var wide: OutlineTree {
+        var nodes: [OutlineNode] = []
+        for k in 1...6 {
+            nodes.append(node(RowID(k), nil, Double(k)))
+            for c in 0..<k { nodes.append(node(RowID(100 * k + c), RowID(k), Double(c))) }
+        }
+        return OutlineTree(nodes: nodes)
+    }
+
+    @Test func balancedSplitsBothSides() {
+        let config = MindMapLayout.Config(structure: .balanced)
+        let r = MindMapLayout.layout(tree: wide, root: nil, config: config) { _ in CGSize(width: 70, height: 24) }
+        assertNoOverlap(r)
+        let root = r.frames[nil]!
+        let right = (1...6).filter { r.frames[RowID($0)]!.direction == .right }
+        let left = (1...6).filter { r.frames[RowID($0)]!.direction == .left }
+        #expect(!right.isEmpty && !left.isEmpty)
+        #expect(right.allSatisfy { r.frames[RowID($0)]!.rect.minX > root.rect.maxX })
+        #expect(left.allSatisfy { r.frames[RowID($0)]!.rect.maxX < root.rect.minX })
+        // Order is preserved: first branches right, later ones left.
+        #expect(right.max()! < left.min()!)
+        // Grandchildren follow their branch's side.
+        for e in r.edges where e.from != nil {
+            let parent = r.frames[e.from]!, child = r.frames[e.to]!
+            if child.direction == .right { #expect(child.rect.minX > parent.rect.maxX) }
+            if child.direction == .left { #expect(child.rect.maxX < parent.rect.minX) }
+        }
+        #expect(r.frames[100]?.branchIndex == 0)
+        #expect(r.frames[201]?.branchIndex == 1)
+        #expect(r.frames[605]?.branchIndex == 5)
+    }
+
+    @Test func leftMirrorsRight() {
+        let size: (RowID) -> CGSize = { _ in CGSize(width: 60, height: 20) }
+        let rr = MindMapLayout.layout(tree: sample, root: nil, config: .init(structure: .right), size: size)
+        let rl = MindMapLayout.layout(tree: sample, root: nil, config: .init(structure: .left), size: size)
+        assertNoOverlap(rl)
+        #expect(abs(rr.bounds.width - rl.bounds.width) < 0.001)
+        for key in rr.frames.keys {
+            let a = rr.frames[key]!.rect, b = rl.frames[key]!.rect
+            #expect(abs(a.minX - (rl.bounds.width - b.maxX)) < 0.001)
+            #expect(abs(a.minY - b.minY) < 0.001)
+        }
+    }
+
+    @Test func orgChartGrowsDown() {
+        let r = MindMapLayout.layout(tree: wide, root: nil, config: .init(structure: .down)) { _ in CGSize(width: 64, height: 26) }
+        assertNoOverlap(r)
+        for e in r.edges { #expect(r.frames[e.to]!.rect.minY > r.frames[e.from]!.rect.maxY) }
+        // Siblings in one row.
+        let tops = Set((1...6).map { r.frames[RowID($0)]!.rect.minY })
+        #expect(tops.count == 1)
+        // Parent centred over its children.
+        let p = r.frames[3]!.center.x
+        let c = (r.frames[300]!.center.x + r.frames[302]!.center.x) / 2
+        #expect(abs(p - c) < 0.001)
+    }
+
+    @Test func indentedTreeListsInOrder() {
+        let r = MindMapLayout.layout(tree: sample, root: nil, config: .init(structure: .tree)) { _ in CGSize(width: 60, height: 20) }
+        assertNoOverlap(r)
+        let ys = r.order.map { r.frames[$0]!.rect.minY }
+        #expect(ys == ys.sorted())
+        #expect(r.order == [nil, 1, 2, 3, 4, 5, 6, 7, 8])
+        #expect(r.frames[4]!.rect.minX > r.frames[3]!.rect.minX)
+        #expect(r.frames[3]!.rect.minX == r.frames[2]!.rect.minX)
+    }
+
+    @Test func singleBranchBalancedStaysRight() {
+        let tree = OutlineTree(nodes: [node(1, nil, 1), node(2, 1, 1)])
+        let r = MindMapLayout.layout(tree: tree, root: nil, config: .init(structure: .balanced)) { _ in CGSize(width: 40, height: 20) }
+        #expect(r.frames[1]!.direction == .right)
+        assertNoOverlap(r)
+    }
+
+    @Test func branchProjectionIsNested() {
+        let nodes = [
+            node(1, nil, 1), node(2, 1, 1), node(3, 2, 1), node(4, 1, 2),
+        ]
+        var tree = OutlineTree(nodes: nodes)
+        var n1 = tree[1]!; n1.qaCardMode = .children; n1.note = "备注"
+        var all = Array(tree.nodes.values); all.removeAll { $0.id == 1 }; all.append(n1)
+        tree = OutlineTree(nodes: all)
+        let card = Flashcard(documentID: 1, nodeID: 1, cardType: .qaChildren, clozeIndex: 0)
+        let p = CardProjection(card: card, tree: tree)!
+        #expect(p.branch.map(\.text) == ["n2", "n3", "n4"])
+        #expect(p.branch.map(\.depth) == [0, 1, 0])
+        #expect(p.childItems == ["n2", "n4"])
+        #expect(p.backText == "• n2\n  • n3\n• n4\n\n备注")
+        let (cut, truncated) = CardProjection.branch(of: 1, in: tree, limit: 2)
+        #expect(cut.count == 2 && truncated)
+    }
+
     @Test func treeNavigation() {
         let t = sample
         #expect(t.roots == [1, 6])

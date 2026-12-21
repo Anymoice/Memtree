@@ -32,6 +32,10 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var dailyNewLimit: Int
     public var createdAt: Date
     public var updatedAt: Date
+    /// Mind map presentation (schema v3).
+    public var mapStructure: MapStructure
+    public var mapTheme: MapTheme
+    public var mapEdge: MapEdgeStyle
 
     public init(
         id: RowID? = nil,
@@ -40,7 +44,10 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         sortOrder: Double = 0,
         dailyNewLimit: Int = Document.defaultDailyNewLimit,
         createdAt: Date = .now,
-        updatedAt: Date = .now
+        updatedAt: Date = .now,
+        mapStructure: MapStructure = .balanced,
+        mapTheme: MapTheme = .mist,
+        mapEdge: MapEdgeStyle = .curve
     ) {
         self.id = id
         self.folderID = folderID
@@ -49,6 +56,9 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.dailyNewLimit = dailyNewLimit
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.mapStructure = mapStructure
+        self.mapTheme = mapTheme
+        self.mapEdge = mapEdge
     }
 }
 
@@ -67,6 +77,14 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
     public var qaCardMode: QACardMode
     public var createdAt: Date
     public var updatedAt: Date
+    // Formatting (schema v3)
+    /// 0 = body, 1…3 = heading level.
+    public var heading: Int
+    public var textStyle: NodeTextStyle
+    public var textColor: NodeColor?
+    public var highlight: NodeColor?
+    /// Task-style completion (rendered struck through and dimmed).
+    public var isDone: Bool
 
     public init(
         id: RowID? = nil,
@@ -78,7 +96,12 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         isCollapsed: Bool = false,
         qaCardMode: QACardMode = .none,
         createdAt: Date = .now,
-        updatedAt: Date = .now
+        updatedAt: Date = .now,
+        heading: Int = 0,
+        textStyle: NodeTextStyle = [],
+        textColor: NodeColor? = nil,
+        highlight: NodeColor? = nil,
+        isDone: Bool = false
     ) {
         self.id = id
         self.documentID = documentID
@@ -90,7 +113,15 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         self.qaCardMode = qaCardMode
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.heading = NodeHeading.clamp(heading)
+        self.textStyle = textStyle
+        self.textColor = textColor
+        self.highlight = highlight
+        self.isDone = isDone
     }
+
+    /// `true` when the node is a branch card (the node + its whole subtree).
+    public var isBranchCard: Bool { qaCardMode == .children }
 
     /// `true` when the note contains visible text.
     public var hasNote: Bool {

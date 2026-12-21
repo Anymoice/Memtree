@@ -284,10 +284,16 @@ struct CollectionBuilder {
         if isQA {
             var back: String
             if node.qaCardMode == .children {
-                let items = tree.children(of: nodeID).compactMap { tree[$0] }
-                    .map { "<li>\(AnkiHTML.fromMarkdown(AnkiHTML.revealClozes($0.content)))</li>" }
-                    .joined()
-                back = "<ul class=\"\(ApkgExporter.childrenListClass)\">\(items)</ul>"
+                // Branch card: the whole subtree as nested lists.
+                func items(_ parent: RowID) -> String {
+                    tree.children(of: parent).compactMap { id -> String? in
+                        guard let child = tree[id] else { return nil }
+                        let text = AnkiHTML.fromMarkdown(AnkiHTML.revealClozes(child.content))
+                        let nested = tree.hasChildren(id) ? "<ul>\(items(id))</ul>" : ""
+                        return "<li>\(text)\(nested)</li>"
+                    }.joined()
+                }
+                back = "<ul class=\"\(ApkgExporter.childrenListClass)\">\(items(nodeID))</ul>"
                 if !noteText.isEmpty {
                     back += "<div class=\"\(ApkgExporter.noteBlockClass)\">\(AnkiHTML.fromMarkdown(noteText))</div>"
                 }

@@ -10,6 +10,22 @@ import ZIPFoundation
 struct ApkgImportExportTests {
     static let t0 = Date(timeIntervalSince1970: 1_750_000_000)
 
+    @Test("Branch-card answers parse into nested items plus the trailing note")
+    func parseNestedChildrenList() throws {
+        typealias L = ImportSession.ListItem
+        let html = "<ul class=\"ma-children\"><li>A<ul><li>A1</li><li>A2 <b>x</b><ul><li>A2a</li></ul></li></ul></li><li>B</li></ul><br>note"
+        let parsed = try #require(ImportSession.parseChildrenList(html))
+        #expect(parsed.items == [
+            L(html: "A", children: [L(html: "A1"), L(html: "A2 <b>x</b>", children: [L(html: "A2a")])]),
+            L(html: "B"),
+        ])
+        #expect(parsed.remainder == "<br>note")
+        // Unclosed <li> tags (hand-edited in Anki) still parse.
+        let loose = try #require(ImportSession.parseChildrenList("<ul class=\"ma-children\"><li>one<li>two</ul>"))
+        #expect(loose.items == [L(html: "one"), L(html: "two")])
+        #expect(ImportSession.parseChildrenList("<ul><li>x</li></ul>") == nil)
+    }
+
     // MARK: Helpers
 
     static func temporaryDirectory() throws -> URL {
@@ -196,7 +212,7 @@ struct ApkgImportExportTests {
                 .init("问答与挖空 {{c1::同时}} 存在", note: "答案 **加粗**", qa: .note),
                 .init("父节点 #章节", [
                     .init("子 {{c1::甲}} 与 {{c2::乙::提示}}", note: "附注"),
-                    .init("问：列举？", qa: .children, [.init("条目一"), .init("条目 *二*")]),
+                    .init("问：列举？", qa: .children, [.init("条目一", [.init("细节 1a")]), .init("条目 *二*")]),
                 ]),
             ], now: t0)
 
@@ -266,7 +282,7 @@ struct ApkgImportExportTests {
         #expect(child.fields == ["子 {{c1::甲}} 与 {{c2::乙::提示}}", "附注", "父节点 #章节"])
         #expect(child.tags.isEmpty)
         let list = try #require(collection.notes.first { $0.fields.first == "问：列举？" })
-        #expect(list.fields[1] == "<ul class=\"ma-children\"><li>条目一</li><li>条目 <i>二</i></li></ul>")
+        #expect(list.fields[1] == "<ul class=\"ma-children\"><li>条目一<ul><li>细节 1a</li></ul></li><li>条目 <i>二</i></li></ul>")
 
         // Scheduling: review card (days since crt) + suspended learning card (epoch seconds) + FSRS data.
         let crt = collection.createdAt
@@ -345,8 +361,14 @@ struct ApkgImportExportTests {
         let cardNodes = Set(sourceCards.map(\.nodeID))
         let sourceByID = Dictionary(uniqueKeysWithValues: sourcePaths.values.map { ($0.id!, $0) })
         for (path, node) in sourcePaths {
-            let mustSurvive = cardNodes.contains(node.id!)
-                || node.parentID.flatMap { sourceByID[$0] }?.qaCardMode == .children
+            // Card nodes and every descendant of a branch card (carried in its answer).
+            var ancestor = node.parentID.flatMap { sourceByID[$0] }
+            var inBranch = false
+            while let a = ancestor {
+                if a.qaCardMode == .children { inBranch = true; break }
+                ancestor = a.parentID.flatMap { sourceByID[$0] }
+            }
+            let mustSurvive = cardNodes.contains(node.id!) || inBranch
             guard mustSurvive else { continue }
             let imported = try #require(targetPaths[path], "missing \(path)")
             #expect(imported.note == node.note, "\(path)")
