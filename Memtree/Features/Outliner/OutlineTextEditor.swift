@@ -132,6 +132,7 @@ enum OutlineTextStyler {
 
 // MARK: - Shared representable state
 
+@MainActor
 struct OutlineTextEditor {
     let nodeID: RowID
     let text: String
