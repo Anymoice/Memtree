@@ -1,7 +1,18 @@
 # `.apkg` ⇄ Memtree 映射设计
 
 实现位于 `MindAnkiApkg` 模块。阶段 0 已落地：schema-11 DDL（[`AnkiSchema.swift`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/AnkiSchema.swift)）、
-`csum` 校验（纯 Swift SHA-1）、两套卡片模板（[`Templates/`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/Resources/Templates)）。导入/导出引擎在 M4 完成。
+`csum` 校验（纯 Swift SHA-1）、两套卡片模板（[`Templates/`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/Resources/Templates)）。
+导入/导出引擎已完成：[`ApkgImporter`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/ApkgImporter.swift)、
+[`ApkgExporter`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/ApkgExporter.swift)，
+HTML ⇄ Markdown / 标签 / 媒体引用工具见 [`AnkiHTML`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/AnkiHTML.swift)，
+GUID 约定与 SM-2 ⇄ FSRS 换算见 [`ApkgSupport.swift`](../Packages/MindAnkiCore/Sources/MindAnkiApkg/ApkgSupport.swift)。
+
+```swift
+let report = try ApkgImporter(database: db, mediaDirectory: try AppPaths.mediaDirectory())
+    .importPackage(at: url, into: folderID, options: .init(duplicatePolicy: .update, resetScheduling: false))
+try ApkgExporter(database: db, mediaDirectory: try AppPaths.mediaDirectory())
+    .export(documentIDs: ids, to: outURL, options: .init(includeScheduling: true, includeMedia: true))
+```
 
 ## 1. 容器格式
 
@@ -34,13 +45,16 @@ flowchart LR
 
 | Anki | Memtree |
 | --- | --- |
-| 牌组名 `A::B::C::…` | 第 1 段 → 文件夹；第 2 段 → 文档；第 3 段起 → 文档内章节父节点链（同名复用）。仅 1 段时 → 根目录文档 |
-| 模型 `type=1`（Cloze） | 节点 `content` = 第 1 字段（`{{cN::}}` 原样保留，清洗 HTML），`note` = 其余非空字段合并；`qa_card_mode=none`，挖空卡由同步引擎自动生成 |
-| 模型 `type=0`（标准） | `content` = 第 1 字段，`note` = 其余非空字段以换行合并，`qa_card_mode=note` |
-| `notes.tags`（空格分隔） | 追加为 `content` 末尾的 `#tag`（`::` 层级转为 `/`） |
-| `notes.guid` | `anki_note_links.anki_guid`（重复导入同 GUID → 更新节点而非新建） |
-| HTML | `<br>`/`<div>`/`<p>` → 换行；`<b>`/`<i>` → Markdown；`<img src="x">` → `![](x)`；其余标签剥离；实体解码 |
-| 媒体 | `media` 映射复制至沙盒并登记 `media_assets` |
+| 牌组名 `A::B::C::…` | 默认（`groupSubdecksAsChapters = true`）：第 1 段 → 文件夹；第 2 段 → 文档；第 3 段起 → 文档内章节父节点链（同名复用）。仅 1 段时 → 文档。`false` 时：除最后一段外均为嵌套文件夹，最后一段为文档。顶层位于 `into folderID`（缺省为库根目录）。同名文件夹 / 文档复用（追加），便于重复导入 |
+| 笔记所属牌组 | 该笔记 `ord` 最小的卡片所在的 **原牌组**（筛选牌组中的卡片按 `odid` 归位）；无卡片的笔记归入 `Default` |
+| 模型 `type=1`（Cloze） | 节点 `content` = 首个含挖空的字段（通常为 Text，`{{cN::}}` 原样保留），`note` = 其余非空字段以空行合并（Extra / Back Extra）；`qa_card_mode=none`，挖空卡由同步引擎自动生成 |
+| 模型 `type=0`（标准） | `content` = 排序字段（为空时取首个非空字段），`note` = 其余非空字段以空行合并，`qa_card_mode=note`。多模板模型（如「正反向」）只导入 `ord=0` 卡片的进度，并给出警告 |
+| `MindAnki Basic` / `MindAnki Cloze`（Memtree 自己导出的） | 由 `Breadcrumb` 字段（`A › B › C`）重建祖先节点链（按规范化文本查找/新建）；`Back` 以 `<ul class="ma-children">` 开头时 → `qa_card_mode=children`，列表项重建为子节点，列表后的内容为 `note`；GUID 为 `X:cloze` 的挖空笔记与 GUID 为 `X` 的问答笔记合并为同一节点（`content` 取挖空笔记的 Text） |
+| `notes.tags`（空格分隔） | 追加为 `content` 末尾的 ` #tag`（`::` 层级转为 `/`，TagParser 不接受的字符替换为 `_`，纯数字标签加前缀 `_`）；已存在的同名标签不重复追加 |
+| `notes.guid` | `anki_note_links.anki_guid`。重复导入同 GUID：`duplicatePolicy = .update`（默认）原地更新文本 / 备注 / 问答模式，位置不变；`.skip` 跳过。本库导出的派生 GUID（`mt.<salt>.<nodeID>`）在导入同一个库时直接定位原节点 |
+| HTML | `<br>`/`<div>`/`<p>`/标题 → 换行；`<li>` → `- ` / `1. `；`<b>`/`<strong>` → `**x**`；`<i>`/`<em>` → `*x*`；`<img src="x">` → `![](x)`；`[sound:x]` 原样保留；`<style>`/`<script>`/注释丢弃；其余标签剥离（链接只保留文字）；实体解码；源码中的裸换行按 HTML 语义视为空格 |
+| 媒体 | 只复制被笔记引用（`<img src>` / `[sound:]`）的文件；按 `sha1` 去重（库中已有相同内容 → 复用已有文件名）；文件名冲突 → `name-1.ext`、`name-2.ext`…，并改写节点中的引用；登记 `media_assets`。远程 URL / `data:` 不处理 |
+| 事务 | 整个导入在一个写事务中完成；失败时回滚并删除本次已写入的媒体文件；`ApkgPackage` 的临时目录总会被清理 |
 
 **可选导入复习进度**（`cards` → `flashcards`）：
 
@@ -48,11 +62,14 @@ flowchart LR
 | --- | --- | --- |
 | 0 new | `new` | `due_at = now` |
 | 1 learning / 3 relearning | `learning` / `relearning` | `due` 为秒时间戳 → `due_at` |
-| 2 review | `review` | `due_at = crt + due·86400`；`scheduled_days = ivl`；`stability ≈ ivl`（`R(ivl)=0.9` 定义下的一阶近似）；`difficulty` 由 `factor` 线性映射：`D = clamp(11 − factor/250, 1, 10)` |
+| 2 review | `review` | `due_at = crt + due·86400`；`scheduled_days = ivl`；`last_review_at = due_at − ivl`；`stability ≈ ivl`（`R(ivl)=0.9` 定义下的一阶近似）；`difficulty` 由 `factor` 线性映射：1300‰ → 10，3500‰ → 1（默认 2500‰ ≈ 5.1） |
+| 1 learning / 3 relearning（无记忆数据） | — | learning：`stability` = FSRS-5 默认首评 Good 稳定性 3.173；relearning：`stability ≈ ivl`；`difficulty` 由 `factor` 映射（`factor=0` 时取 5.28） |
 | `queue = -1` | `is_suspended = 1` | — |
 | `reps` / `lapses` | 原样 | — |
 
 若卡片含 FSRS 记忆数据（`cards.data` 中的 `s`/`d` 字段，Anki ≥23.10），优先直接采用。
+卡片槽位：Cloze 模型 `ord` → `cloze_index = ord + 1`；标准模型 `ord = 0` → 槽位 0（其余模板忽略）。
+`resetScheduling = true` 时全部作为新卡（且不暂停）导入。重复导入更新已有节点时，**只对本地仍是新卡（`state = new` 且 `reps = 0`）的卡片**套用包内进度，绝不覆盖本地复习记录。
 
 ## 4. 导出映射
 
@@ -63,11 +80,15 @@ flowchart LR
 | `qa_note` / `qa_children` 卡 | `MindAnki Basic` 笔记：`Front`=content，`Back`=note 或 `<ul><li>` 子节点列表(+备注)，`Breadcrumb`=祖先路径 `A › B › C` |
 | 含挖空的节点 | `MindAnki Cloze` 笔记：`Text`=content，`Extra`=note，`Breadcrumb`；每个 `cN` 生成 `ord=N-1` 的卡片 |
 | 同一节点既是问答又含挖空 | 拆成两条笔记（Basic + Cloze），GUID 分别派生 |
-| `#标签` | `notes.tags`（`/` → `::`），并从字段文本中移除 |
-| GUID | 有 `anki_note_links` 则复用，否则由 `node_id + 笔记类型` 稳定派生（Anki base91 风格） |
-| ID | `notes.id` / `cards.id` = 导出时刻毫秒时间戳递增，保证唯一 |
-| 进度（可选） | FSRS → `type/queue/due/ivl/factor`；或全部导出为新卡 |
-| 模板 | 两套模型 JSON 写入 `col.models`（`css`、`tmpls`、`flds`、`sortf`、`req`） |
+| `#标签` | `notes.tags`（`/` → `::`，节点 content + note 中的标签），并从 Front/Back/Text/Extra 字段中移除；`Breadcrumb` 与子节点列表项保留原文（含标签），供导入时精确重建 |
+| Markdown | `AnkiHTML.fromMarkdown`：转义 `& < > "`；`**x**` → `<b>`；`*x*` → `<i>`；`![](x)` → `<img src="x">`；`[t](u)` → `<a href>`；换行 → `<br>`。问答笔记的 Front 中挖空显示为答案原文 |
+| 无卡片的节点 | 不单独成为笔记；作为后代笔记的 `Breadcrumb` 段、或 `qa_children` 答案的列表项保留，导入时据此重建层级（无卡片且无带卡后代的叶子节点不会导出） |
+| GUID | 有 `anki_note_links` 则复用，否则为 `mt.<salt>.<nodeID>`（`salt` 每个库生成一次，存于 `app_settings['apkg.guidSalt']`），稳定且可逆；同时是问答又含挖空的节点：Basic 用 `guid`，Cloze 用 `guid:cloze` |
+| ID | `notes.id` / `cards.id` / 牌组 id = 导出时刻毫秒时间戳递增，保证唯一；两个模型使用固定 id（`1717171717001/002`），重复导出时 Anki 识别为同一笔记类型 |
+| `col.crt` | `min(now, 最早复习到期日)` 当天本地 0 点，保证所有复习卡 `due ≥ 0` |
+| 进度（`includeScheduling`） | `new` → `type=0 queue=0 due=序号`；`learning` → `type=1 queue=1 due=秒时间戳 left=1001`；`relearning` → `type=3 queue=1 due=秒 ivl=scheduled_days`；`review` → `type=2 queue=2 due=距 crt 天数 ivl=scheduled_days`；`factor` 由 difficulty 反向映射；暂停 → `queue=-1`；`cards.data = {"s":稳定性,"d":难度}`（Anki ≥23.10 FSRS 直接读取）。关闭时全部导出为新卡 |
+| 媒体（`includeMedia`） | 扫描字段中的 `<img src>` / `[sound:]`，从媒体目录按 `0,1,…` 编号写入 ZIP，`media` = `{"0":"a.png"}`；缺失文件列于 `report.missingMedia` |
+| 模板 | 两套模型 JSON 写入 `col.models`（`css`、`tmpls`、`flds`、`sortf`、`req`、`latexPre/Post`）；`col.decks` 含 `Default`(id=1) 与所有父牌组；`col.dconf` 为默认选项组 |
 
 ## 5. 全版本兼容矩阵（已实现读取层）
 

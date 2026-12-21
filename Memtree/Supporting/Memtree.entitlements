@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- macOS App Sandbox (ignored on iOS). No network entitlement: the app is 100% offline. -->
-	<key>com.apple.security.app-sandbox</key>
-	<true/>
-	<!-- .apkg import/export through NSOpenPanel / fileExporter. -->
-	<key>com.apple.security.files.user-selected.read-write</key>
-	<true/>
+	<!--
+	Default (unsigned / ad-hoc) builds carry no entitlements.
+	The macOS build is intentionally NOT sandboxed so the built-in updater can replace
+	the app bundle in place. Network access is only used for the opt-in update check.
+	Signed builds with iCloud use Memtree-CloudKit.entitlements instead (see README).
+	-->
 </dict>
 </plist>

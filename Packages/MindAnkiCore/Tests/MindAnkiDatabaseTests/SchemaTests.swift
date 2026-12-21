@@ -30,8 +30,13 @@ struct SchemaTests {
                           "node_tags", "media_assets", "anki_note_links", "app_settings", "outline_nodes_fts"] {
                 #expect(try d.tableExists(table), "\(table) missing")
             }
-            let triggers = try String.fetchAll(d, sql: "SELECT name FROM sqlite_master WHERE type = 'trigger'")
+            let triggers = try String.fetchAll(d, sql: "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name NOT LIKE 'trg_sync_%'")
             #expect(triggers.count == 9)
+            let syncTriggers = try String.fetchAll(d, sql: "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_sync_%'")
+            #expect(syncTriggers.count == 22)
+            for table in ["sync_outbox", "sync_flags", "sync_aliases"] {
+                #expect(try d.tableExists(table), "\(table) missing")
+            }
             #expect(try d.foreignKeyViolations().isEmpty)
         }
     }
@@ -152,7 +157,7 @@ struct SchemaTests {
         _ = try AppDatabase.open(at: url)
         let reopened = try AppDatabase.open(at: url)
         let applied = try reopened.reader.read { try AppDatabase.migrator.appliedMigrations($0) }
-        #expect(applied == ["v1_initial_schema"])
+        #expect(applied == ["v1_initial_schema", "v2_sync"])
         let mode = try reopened.reader.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
         #expect(mode == "wal")
     }

@@ -56,6 +56,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v1_initial_schema") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV1"))
         }
+        // iCloud sync: stable sync ids, LWW clocks, trigger-maintained outbox.
+        migrator.registerMigration("v2_sync") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV2"))
+        }
         return migrator
     }
 }

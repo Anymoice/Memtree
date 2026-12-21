@@ -1,8 +1,186 @@
+import Charts
+import MindAnkiCore
 import SwiftUI
 
+/// 学习统计: overview numbers, daily reviews & retention, 30-day forecast, card states.
 struct StatisticsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var range = 30
+    @State private var documentID: RowID?
+    @State private var overview = CollectionStats()
+    @State private var daily: [DailyReviewStat] = []
+    @State private var forecast: [ForecastStat] = []
+
+    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
+
     var body: some View {
-        MilestonePlaceholder(title: "学习统计", systemImage: "chart.bar.xaxis", milestone: 4,
-                             summary: "打卡热力图、未来 14 天到期预测与稳定性分布（Swift Charts）。")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    StatTile(title: "今日复习", value: "\(overview.todayReviews)", detail: overview.todayReviews > 0 ? "正确率 \(overview.todayRetention.formatted(.percent.precision(.fractionLength(0))))" : "还没开始", systemImage: "checkmark.circle", tint: .green)
+                    StatTile(title: "连续学习", value: "\(overview.streakDays) 天", detail: "累计 \(overview.totalReviews) 次复习", systemImage: "flame", tint: .orange)
+                    StatTile(title: "卡片总数", value: "\(overview.totalCards)", detail: "成熟 \(overview.matureCards) · 暂停 \(overview.suspendedCards)", systemImage: "rectangle.stack", tint: .blue)
+                    StatTile(title: "平均记忆保持", value: overview.averageRetrievability.formatted(.percent.precision(.fractionLength(0))), detail: "FSRS 预测当前可回忆概率", systemImage: "brain.head.profile", tint: .purple)
+                }
+
+                ChartCard(title: "每日复习", subtitle: "最近 \(range) 天") {
+                    Chart(daily) { stat in
+                        BarMark(x: .value("日期", stat.day, unit: .day), y: .value("复习", stat.count - stat.newCards))
+                            .foregroundStyle(by: .value("类型", "复习"))
+                        BarMark(x: .value("日期", stat.day, unit: .day), y: .value("新卡", stat.newCards))
+                            .foregroundStyle(by: .value("类型", "新卡"))
+                    }
+                    .chartForegroundStyleScale(["复习": Color.green, "新卡": Color.blue])
+                    .frame(height: 180)
+                }
+
+                ChartCard(title: "正确率", subtitle: "非「重来」评分占比") {
+                    Chart(daily.filter { $0.count > 0 }) { stat in
+                        LineMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
+                            .interpolationMethod(.monotone)
+                        PointMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
+                            .symbolSize(20)
+                    }
+                    .chartYScale(domain: 0...1)
+                    .chartYAxis { AxisMarks(format: Decimal.FormatStyle.Percent.percent.precision(.fractionLength(0)), values: [0, 0.5, 0.8, 1]) }
+                    .foregroundStyle(.orange)
+                    .frame(height: 160)
+                    .overlay { if daily.allSatisfy({ $0.count == 0 }) { Text("暂无复习记录").foregroundStyle(.secondary) } }
+                }
+
+                ChartCard(title: "未来 30 天到期预测", subtitle: "合计 \(forecast.reduce(0) { $0 + $1.count }) 张") {
+                    Chart(forecast) { stat in
+                        BarMark(x: .value("天数", stat.dayOffset), y: .value("到期", stat.count))
+                            .foregroundStyle(stat.dayOffset == 0 ? Color.red : Color.accentColor)
+                    }
+                    .chartXAxis { AxisMarks(values: [0, 7, 14, 21, 29]) { v in
+                        AxisGridLine()
+                        AxisValueLabel { if let d = v.as(Int.self) { Text(d == 0 ? "今天" : "+\(d)d") } }
+                    } }
+                    .frame(height: 160)
+                }
+
+                ChartCard(title: "卡片状态分布", subtitle: nil) {
+                    HStack(spacing: 24) {
+                        Chart(stateSlices, id: \.label) { slice in
+                            SectorMark(angle: .value("数量", slice.count), innerRadius: .ratio(0.62), angularInset: 1.5)
+                                .foregroundStyle(slice.color)
+                                .cornerRadius(3)
+                        }
+                        .frame(width: 140, height: 140)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(stateSlices, id: \.label) { slice in
+                                HStack {
+                                    Circle().fill(slice.color).frame(width: 9, height: 9)
+                                    Text(slice.label)
+                                    Spacer()
+                                    Text("\(slice.count)").monospacedDigit().foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 220)
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 900)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.groupedBackground)
+        .navigationTitle("学习统计")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("范围", selection: $range) {
+                        Text("7 天").tag(7)
+                        Text("30 天").tag(30)
+                        Text("90 天").tag(90)
+                    }
+                    Picker("文档", selection: $documentID) {
+                        Text("全部文档").tag(RowID?.none)
+                        ForEach(app.library.documents) { doc in Text(doc.title).tag(RowID?.some(doc.id!)) }
+                    }
+                } label: { Label("范围", systemImage: "calendar") }
+            }
+        }
+        .task(id: Reload(library: app.library, range: range, documentID: documentID)) { load() }
+    }
+
+    private struct Reload: Equatable {
+        var library: LibrarySnapshot
+        var range: Int
+        var documentID: RowID?
+    }
+
+    private struct Slice {
+        var label: String
+        var count: Int
+        var color: Color
+    }
+
+    private var stateSlices: [Slice] {
+        [
+            Slice(label: "新卡", count: overview.newCards, color: .blue),
+            Slice(label: "学习中", count: overview.learningCards, color: .orange),
+            Slice(label: "复习（年轻）", count: overview.reviewCards - overview.matureCards, color: .mint),
+            Slice(label: "复习（成熟 ≥21d）", count: overview.matureCards, color: .green),
+            Slice(label: "已暂停", count: overview.suspendedCards, color: .gray),
+        ].filter { $0.count > 0 }
+    }
+
+    private func load() {
+        guard app.database != nil else { return }
+        do {
+            overview = try app.statistics.overview(scheduler: app.scheduler)
+            daily = try app.statistics.daily(days: range, documentID: documentID)
+            forecast = try app.statistics.forecast(days: 30)
+        } catch {
+            app.show(error)
+        }
+    }
+}
+
+private struct StatTile: View {
+    var title: String
+    var value: String
+    var detail: String
+    var systemImage: String
+    var tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline)
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.title.weight(.semibold))
+                .monospacedDigit()
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct ChartCard<Content: View>: View {
+    var title: String
+    var subtitle: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.headline)
+                Spacer()
+                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+            content
+        }
+        .padding(16)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

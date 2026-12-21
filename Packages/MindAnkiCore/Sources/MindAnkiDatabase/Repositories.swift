@@ -56,6 +56,12 @@ public struct SearchHit: Sendable, Hashable, Identifiable {
     public var note: String?
 }
 
+public struct TagCount: Sendable, Hashable, Identifiable {
+    public var id: String { tag }
+    public var tag: String
+    public var count: Int
+}
+
 /// Full-text search over node content/notes (FTS5 trigram, CJK friendly) and `#tags`.
 public struct SearchRepository: Sendable {
     public let database: AppDatabase
@@ -96,10 +102,10 @@ public struct SearchRepository: Sendable {
     }
 
     /// All tags with usage counts.
-    public func allTags() throws -> [(tag: String, count: Int)] {
+    public func allTags() throws -> [TagCount] {
         try database.reader.read { db in
             try Row.fetchAll(db, sql: "SELECT tag, COUNT(*) AS n FROM node_tags GROUP BY tag COLLATE NOCASE ORDER BY n DESC, tag")
-                .map { ($0["tag"], $0["n"]) }
+                .map { TagCount(tag: $0["tag"], count: $0["n"]) }
         }
     }
 }

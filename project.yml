@@ -19,6 +19,9 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
+    # YES only for builds signed with a team that owns iCloud.com.anymoice.memtree
+    # (also set CODE_SIGN_ENTITLEMENTS=Memtree/Supporting/Memtree-CloudKit.entitlements).
+    MEMTREE_CLOUDKIT: "NO"
 
 packages:
   MindAnkiCore:
@@ -50,10 +53,14 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Memtree/Supporting/Memtree.entitlements
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
+        ENABLE_APP_SANDBOX: NO
         TARGETED_DEVICE_FAMILY: "1,2"
     info:
       path: Memtree/Supporting/Info.plist
       properties:
+        MemtreeCloudKitEnabled: $(MEMTREE_CLOUDKIT)
+        UIBackgroundModes: [remote-notification]
+        ITSAppUsesNonExemptEncryption: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: Anki Deck Package
             CFBundleTypeRole: Viewer

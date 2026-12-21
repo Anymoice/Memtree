@@ -39,7 +39,7 @@ public struct DeckCounts: Sendable, Hashable {
 /// Heat-map classification of a node (worst card wins).
 public enum MasteryLevel: Int, Sendable, Hashable, Comparable, CaseIterable {
     /// No cards on the node.
-    case none = 0
+    case noCards = 0
     /// Stable, not due.
     case mastered = 1
     /// New, never studied.
@@ -265,6 +265,18 @@ public struct ReviewRepository: Sendable {
         }
     }
 
+    public static func cards(_ db: Database, documentID: RowID) throws -> [Flashcard] {
+        try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
+    }
+
+    public static func cards(_ db: Database, nodeID: RowID) throws -> [Flashcard] {
+        try Flashcard.filter(Column("node_id") == nodeID).order(Column("cloze_index")).fetchAll(db)
+    }
+
+    public static func card(_ db: Database, id: RowID) throws -> Flashcard? {
+        try Flashcard.fetchOne(db, key: id)
+    }
+
     public static func mastery(cards: [Flashcard], now: Date, studyDay: StudyDay = StudyDay()) -> [RowID: MasteryLevel] {
         let dayStart = studyDay.start(of: now)
         let dayEnd = studyDay.end(of: now)
@@ -279,7 +291,7 @@ public struct ReviewRepository: Sendable {
                 else if card.dueAt < dayEnd { level = .learning }
                 else { level = .mastered }
             }
-            result[card.nodeID] = max(result[card.nodeID] ?? .none, level)
+            result[card.nodeID] = max(result[card.nodeID] ?? .noCards, level)
         }
         return result
     }

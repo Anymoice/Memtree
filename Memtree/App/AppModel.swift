@@ -1,8 +1,23 @@
+import Foundation
 import MindAnkiCore
 import Observation
 import SwiftUI
 
-/// Process-wide application state. Owns the database and the current navigation selection.
+/// Sidebar / navigation selection.
+enum SidebarItem: Hashable {
+    case section(AppSection)
+    case document(RowID)
+}
+
+/// Snapshot of the library observed from the database.
+struct LibrarySnapshot: Sendable, Equatable {
+    var folders: [Folder] = []
+    var documents: [Document] = []
+    var counts: [RowID: DeckCounts] = [:]
+}
+
+/// Process-wide application state: owns the database, repositories, the
+/// observed library and app-level navigation.
 @MainActor
 @Observable
 final class AppModel {
@@ -13,29 +28,193 @@ final class AppModel {
     }
 
     private(set) var launchState: LaunchState = .launching
-    var selection: AppSection? = .today
+    var selection: SidebarItem? = .section(.today)
+    /// iPhone tab selection.
+    var tab: AppSection = .library
+
+    private(set) var library = LibrarySnapshot()
+    /// Currently running review session (presented full screen / in a sheet).
+    var session: ReviewSession?
+    /// Global, user-visible error / info banner.
+    var banner: Banner?
+    /// Node to reveal after navigation (search hits, card browser, review "edit").
+    var pendingReveal: (documentID: RowID, nodeID: RowID)?
+
+    private(set) var scheduler = FSRSScheduler()
+    private var observationTask: Task<Void, Never>?
+    private var clockTask: Task<Void, Never>?
+    private var documentStores: [RowID: DocumentStore] = [:]
+
+    let updater = UpdateChecker()
+    let cloud = CloudSyncController()
+    let transfer = TransferController()
+
+    init() {
+        transfer.app = self
+    }
+
+    struct Banner: Identifiable, Equatable {
+        let id = UUID()
+        var message: String
+        var isError: Bool
+    }
 
     var database: AppDatabase? {
         if case let .ready(db) = launchState { return db }
         return nil
     }
 
+    // MARK: Repositories
+
+    var outline: OutlineRepository { OutlineRepository(database!) }
+    var review: ReviewRepository { ReviewRepository(database!, studyDay: studyDay) }
+    var search: SearchRepository { SearchRepository(database!) }
+    var browser: BrowserRepository { BrowserRepository(database!) }
+    var statistics: StatisticsRepository { StatisticsRepository(database!, studyDay: studyDay) }
+    var settings: SettingsRepository { SettingsRepository(database!) }
+    private(set) var studyDay = StudyDay()
+
+    // MARK: Lifecycle
+
     /// Opens (and migrates) the on-disk database. Idempotent.
     func bootstrap() {
         guard case .launching = launchState else { return }
         do {
-            launchState = .ready(try AppDatabase.openShared())
+            let db = try AppDatabase.openShared()
+            try SampleLibrary.installIfNeeded(db)
+            attach(db)
+            cloud.start(database: db)
+            updater.checkAutomaticallyIfDue()
         } catch {
             launchState = .failed(String(describing: error))
         }
     }
 
-    /// In-memory model for SwiftUI previews.
+    /// In-memory model with the sample library (SwiftUI previews and tests).
     static func preview() -> AppModel {
         let model = AppModel()
-        if let db = try? AppDatabase.inMemory() {
-            model.launchState = .ready(db)
+        do {
+            let db = try AppDatabase.inMemory()
+            try SampleLibrary.installIfNeeded(db)
+            model.attach(db)
+        } catch {
+            model.launchState = .failed(String(describing: error))
         }
         return model
+    }
+
+    private func attach(_ db: AppDatabase) {
+        launchState = .ready(db)
+        reloadSettings()
+        startObserving(db)
+    }
+
+    func reloadSettings() {
+        guard database != nil else { return }
+        scheduler = FSRSScheduler(parameters: settings.fsrsParameters())
+        studyDay = StudyDay(rolloverHour: settings.rolloverHour())
+    }
+
+    private func startObserving(_ db: AppDatabase) {
+        observationTask?.cancel()
+        let day = studyDay
+        observationTask = Task { [weak self] in
+            let stream = db.observe { db in
+                LibrarySnapshot(
+                    folders: try OutlineRepository.allFolders(db),
+                    documents: try OutlineRepository.allDocuments(db),
+                    counts: try ReviewRepository.deckCounts(db, now: .now, studyDay: day)
+                )
+            }
+            do {
+                for try await snapshot in stream {
+                    guard let self else { return }
+                    if snapshot != self.library { self.library = snapshot }
+                }
+            } catch {
+                self?.show(error)
+            }
+        }
+        // Due counts change with time even without writes: refresh every minute.
+        clockTask?.cancel()
+        clockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, let db = self.database else { return }
+                if let counts = try? db.reader.read({ try ReviewRepository.deckCounts($0, now: .now, studyDay: self.studyDay) }) {
+                    self.library.counts = counts
+                }
+            }
+        }
+    }
+
+    /// Shared per-document store (keeps hoist / view mode while navigating).
+    func store(for documentID: RowID) -> DocumentStore {
+        if let s = documentStores[documentID] { return s }
+        let s = DocumentStore(app: self, documentID: documentID)
+        documentStores[documentID] = s
+        return s
+    }
+
+    // MARK: Derived
+
+    var totalDue: Int { library.counts.values.reduce(0) { $0 + $1.dueTotal } }
+
+    func documents(in folderID: RowID?) -> [Document] {
+        library.documents.filter { $0.folderID == folderID }
+    }
+
+    func folders(in parentID: RowID?) -> [Folder] {
+        library.folders.filter { $0.parentID == parentID }
+    }
+
+    func document(_ id: RowID) -> Document? { library.documents.first { $0.id == id } }
+
+    // MARK: Actions
+
+    func perform(_ action: () throws -> Void) {
+        do { try action() } catch { show(error) }
+    }
+
+    func show(_ error: any Error) {
+        banner = Banner(message: error.localizedDescription, isError: true)
+    }
+
+    func info(_ message: String) {
+        banner = Banner(message: message, isError: false)
+    }
+
+    @discardableResult
+    func createDocument(in folderID: RowID? = nil, title: String = "未命名文档") -> Document? {
+        do {
+            let doc = try outline.createDocument(title: title, folderID: folderID)
+            open(doc.id!)
+            return doc
+        } catch {
+            show(error)
+            return nil
+        }
+    }
+
+    func open(_ documentID: RowID, revealing nodeID: RowID? = nil) {
+        if let nodeID { pendingReveal = (documentID, nodeID) }
+        selection = .document(documentID)
+        tab = .library
+    }
+
+    /// Starts a review session for a scope.
+    func startReview(_ scope: ReviewScope, updatesSchedule: Bool = true) {
+        guard let db = database else { return }
+        do {
+            let cards = try review.queue(scope)
+            guard !cards.isEmpty else {
+                info(scope.isDaily ? "今天的卡片都复习完了 🎉" : "这个范围内没有可复习的卡片")
+                return
+            }
+            session = ReviewSession(app: self, database: db, scope: scope, cards: cards,
+                                    updatesSchedule: scope.isDaily || updatesSchedule)
+        } catch {
+            show(error)
+        }
     }
 }

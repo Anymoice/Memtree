@@ -100,11 +100,23 @@ public struct OutlineRepository: Sendable {
     // MARK: - Reads
 
     public func folders() throws -> [Folder] {
-        try database.reader.read { db in try Folder.order(Column("sort_order"), Column("id")).fetchAll(db) }
+        try database.reader.read { db in try Self.allFolders(db) }
     }
 
     public func documents() throws -> [Document] {
-        try database.reader.read { db in try Document.order(Column("sort_order"), Column("id")).fetchAll(db) }
+        try database.reader.read { db in try Self.allDocuments(db) }
+    }
+
+    public static func allFolders(_ db: Database) throws -> [Folder] {
+        try Folder.order(Column("sort_order"), Column("id")).fetchAll(db)
+    }
+
+    public static func allDocuments(_ db: Database) throws -> [Document] {
+        try Document.order(Column("sort_order"), Column("id")).fetchAll(db)
+    }
+
+    public static func document(_ db: Database, id: RowID) throws -> Document? {
+        try Document.fetchOne(db, key: id)
     }
 
     public func document(_ id: RowID) throws -> Document? {

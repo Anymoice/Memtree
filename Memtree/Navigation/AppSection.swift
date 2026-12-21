@@ -6,6 +6,7 @@ enum AppSection: Hashable, Identifiable, CaseIterable {
     case library
     case cardBrowser
     case statistics
+    case settings
 
     var id: Self { self }
 
@@ -15,6 +16,7 @@ enum AppSection: Hashable, Identifiable, CaseIterable {
         case .library: "文档库"
         case .cardBrowser: "卡片浏览器"
         case .statistics: "学习统计"
+        case .settings: "设置"
         }
     }
 
@@ -24,6 +26,7 @@ enum AppSection: Hashable, Identifiable, CaseIterable {
         case .library: "folder"
         case .cardBrowser: "rectangle.stack"
         case .statistics: "chart.bar.xaxis"
+        case .settings: "gearshape"
         }
     }
 }

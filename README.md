@@ -5,17 +5,58 @@
 纯本地离线的知识管理与记忆应用（iOS 17+ / iPadOS / macOS 14+）：
 **幕布式树状大纲 + 一键思维导图 + FSRS 间隔重复闪卡**，原生读写 Anki `.apkg`。
 
-- 无账号、无服务器、无网络权限——全部数据位于设备沙盒的 SQLite。
+- 无账号、无服务器——全部数据位于本地 SQLite；仅「检查更新」访问 GitHub，iCloud 同步为可选项。
 - 大纲节点是唯一真实数据源：卡片只是节点的动态投影，任何视图中编辑都实时同步。
 - 题型：结构化问答卡（`qa_note` / `qa_children`）与 Anki 兼容的行内挖空 `{{c1::答案::提示}}`。
+
+## 下载安装
+
+到 [Releases](https://github.com/Anymoice/Memtree/releases/latest) 下载最新版本：
+
+| 平台 | 文件 | 安装方式 |
+| --- | --- | --- |
+| macOS 14+（Apple 芯片 / Intel 通用） | `Memtree-x.y.z-macOS.dmg` | 打开 DMG，把 Memtree 拖进「应用程序」。首次启动：在「应用程序」里**右键 Memtree →「打开」→「打开」**（未经 Apple 公证的应用需要这一步；macOS 15 也可在「系统设置 → 隐私与安全性」中点「仍要打开」）。 |
+| iOS / iPadOS 17+ | `Memtree-x.y.z-iOS.ipa` | 未签名 IPA，用 [AltStore](https://altstore.io) / [SideStore](https://sidestore.io) / [Sideloadly](https://sideloadly.io) 以自己的 Apple ID 签名安装。免费 Apple ID 签名 7 天有效，AltStore 会自动续签。 |
+
+### 更新
+
+- **macOS**：设置 →「同步与更新」→「检查更新」，发现新版本后点「下载并安装」，应用会自动替换并重启（默认每天自动检查一次，可关闭）。
+- **iOS**：在 AltStore / SideStore 中添加源
+  `https://github.com/Anymoice/Memtree/releases/latest/download/altstore-source.json`，
+  之后新版本会出现在 AltStore 的更新列表里；App 内「检查更新」也会提示新版本并跳转。
+
+### iCloud 同步
+
+同步引擎基于 `CKSyncEngine`（CloudKit 私有数据库，记录级增量同步、最后写入者优先、离线队列），
+文档、节点、卡片 FSRS 状态与复习记录都会同步。CloudKit 只对**付费 Apple Developer 账号签名**的构建开放，
+因此 Releases 中的免费安装包里该开关为灰色。拥有开发者账号时这样构建即可启用：
+
+```bash
+xcodegen
+xcodebuild -scheme Memtree -configuration Release \
+  DEVELOPMENT_TEAM=<你的 Team ID> \
+  MEMTREE_CLOUDKIT=YES \
+  CODE_SIGN_ENTITLEMENTS=Memtree/Supporting/Memtree-CloudKit.entitlements
+```
+
+（需要在开发者后台创建 iCloud 容器 `iCloud.com.anymoice.memtree`，或把代码与 entitlements 中的容器 ID 改成你自己的。）
+
+## 功能
+
+- **大纲**：Return 新建、Tab / ⇧Tab 缩进、⇧Return 备注、⌘⌥↑↓ 移动、空节点 ⌫ 删除、圆点聚焦（Hoist）+ 面包屑、拖拽排序；iOS 键盘上方快捷工具栏。
+- **制卡**：⌘K 设为问答卡（有备注 → 备注作答案；有子节点 → 子节点列表作答案），⌘⇧C 把选中文字变成挖空（自动编号），`#标签`。
+- **思维导图**：一键切换 / 左右分屏联动，缩放平移、折叠、导图内直接编辑（Tab / Return / ⌘K），记忆热力图层，右键「复习此分支」。
+- **复习**：FSRS-5，四档评分显示预估间隔，Space 翻面、1–4 评分、M 导图定位、E 原地编辑、⌘Z 撤销；每日队列 + 文档 / 分支 / 标签 / 错题本专项突击（可选不计入排期）。
+- **Anki 互通**：导入 Anki 2.0 / 2.1 / 2.1.50+（zstd + protobuf）全部 `.apkg` 格式（含媒体与复习进度），导出标准 `.apkg`（Anki 桌面 / AnkiMobile / AnkiDroid 可直接打开，重复导出会更新而非重复）。
+- **卡片浏览器** 与 **学习统计**（每日复习、正确率、30 天预测、状态分布、连续天数）。
 
 ## 文档
 
 - [架构蓝图](docs/ARCHITECTURE.md)
-- [数据库设计](docs/DATABASE.md) · [完整 DDL](Packages/MindAnkiCore/Sources/MindAnkiDatabase/Resources/SchemaV1.sql)
+- [数据库设计](docs/DATABASE.md) · [DDL v1](Packages/MindAnkiCore/Sources/MindAnkiDatabase/Resources/SchemaV1.sql) · [v2 同步迁移](Packages/MindAnkiCore/Sources/MindAnkiDatabase/Resources/SchemaV2.sql)
 - [.apkg 映射设计](docs/APKG_MAPPING.md)
 
-## 构建
+## 从源码构建
 
 ```bash
 # 领域核心包（全部业务逻辑与测试）
@@ -26,12 +67,15 @@ scripts/linux-test.sh                            # Linux / CI
 brew install xcodegen && xcodegen && open Memtree.xcodeproj
 ```
 
+发布：推送 `v*` 标签（或手动运行 Release 工作流），GitHub Actions 会构建 macOS DMG / ZIP、iOS IPA 与 AltStore 源并发布到 Releases。
+
 ## 进度
 
 | 里程碑 | 状态 |
 | --- | --- |
 | M0 架构蓝图与仓库初始化 | ✅ |
-| M1 数据层、节点-闪卡同步引擎、FSRS 调度器 | ⏳ |
-| M2 幕布式大纲编辑器 | ⏳ |
-| M3 思维导图与记忆热力图层 | ⏳ |
-| M4 复习大厅、统计、`.apkg` 导入导出 | ⏳ |
+| M1 数据层、节点-闪卡同步引擎、FSRS 调度器 | ✅ |
+| M2 幕布式大纲编辑器 | ✅ |
+| M3 思维导图与记忆热力图层 | ✅ |
+| M4 复习大厅、统计、`.apkg` 导入导出 | ✅ |
+| M5 安装包、应用内更新、iCloud 同步 | ✅（iCloud 需开发者签名） |

@@ -67,7 +67,7 @@ let package = Package(
                 "MindAnkiFSRS",
                 .product(name: "GRDB", package: "GRDB.swift"),
             ],
-            resources: [.copy("Resources/SchemaV1.sql")],
+            resources: [.copy("Resources/SchemaV1.sql"), .copy("Resources/SchemaV2.sql")],
             swiftSettings: commonSettings
         ),
 
@@ -117,6 +117,8 @@ let package = Package(
             name: "MindAnkiApkgTests",
             dependencies: [
                 "MindAnkiApkg",
+                "MindAnkiDatabase",
+                "MindAnkiModels",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 .product(name: "libzstd", package: "zstd"),
