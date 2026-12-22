@@ -396,7 +396,7 @@ private struct InlineNoteEditorView: View {
                         onSwitchToTitle()
                     }
                 )
-                .frame(minWidth: 140, minHeight: max(32, fontSize * 2.4), maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 140, maxWidth: .infinity, minHeight: max(32, fontSize * 2.4), alignment: .leading)
             }
         }
         .padding(.horizontal, 7)
