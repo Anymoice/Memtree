@@ -201,6 +201,15 @@ extension MapEdgeStyle {
     }
 }
 
+extension MapNodeShape {
+    var systemImage: String {
+        switch self {
+        case .roundedRect: "rectangle"
+        case .capsule: "capsule"
+        }
+    }
+}
+
 // MARK: - XMind Numbering & Markers UI
 
 extension NodeNumbering {
@@ -590,7 +599,7 @@ struct MapPalette {
 
     /// Returns a palette adapted when the user picks a custom canvas background whose luminance differs from the theme's default.
     func resolved(customBackgroundHex: String?) -> MapPalette {
-        guard let customColor = Color(hexString: customBackgroundHex) else { return self }
+        guard let customBackgroundHex, let customColor = Color(hexString: customBackgroundHex) else { return self }
         var copy = self
         copy.canvas = customColor
         if let customDark = HexColorValidator.isDark(customBackgroundHex), customDark != isDark {

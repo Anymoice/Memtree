@@ -95,7 +95,7 @@ final class WebDAVSyncController {
     private static let lastSyncKey = "webdav.lastSyncTimestamp"
     private static let keychainService = "com.anymoice.memtree.webdav"
     private static let keychainAccount = "appPassword"
-    static let remoteFilename = "memtree-sync-v1.json"
+    nonisolated static let remoteFilename = "memtree-sync-v1.json"
 
     private let defaults: UserDefaults
     private var database: AppDatabase?
@@ -560,13 +560,13 @@ final class LanPeerSyncController {
         var endpoint: NWEndpoint
     }
 
-    static let bonjourServiceType = "_memtree-sync._tcp"
+    nonisolated static let bonjourServiceType = "_memtree-sync._tcp"
     private static let enabledKey = "lansync.isEnabled"
     private static let autoRealtimeKey = "lansync.autoRealtime"
     private static let passcodeKey = "lansync.passcode"
     private static let peerIDKey = "lansync.localPeerID"
     private static let lastSyncKey = "lansync.lastSyncTimestamp"
-    private static let maxFrameBytes = 64 * 1024 * 1024
+    nonisolated private static let maxFrameBytes = 64 * 1024 * 1024
 
     private let defaults: UserDefaults
     private var database: AppDatabase?

@@ -196,8 +196,7 @@ struct ImportedDeckDetailView: View {
         .sheet(item: $previewCard) { card in
             DeckRichCardPreviewSheet(
                 card: card,
-                tree: store.tree,
-                onUpdated: { store.reload() }
+                tree: store.tree
             )
             .environment(app)
         }
