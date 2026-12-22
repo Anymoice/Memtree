@@ -511,7 +511,7 @@ struct StandaloneCardCreatorSheet: View {
         do {
             if let editingNodeID {
                 _ = try app.outline.updateStandaloneCard(nodeID: editingNodeID, payload: payload)
-                app.notify("卡片已更新")
+                app.info("卡片已更新")
                 onSaved?()
                 dismiss()
                 return
@@ -532,11 +532,11 @@ struct StandaloneCardCreatorSheet: View {
                 resetFieldsForNextCard()
                 Haptics.softTap(enabled: app.preferences.enableHaptics)
             } else {
-                app.notify("已添加「\(kind.title)」至牌组「\(result.deck.title)」")
+                app.info("已添加「\(kind.title)」至牌组「\(result.deck.title)」")
                 dismiss()
             }
         } catch {
-            app.report(error)
+            app.show(error)
         }
     }
 

@@ -494,7 +494,7 @@ struct SettingsHelperTests {
         let samplePayload = Data("hello-lan-sync".utf8)
         let framed = LanPeerSyncController.encodeLengthPrefixedFrame(samplePayload)
         #expect(framed.count == samplePayload.count + 4)
-        #expect(LanPeerSyncController.decodeFrameLength(from: framed.prefix(4)) == samplePayload.count)
+        #expect(LanPeerSyncController.decodeFrameLength(from: Data(framed.prefix(4))) == samplePayload.count)
         #expect(LanPeerSyncController.passcodeDigest(for: "  ") == nil)
         let digestA = LanPeerSyncController.passcodeDigest(for: "123456")
         #expect(digestA != nil && digestA == LanPeerSyncController.passcodeDigest(for: " 123456 "))

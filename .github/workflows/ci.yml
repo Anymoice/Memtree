@@ -40,7 +40,14 @@ jobs:
             destination: generic/platform=iOS Simulator
     steps:
       - uses: actions/checkout@v4
-      - run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xg.zip \
+              && unzip -q /tmp/xg.zip -d /tmp \
+              && sudo /tmp/xcodegen/install.sh /usr/local \
+              || brew install xcodegen
+          fi
       - run: xcodegen generate
       - name: Build App & Tests (Xcode 27 Native SDK)
         run: |
