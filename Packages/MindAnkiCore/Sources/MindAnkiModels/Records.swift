@@ -51,6 +51,10 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var mapGroupsJson: String
     /// `true` when imported from an external Anki `.apkg` as a pure card-study deck (no mind map).
     public var isCardDeck: Bool
+    /// `true` when sibling nodes under the same parent share equal horizontal width ("统一同级主题").
+    public var mapUniformWidth: Bool
+    /// `true` when the mind map uses compact level & sibling spacing ("紧凑导图布局").
+    public var mapCompact: Bool
 
     public init(
         id: RowID? = nil,
@@ -65,7 +69,9 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         mapEdge: MapEdgeStyle = .curve,
         mapRelationsJson: String = "[]",
         mapGroupsJson: String = "[]",
-        isCardDeck: Bool = false
+        isCardDeck: Bool = false,
+        mapUniformWidth: Bool = false,
+        mapCompact: Bool = false
     ) {
         self.id = id
         self.folderID = folderID
@@ -80,6 +86,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.mapRelationsJson = mapRelationsJson
         self.mapGroupsJson = mapGroupsJson
         self.isCardDeck = isCardDeck
+        self.mapUniformWidth = mapUniformWidth
+        self.mapCompact = mapCompact
     }
 
     public var mapRelations: [MindMapRelation] {

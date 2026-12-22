@@ -5,10 +5,10 @@ import Testing
 
 @Suite("App shell")
 struct AppSectionTests {
-    @Test("Four tabs appear in the exact required order with 文件 leading")
+    @Test("Four tabs appear in the exact required order with 文件 leading and 统计 as third tab")
     func tabOrderAndSymbols() {
         #expect(AppSection.allCases == [.mindMap, .cards, .statistics, .settings])
-        #expect(AppSection.allCases.map(\.labelText) == ["文件", "卡片", "学习统计", "设置"])
+        #expect(AppSection.allCases.map(\.labelText) == ["文件", "卡片", "统计", "设置"])
         let symbols = AppSection.allCases.map(\.systemImage)
         #expect(Set(symbols).count == symbols.count)
     }
@@ -26,7 +26,7 @@ struct AppSectionTests {
     }
 
     @Test @MainActor
-    func previewModelResolvesCreatedSubfolderDocumentAndCustomFolderColors() throws {
+    func previewModelResolvesCreatedSubfolderDocumentAndSafeFolderDeletionEvictsStores() throws {
         let model = AppModel.preview()
         #expect(model.database != nil)
         #expect(model.transfer.app === model)
@@ -34,12 +34,51 @@ struct AppSectionTests {
         #expect(model.selectedDocumentID != nil)
 
         let folder = try model.outline.createFolder(name: "测试子文件夹", parentID: nil, color: .teal)
-        let doc = model.createDocument(in: folder.id, title: "子目录导图")
-        #expect(doc != nil)
-        #expect(model.selectedDocumentID == doc?.id)
-        #expect(model.folder(folder.id!)?.name == "测试子文件夹")
-        #expect(model.folder(folder.id!)?.color == .teal)
-        #expect(model.document(doc!.id!)?.folderID == folder.id)
+        let childFolder = try model.outline.createFolder(name: "二级子目录", parentID: folder.id, color: .blue)
+        let doc = try #require(model.createDocument(in: childFolder.id, title: "子目录导图"))
+        let docID = try #require(doc.id)
+        let folderID = try #require(folder.id)
+
+        // Instantiate a live DocumentStore to ensure folder deletion cleanly stops and evicts it
+        _ = model.store(for: docID)
+        #expect(model.hasLoadedStore(for: docID) == true)
+        #expect(model.selectedDocumentID == docID)
+        #expect(model.folder(folderID)?.name == "测试子文件夹")
+        #expect(model.folder(folderID)?.color == .teal)
+
+        try model.deleteFolderNow(folderID)
+        #expect(model.hasLoadedStore(for: docID) == false)
+        #expect(model.selectedDocumentID == nil)
+        #expect(model.folder(folderID) == nil)
+        #expect(model.document(docID) == nil)
+    }
+
+    @Test @MainActor
+    func homeTodosAndCustomCountdownPersistOnAppModel() {
+        let model = AppModel.preview()
+        #expect(model.homeTodos.isEmpty)
+        #expect(model.countdownGoal == nil)
+
+        model.addHomeTodo("复习高等数学导图")
+        model.addHomeTodo("整理英语错题卡")
+        #expect(model.homeTodos.count == 2)
+        #expect(model.homeTodos.first?.title == "整理英语错题卡")
+
+        let firstID = model.homeTodos[0].id
+        model.toggleHomeTodo(firstID)
+        #expect(model.homeTodos[0].isCompleted == true)
+
+        model.clearCompletedHomeTodos()
+        #expect(model.homeTodos.count == 1)
+        #expect(model.homeTodos[0].title == "复习高等数学导图")
+
+        let target = Date().addingTimeInterval(20 * 86_400)
+        model.saveCountdownGoal(HomeCountdownGoal(title: "期末考试", targetDate: target))
+        #expect(model.countdownGoal?.title == "期末考试")
+        #expect(model.settings.countdownGoal()?.title == "期末考试")
+
+        model.saveCountdownGoal(nil)
+        #expect(model.countdownGoal == nil)
     }
 
     @Test @MainActor
@@ -60,7 +99,7 @@ struct AppSectionTests {
     }
 
     @Test @MainActor
-    func themeSwatchesFlagSwatchesAndInlineNoteMeasurerWork() throws {
+    func themeSwatchesFlagSwatchesSixtyFourMarkersAndInlineNoteMeasurerWork() throws {
         let suiteName = "test.prefs.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -72,9 +111,17 @@ struct AppSectionTests {
         prefs.resetFlagNames()
         #expect(prefs.flagName(.red) == "重点")
 
-        #expect(MapTheme.allCases.count == 10)
+        #expect(MapTheme.allCases.count == 12)
+        #expect(MapTheme.underline.title == "缤纷下划线")
+        #expect(MapTheme.capsule.title == "糖果胶囊")
         for theme in MapTheme.allCases {
             _ = theme.swatchImage
+        }
+        #expect(NodeMarker.allCases.count == 64)
+        for marker in NodeMarker.allCases {
+            _ = marker.color
+            _ = marker.title
+            _ = marker.systemImage
         }
         for flag in CardFlag.palette {
             _ = flag.swatchImage
@@ -84,7 +131,7 @@ struct AppSectionTests {
         }
 
         let model = AppModel.preview()
-        let doc = try #require(model.createDocument(title: "V6 导图测试"))
+        let doc = try #require(model.createDocument(title: "V8 导图测试"))
         let docID = doc.id!
         let n1 = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "节点 A")
 

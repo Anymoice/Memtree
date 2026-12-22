@@ -15,6 +15,8 @@ public struct SettingsRepository: Sendable {
         case fsrsParameters = "fsrs.parameters"
         case rolloverHour = "study.rolloverHour"
         case sampleInstalled = "library.sampleInstalled"
+        case homeTodoItems = "home.todoItems"
+        case homeCountdownGoal = "home.countdownGoal"
     }
 
     public func value<T: Decodable & Sendable>(_ type: T.Type, for key: Key) throws -> T? {
@@ -42,6 +44,28 @@ public struct SettingsRepository: Sendable {
 
     public func rolloverHour() -> Int {
         min(max((try? value(Int.self, for: .rolloverHour)) ?? 4, 0), 23)
+    }
+
+    public func homeTodos() -> [HomeTodoItem] {
+        (try? value([HomeTodoItem].self, for: .homeTodoItems)) ?? []
+    }
+
+    public func setHomeTodos(_ items: [HomeTodoItem]) throws {
+        try set(items, for: .homeTodoItems)
+    }
+
+    public func countdownGoal() -> HomeCountdownGoal? {
+        try? value(HomeCountdownGoal.self, for: .homeCountdownGoal)
+    }
+
+    public func setCountdownGoal(_ goal: HomeCountdownGoal?) throws {
+        if let goal {
+            try set(goal, for: .homeCountdownGoal)
+        } else {
+            try database.writer.write { db in
+                try db.execute(sql: "DELETE FROM app_settings WHERE key = ?", arguments: [Key.homeCountdownGoal.rawValue])
+            }
+        }
     }
 }
 
@@ -118,6 +142,67 @@ public struct BrowserRow: Sendable, Hashable, Identifiable {
     public var content: String
     public var note: String?
     public var documentTitle: String
+    public var isCardDeck: Bool
+    /// Pre-formatted 2-line plain-text title computed off the main thread during query decoding.
+    public var displayTitle: String
+    /// Pre-formatted plain-text note snippet computed off the main thread during query decoding.
+    public var displayNote: String
+
+    public init(
+        card: Flashcard,
+        content: String,
+        note: String?,
+        documentTitle: String,
+        isCardDeck: Bool = false
+    ) {
+        self.card = card
+        self.content = content
+        self.note = note
+        self.documentTitle = documentTitle
+        self.isCardDeck = isCardDeck
+        self.displayTitle = Self.compactDisplayText(content, maxChars: 240)
+        self.displayNote = note.map { Self.compactDisplayText($0, maxChars: 180) } ?? ""
+    }
+
+    /// Fast bounded plain-text sanitizer for card browser rows (strips cloze wrappers, image markdown,
+    /// basic HTML tags from imported Anki cards, inline LaTeX, and collapses multi-line whitespace).
+    public static func compactDisplayText(_ raw: String, maxChars: Int) -> String {
+        guard !raw.isEmpty else { return "" }
+        let slice = raw.count > maxChars * 2 ? String(raw.prefix(maxChars * 2)) : raw
+        var s = slice
+        if s.contains("{{c") {
+            s = ClozeRenderer.plainText(s)
+        }
+        if s.contains("![") {
+            s = MathAndMediaFormatter.stripImageMarkdown(s)
+        }
+        if s.contains("<") && s.contains(">") {
+            s = s.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        }
+        if s.contains("$") || s.contains("\\(") || s.contains("\\[") {
+            s = MathAndMediaFormatter.formatInlineMath(s)
+        }
+        // Collapse consecutive newlines/spaces into neat single spaces for fast 2-line list rendering.
+        var out = String()
+        out.reserveCapacity(min(s.count, maxChars))
+        var prevSpace = true
+        var count = 0
+        for ch in s {
+            if ch.isWhitespace || ch.isNewline {
+                if !prevSpace {
+                    out.append(" ")
+                    prevSpace = true
+                    count += 1
+                }
+            } else {
+                out.append(ch)
+                prevSpace = false
+                count += 1
+            }
+            if count >= maxChars { break }
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
 }
 
 public struct BrowserFilter: Sendable, Hashable {
@@ -240,12 +325,19 @@ public struct BrowserRepository: Sendable {
         args.append(limit)
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let rows = try Row.fetchAll(db, sql: """
-            SELECT c.*, n.content AS n_content, n.note AS n_note, d.title AS d_title
+            SELECT c.*, SUBSTR(n.content, 1, 420) AS n_content, SUBSTR(n.note, 1, 280) AS n_note,
+                   d.title AS d_title, d.is_card_deck AS d_is_deck
             FROM flashcards c JOIN outline_nodes n ON n.id = c.node_id JOIN documents d ON d.id = c.document_id
             \(whereSQL) ORDER BY c.due_at, c.id LIMIT ?
             """, arguments: StatementArguments(args))
         return try rows.map { row in
-            BrowserRow(card: try Flashcard(row: row), content: row["n_content"], note: row["n_note"], documentTitle: row["d_title"])
+            BrowserRow(
+                card: try Flashcard(row: row),
+                content: row["n_content"] ?? "",
+                note: row["n_note"],
+                documentTitle: row["d_title"] ?? "",
+                isCardDeck: (row["d_is_deck"] as Int64? ?? 0) != 0
+            )
         }
     }
 

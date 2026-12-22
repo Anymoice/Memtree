@@ -452,7 +452,16 @@ struct NodeContextMenu: View {
         }
         Menu {
             let active = Set(node?.markerList ?? [])
-            Section("优先级") {
+            Section("七彩圆标") {
+                ForEach(NodeMarker.colorDots) { m in
+                    Button {
+                        store.toggleMarker(m, ids: [nodeID])
+                    } label: {
+                        Label(m.title, systemImage: active.contains(m) ? "checkmark" : m.systemImage)
+                    }
+                }
+            }
+            Section("优先级 (1–7)") {
                 ForEach(NodeMarker.priorities) { m in
                     Button {
                         store.toggleMarker(m, ids: [nodeID])
@@ -470,7 +479,16 @@ struct NodeContextMenu: View {
                     }
                 }
             }
-            Section("图标与旗帜") {
+            Section("七彩旗帜") {
+                ForEach(NodeMarker.flags) { m in
+                    Button {
+                        store.toggleMarker(m, ids: [nodeID])
+                    } label: {
+                        Label(m.title, systemImage: active.contains(m) ? "checkmark" : m.systemImage)
+                    }
+                }
+            }
+            Section("缤纷符号") {
                 ForEach(NodeMarker.symbols) { m in
                     Button {
                         store.toggleMarker(m, ids: [nodeID])
@@ -479,14 +497,24 @@ struct NodeContextMenu: View {
                     }
                 }
             }
+            Section("趣味贴纸") {
+                ForEach(NodeMarker.stickers) { m in
+                    Button {
+                        store.toggleMarker(m, ids: [nodeID])
+                    } label: {
+                        let prefix = m.stickerEmoji.map { "\($0) " } ?? ""
+                        Label(prefix + m.title.replacingOccurrences(of: "贴纸：", with: ""), systemImage: active.contains(m) ? "checkmark" : m.systemImage)
+                    }
+                }
+            }
             if !active.isEmpty {
                 Divider()
-                Button("清除全部图标", role: .destructive) {
+                Button("清除全部符号与贴纸", role: .destructive) {
                     store.clearMarkers(ids: [nodeID])
                 }
             }
         } label: {
-            Label("图标标记", systemImage: "star.circle")
+            Label("符号与贴纸", systemImage: "face.smiling")
         }
         Button { store.toggleNote(nodeID) } label: { Label("编辑备注", systemImage: "note.text") }
         Divider()

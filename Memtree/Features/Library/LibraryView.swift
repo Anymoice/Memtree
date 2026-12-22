@@ -147,7 +147,9 @@ struct FolderContextMenuItems: View {
         }
         Divider()
         Button {
-            prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name)
+            if let fid = folder.id {
+                prompt = NamePrompt(kind: .renameFolder(fid), text: folder.name)
+            }
         } label: {
             Label("重命名", systemImage: "pencil")
         }
@@ -172,21 +174,33 @@ struct DocumentContextMenuItems: View {
             Label("复习此文档卡片", systemImage: "play")
         }
         Button {
-            app.transfer.beginExport(documentIDs: [doc.id!])
+            if let did = doc.id {
+                app.transfer.beginExport(documentIDs: [did])
+            }
         } label: {
             Label("导出为 Anki 牌组…", systemImage: "square.and.arrow.up")
         }
         Menu {
-            Button("根目录") { app.perform { try app.outline.moveDocument(doc.id!, toFolder: nil) } }
+            Button("根目录") {
+                if let did = doc.id {
+                    app.perform { try app.outline.moveDocument(did, toFolder: nil) }
+                }
+            }
             ForEach(app.library.folders) { f in
-                Button(f.name) { app.perform { try app.outline.moveDocument(doc.id!, toFolder: f.id) } }
+                Button(f.name) {
+                    if let did = doc.id {
+                        app.perform { try app.outline.moveDocument(did, toFolder: f.id) }
+                    }
+                }
             }
         } label: {
             Label("移动到", systemImage: "folder")
         }
         Divider()
         Button {
-            prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title)
+            if let did = doc.id {
+                prompt = NamePrompt(kind: .renameDocument(did), text: doc.title)
+            }
         } label: {
             Label("重命名", systemImage: "pencil")
         }
@@ -204,6 +218,11 @@ struct LibrarySidebarSection: View {
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
+        Section {
+            TodayTodoDashboardCard(compactSidebar: true)
+        } header: {
+            Text("待办")
+        }
         Section("全部文件") {
             FolderContents(parentID: nil, prompt: $prompt, deleteTarget: $deleteTarget)
         }
@@ -234,20 +253,24 @@ struct FolderContents: View {
 
     var body: some View {
         ForEach(app.folders(in: parentID)) { folder in
-            SplitSidebarFolderRow(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+            if folder.id != nil {
+                SplitSidebarFolderRow(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+            }
         }
         ForEach(app.documents(in: parentID)) { doc in
-            NavigationLink(value: doc.id!) {
-                Label(
-                    doc.title,
-                    systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
-                )
-                .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
+            if let docID = doc.id {
+                NavigationLink(value: docID) {
+                    Label(
+                        doc.title,
+                        systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+                    )
+                    .badge(app.library.counts[docID]?.dueTotal ?? 0)
+                }
+                .contextMenu {
+                    DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
+                }
+                .draggable(DraggedDocument(id: docID))
             }
-            .contextMenu {
-                DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
-            }
-            .draggable(DraggedDocument(id: doc.id!))
         }
     }
 }
@@ -260,6 +283,7 @@ private struct SplitSidebarFolderRow: View {
     @State private var isExpanded = true
 
     var body: some View {
+        let dueCount = folder.id.map { app.aggregatedCounts(inFolder: $0).dueTotal } ?? 0
         DisclosureGroup(isExpanded: $isExpanded) {
             FolderContents(parentID: folder.id, prompt: $prompt, deleteTarget: $deleteTarget)
         } label: {
@@ -275,7 +299,7 @@ private struct SplitSidebarFolderRow: View {
                         .foregroundStyle(.primary)
                     Spacer()
                 }
-                .badge(folderDue(folder.id!))
+                .badge(dueCount)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -288,19 +312,6 @@ private struct SplitSidebarFolderRow: View {
                 return true
             }
         }
-    }
-
-    private func folderDue(_ id: RowID) -> Int {
-        var ids: Set<RowID> = [id]
-        var changed = true
-        while changed {
-            changed = false
-            for f in app.library.folders where f.parentID.map(ids.contains) == true && !ids.contains(f.id!) {
-                ids.insert(f.id!); changed = true
-            }
-        }
-        return app.library.documents.filter { $0.folderID.map(ids.contains) == true }
-            .reduce(0) { $0 + (app.library.counts[$1.id!]?.dueTotal ?? 0) }
     }
 }
 
@@ -328,18 +339,23 @@ struct LibraryDialogs: ViewModifier {
             }
             .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
                 Button("删除（含所有节点与卡片）", role: .destructive) {
-                    switch deleteTarget {
+                    let target = deleteTarget
+                    deleteTarget = nil
+                    switch target {
                     case .folder(let f):
-                        app.perform { try app.outline.deleteFolder(f.id!) }
+                        if let fid = f.id {
+                            app.deleteFolderSafely(fid)
+                        }
                     case .document(let d):
-                        app.perform { try app.outline.deleteDocument(d.id!) }
+                        if let did = d.id {
+                            app.deleteDocumentSafely(did)
+                        }
                     case nil:
                         break
                     }
-                    deleteTarget = nil
                 }
             } message: {
-                Text("此操作无法撤销。复习历史与编辑字数会保留在学习统计中。")
+                Text("此操作无法撤销。复习历史与编辑字数会保留在统计中。")
             }
     }
 }
@@ -369,6 +385,7 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
 }
 
 /// 100% genuine Apple-native `文件` browser:
+/// - Top `待办` dashboard card on root home showing today's date, checkable daily todos, and custom countdown
 /// - System `.searchable` search bar (renders as native Liquid Glass capsule on iOS 26/27 & macOS 26/27)
 /// - System `NavigationStack` back button & edge swipe-back gesture
 /// - System `ToolbarItemGroup` grouping `+` and `⋯` into a genuine Liquid Glass toolbar capsule
@@ -391,8 +408,8 @@ struct LibraryView: View {
             return docs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .due:
             return docs.sorted {
-                let d0 = app.library.counts[$0.id!]?.dueTotal ?? 0
-                let d1 = app.library.counts[$1.id!]?.dueTotal ?? 0
+                let d0 = $0.id.flatMap { app.library.counts[$0]?.dueTotal } ?? 0
+                let d1 = $1.id.flatMap { app.library.counts[$0]?.dueTotal } ?? 0
                 if d0 != d1 { return d0 > d1 }
                 return $0.updatedAt > $1.updatedAt
             }
@@ -421,23 +438,36 @@ struct LibraryView: View {
                     }
                 }
             } else {
+                if folderID == nil {
+                    Section {
+                        TodayTodoDashboardCard()
+                            .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                    } header: {
+                        Text("待办")
+                    }
+                }
+
                 let folders = app.folders(in: folderID)
                 let docs = sortedDocuments
                 if !folders.isEmpty {
-                    Section("文件夹") {
+                    Section {
                         ForEach(folders) { folder in
-                            folderRow(folder)
-                                .swipeActions(edge: .trailing) {
-                                    Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
-                                    Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
-                                }
-                                .contextMenu {
-                                    FolderContextMenuItems(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
-                                }
+                            if let fid = folder.id {
+                                folderRow(folder, folderID: fid)
+                                    .swipeActions(edge: .trailing) {
+                                        Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
+                                        Button("重命名") { prompt = NamePrompt(kind: .renameFolder(fid), text: folder.name) }
+                                    }
+                                    .contextMenu {
+                                        FolderContextMenuItems(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+                                    }
+                            }
                         }
+                    } header: {
+                        Text("文件夹")
                     }
                 }
-                Section(folders.isEmpty ? "全部文件" : "导图与牌组") {
+                Section {
                     if docs.isEmpty && folders.isEmpty {
                         ContentUnavailableView {
                             Label("暂无文件", systemImage: "folder")
@@ -446,15 +476,19 @@ struct LibraryView: View {
                         }
                     }
                     ForEach(docs) { doc in
-                        documentRow(doc)
-                            .swipeActions {
-                                Button("删除", role: .destructive) { deleteTarget = .document(doc) }
-                                Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
-                            }
-                            .contextMenu {
-                                DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
-                            }
+                        if let did = doc.id {
+                            documentRow(doc, docID: did)
+                                .swipeActions {
+                                    Button("删除", role: .destructive) { deleteTarget = .document(doc) }
+                                    Button("重命名") { prompt = NamePrompt(kind: .renameDocument(did), text: doc.title) }
+                                }
+                                .contextMenu {
+                                    DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
+                                }
+                        }
                     }
+                } header: {
+                    Text("导图与牌组")
                 }
             }
         }
@@ -504,8 +538,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func folderRow(_ folder: Folder) -> some View {
-        let docCount = app.documents(in: folder.id).count + app.folders(in: folder.id).count
+    private func folderRow(_ folder: Folder, folderID fid: RowID) -> some View {
+        let docCount = app.documents(in: fid).count + app.folders(in: fid).count
         let label = HStack(spacing: 12) {
             Image(systemName: "folder.fill")
                 .font(.title3)
@@ -526,12 +560,12 @@ struct LibraryView: View {
 
         HStack(spacing: 6) {
             #if os(iOS)
-            NavigationLink(value: MindMapRoute.folder(id: folder.id!, title: folder.name)) {
+            NavigationLink(value: MindMapRoute.folder(id: fid, title: folder.name)) {
                 label
             }
             #else
             NavigationLink {
-                LibraryView(folderID: folder.id, folderTitle: folder.name)
+                LibraryView(folderID: fid, folderTitle: folder.name)
             } label: {
                 label
             }
@@ -554,8 +588,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func documentRow(_ doc: Document) -> some View {
-        let c = app.library.counts[doc.id!] ?? DeckCounts()
+    private func documentRow(_ doc: Document, docID did: RowID) -> some View {
+        let c = app.library.counts[did] ?? DeckCounts()
         let iconTint: Color = doc.isCardDeck ? .indigo : doc.mapTheme.palette.rootFill
         let iconName = doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
         let subtitle: String = if doc.isCardDeck {
@@ -591,16 +625,293 @@ struct LibraryView: View {
         .contentShape(Rectangle())
 
         #if os(iOS)
-        NavigationLink(value: MindMapRoute.document(doc.id!)) {
+        NavigationLink(value: MindMapRoute.document(did)) {
             rowContent
         }
         #else
         Button {
-            app.open(doc.id!)
+            app.open(did)
         } label: {
             rowContent
         }
         .buttonStyle(.plain)
+        #endif
+    }
+}
+
+// MARK: - Home Page `待办` Dashboard Card & Custom Countdown Editor
+
+struct TodayTodoDashboardCard: View {
+    @Environment(AppModel.self) private var app
+    var compactSidebar: Bool = false
+
+    @State private var newTodoText = ""
+    @State private var isEditingCountdown = false
+    @State private var now = Date()
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 EEEE"
+        return f
+    }()
+
+    private var completedCount: Int {
+        app.homeTodos.filter(\.isCompleted).count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compactSidebar ? 10 : 12) {
+            // Header: Today's Date + Custom Countdown Badge
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "calendar")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(Self.dateFormatter.string(from: now))
+                        .font(compactSidebar ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                }
+
+                if !app.homeTodos.isEmpty && !compactSidebar {
+                    Text("\(completedCount)/\(app.homeTodos.count)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                countdownButton
+            }
+
+            Divider()
+
+            // Quick inline add row
+            HStack(spacing: 8) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.body)
+                    .foregroundStyle(Color.accentColor)
+                TextField("添加今日待办…", text: $newTodoText)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .onSubmit { submitTodo() }
+
+                if !newTodoText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("添加") {
+                        submitTodo()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 2)
+
+            // Checkable Todo items
+            if app.homeTodos.isEmpty {
+                Text("暂无今日待办，输入事项按回车即可添加")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                    .padding(.vertical, 2)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(app.homeTodos) { item in
+                        HStack(spacing: 10) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    app.toggleHomeTodo(item.id)
+                                }
+                            } label: {
+                                Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(item.isCompleted ? Color.green : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(item.title)
+                                .font(.subheadline)
+                                .strikethrough(item.isCompleted, color: .secondary)
+                                .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    app.deleteHomeTodo(item.id)
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary.opacity(0.55))
+                            }
+                            .buttonStyle(.plain)
+                            .help("删除此待办")
+                        }
+                    }
+
+                    if completedCount > 0 {
+                        HStack {
+                            Spacer()
+                            Button("清除已完成（\(completedCount)）") {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    app.clearCompletedHomeTodos()
+                                }
+                            }
+                            .font(.caption)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.secondary)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+            }
+        }
+        .onAppear { now = Date() }
+        .sheet(isPresented: $isEditingCountdown) {
+            CountdownEditorSheet(existing: app.countdownGoal) { updated in
+                app.saveCountdownGoal(updated)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var countdownButton: some View {
+        if let goal = app.countdownGoal, goal.isEnabled {
+            let days = goal.remainingDays(from: now)
+            let isUrgent = days >= 0 && days <= 7
+            let badgeColor: Color = days < 0 ? .secondary : (isUrgent ? .orange : .accentColor)
+            let labelText: String = if days > 0 {
+                "\(goal.title) · 剩 \(days) 天"
+            } else if days == 0 {
+                "\(goal.title) · 今天"
+            } else {
+                "\(goal.title) · 已过 \(-days) 天"
+            }
+
+            Button {
+                isEditingCountdown = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: days == 0 ? "sparkles" : "hourglass")
+                        .font(.caption2.weight(.semibold))
+                    Text(labelText)
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(badgeColor)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(badgeColor.opacity(0.13), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("点击修改自定义倒计时")
+        } else {
+            Button {
+                isEditingCountdown = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                        .font(.caption2.weight(.semibold))
+                    Text("设置倒计时")
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(Color.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("设置目标日倒计时")
+        }
+    }
+
+    private func submitTodo() {
+        let trimmed = newTodoText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        withAnimation(.snappy(duration: 0.2)) {
+            app.addHomeTodo(trimmed)
+        }
+        newTodoText = ""
+    }
+}
+
+private struct CountdownEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let existing: HomeCountdownGoal?
+    let onSave: (HomeCountdownGoal?) -> Void
+
+    @State private var title: String
+    @State private var targetDate: Date
+
+    init(existing: HomeCountdownGoal?, onSave: @escaping (HomeCountdownGoal?) -> Void) {
+        self.existing = existing
+        self.onSave = onSave
+        _title = State(initialValue: existing?.title ?? "")
+        let defaultDate = Calendar.current.date(byAdding: .day, value: 30, to: .now) ?? .now
+        _targetDate = State(initialValue: existing?.targetDate ?? defaultDate)
+    }
+
+    private var previewRemainingDays: Int {
+        HomeCountdownGoal(title: title, targetDate: targetDate).remainingDays()
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("倒计时名称（如：期末考试、考研）", text: $title)
+                    DatePicker("目标日期", selection: $targetDate, displayedComponents: .date)
+                } header: {
+                    Text("倒计时信息")
+                } footer: {
+                    let d = previewRemainingDays
+                    if d > 0 {
+                        Text("距离目标日还有 \(d) 天")
+                    } else if d == 0 {
+                        Text("目标日就是今天")
+                    } else {
+                        Text("目标日已过去 \(-d) 天")
+                    }
+                }
+
+                if existing != nil {
+                    Section {
+                        Button("清除倒计时", role: .destructive) {
+                            onSave(nil)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("自定义倒计时")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        onSave(HomeCountdownGoal(
+                            title: name.isEmpty ? "目标日" : name,
+                            targetDate: targetDate,
+                            isEnabled: true
+                        ))
+                        dismiss()
+                    }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, idealWidth: 420, minHeight: 260, idealHeight: 300)
         #endif
     }
 }

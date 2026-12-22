@@ -24,6 +24,7 @@ struct MindMapNativeTextEditor {
     /// `false` for inline note (`Return` inserts newline, `Cmd+Return` commits).
     var commitsOnReturn: Bool
     var initialSeed: String?
+    var maxHeight: CGFloat = 132
     var onTypedDelta: (Int) -> Void
     var onCommit: () -> Void
     var onCancel: () -> Void
@@ -196,8 +197,9 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc)
         let lineHeight = lm.defaultLineHeight(for: nsView.font ?? platformFont)
-        let height = max(used.height, lineHeight) + nsView.textContainerInset.height * 2 + 2
-        return CGSize(width: width, height: ceil(height))
+        let rawHeight = max(used.height, lineHeight) + nsView.textContainerInset.height * 2 + 2
+        let clampedHeight = min(ceil(rawHeight), max(maxHeight, lineHeight + 6))
+        return CGSize(width: width, height: clampedHeight)
     }
 }
 
@@ -414,7 +416,13 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: MindMapInlineUITextView, context: Context) -> CGSize? {
         let width = max(proposal.width ?? 180, 60)
         let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(max(measured.height, platformFont.lineHeight + 4)))
+        let rawHeight = ceil(max(measured.height, platformFont.lineHeight + 4))
+        let cap = max(maxHeight, platformFont.lineHeight + 8)
+        let needsScroll = rawHeight > cap
+        if uiView.isScrollEnabled != needsScroll {
+            uiView.isScrollEnabled = needsScroll
+        }
+        return CGSize(width: width, height: min(rawHeight, cap))
     }
 }
 

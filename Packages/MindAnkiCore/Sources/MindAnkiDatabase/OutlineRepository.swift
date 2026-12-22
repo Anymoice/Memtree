@@ -81,6 +81,8 @@ public struct OutlineRepository: Sendable {
         mapStructure: MapStructure = .balanced,
         mapTheme: MapTheme = .mist,
         mapEdge: MapEdgeStyle = .curve,
+        mapUniformWidth: Bool = false,
+        mapCompact: Bool = false,
         isCardDeck: Bool = false,
         now: Date = .now
     ) throws -> Document {
@@ -96,7 +98,9 @@ public struct OutlineRepository: Sendable {
                 mapStructure: mapStructure,
                 mapTheme: mapTheme,
                 mapEdge: mapEdge,
-                isCardDeck: isCardDeck
+                isCardDeck: isCardDeck,
+                mapUniformWidth: mapUniformWidth,
+                mapCompact: mapCompact
             )
             try doc.insert(db)
             if !isCardDeck {
@@ -432,6 +436,8 @@ public struct OutlineRepository: Sendable {
         structure: MapStructure? = nil,
         theme: MapTheme? = nil,
         edge: MapEdgeStyle? = nil,
+        uniformWidth: Bool? = nil,
+        compact: Bool? = nil,
         now: Date = .now
     ) throws {
         try writer.write { db in
@@ -439,6 +445,8 @@ public struct OutlineRepository: Sendable {
             if let structure { doc.mapStructure = structure }
             if let theme { doc.mapTheme = theme }
             if let edge { doc.mapEdge = edge }
+            if let uniformWidth { doc.mapUniformWidth = uniformWidth }
+            if let compact { doc.mapCompact = compact }
             doc.updatedAt = now
             try doc.update(db)
         }
@@ -745,6 +753,8 @@ public struct OutlineRepository: Sendable {
         public var mapStructure: MapStructure
         public var mapTheme: MapTheme
         public var mapEdge: MapEdgeStyle
+        public var mapUniformWidth: Bool
+        public var mapCompact: Bool
         public var mapRelationsJson: String
         public var mapGroupsJson: String
         public var nodes: [OutlineNode]
@@ -756,6 +766,8 @@ public struct OutlineRepository: Sendable {
             mapStructure: MapStructure,
             mapTheme: MapTheme,
             mapEdge: MapEdgeStyle,
+            mapUniformWidth: Bool = false,
+            mapCompact: Bool = false,
             mapRelationsJson: String,
             mapGroupsJson: String,
             nodes: [OutlineNode],
@@ -766,6 +778,8 @@ public struct OutlineRepository: Sendable {
             self.mapStructure = mapStructure
             self.mapTheme = mapTheme
             self.mapEdge = mapEdge
+            self.mapUniformWidth = mapUniformWidth
+            self.mapCompact = mapCompact
             self.mapRelationsJson = mapRelationsJson
             self.mapGroupsJson = mapGroupsJson
             self.nodes = nodes
@@ -786,6 +800,8 @@ public struct OutlineRepository: Sendable {
                 mapStructure: doc.mapStructure,
                 mapTheme: doc.mapTheme,
                 mapEdge: doc.mapEdge,
+                mapUniformWidth: doc.mapUniformWidth,
+                mapCompact: doc.mapCompact,
                 mapRelationsJson: doc.mapRelationsJson,
                 mapGroupsJson: doc.mapGroupsJson,
                 nodes: nodes,
@@ -805,6 +821,8 @@ public struct OutlineRepository: Sendable {
             doc.mapStructure = snapshot.mapStructure
             doc.mapTheme = snapshot.mapTheme
             doc.mapEdge = snapshot.mapEdge
+            doc.mapUniformWidth = snapshot.mapUniformWidth
+            doc.mapCompact = snapshot.mapCompact
             doc.mapRelationsJson = snapshot.mapRelationsJson
             doc.mapGroupsJson = snapshot.mapGroupsJson
             doc.updatedAt = now
@@ -880,18 +898,25 @@ public struct OutlineRepository: Sendable {
 
     // MARK: - Smart Batch Card Creation
 
-    /// Batch-enables flashcards across a document (or `rootNodeID` subtree):
+    /// Batch-enables flashcards across a document (or `rootNodeID` subtree, or explicit `nodeIDs` from marquee box selection):
     /// - Non-empty nodes with children become branch cards (`.children`)
     /// - Non-empty leaf nodes that carry a note become Q&A note cards (`.note`)
     /// Nodes that already have `qaCardMode != .none` are preserved untouched.
     /// Returns the number of newly card-enabled nodes.
     @discardableResult
-    public func batchMakeCards(documentID: RowID, rootNodeID: RowID? = nil, now: Date = .now) throws -> Int {
+    public func batchMakeCards(
+        documentID: RowID,
+        rootNodeID: RowID? = nil,
+        nodeIDs: [RowID]? = nil,
+        now: Date = .now
+    ) throws -> Int {
         try writer.write { db in
             let allNodes = try Self.nodes(db, documentID: documentID)
             let tree = OutlineTree(nodes: allNodes)
             let candidateIDs: [RowID]
-            if let rootNodeID {
+            if let nodeIDs, !nodeIDs.isEmpty {
+                candidateIDs = nodeIDs
+            } else if let rootNodeID {
                 candidateIDs = tree.subtree(of: rootNodeID)
             } else {
                 var all: [RowID] = []

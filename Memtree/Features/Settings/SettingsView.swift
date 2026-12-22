@@ -781,6 +781,7 @@ private struct BackupAndMaintenanceSubpage: View {
                     guard let db = app.database else { return }
                     app.perform {
                         try snapshots.restoreSnapshot(item, into: db)
+                        app.reloadSettings()
                         app.refreshSpotlightIndex()
                         app.info("已成功回滚至 \(item.createdAt.formatted(date: .abbreviated, time: .shortened)) 快照")
                     }

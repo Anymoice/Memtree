@@ -10,6 +10,7 @@ struct ImportedDeckDetailView: View {
 
     @State private var searchText = ""
     @State private var rows: [BrowserRow] = []
+    @State private var displayLimit = 100
     @State private var previewCard: Flashcard?
 
     private var counts: DeckCounts {
@@ -95,7 +96,8 @@ struct ImportedDeckDetailView: View {
                         systemImage: "rectangle.on.rectangle.slash"
                     )
                 } else {
-                    ForEach(rows) { row in
+                    let visibleRows = rows.prefix(displayLimit)
+                    ForEach(visibleRows) { row in
                         Button {
                             previewCard = row.card
                         } label: {
@@ -106,12 +108,12 @@ struct ImportedDeckDetailView: View {
                                         .frame(width: 3.5, height: 32)
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(ClozeRenderer.plainText(row.content))
+                                    Text(row.displayTitle.isEmpty ? "（图片或空白卡片）" : row.displayTitle)
                                         .font(.body)
                                         .foregroundStyle(.primary)
                                         .lineLimit(2)
-                                    if let note = row.note, !note.isEmpty {
-                                        Text(note)
+                                    if !row.displayNote.isEmpty {
+                                        Text(row.displayNote)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
@@ -133,6 +135,25 @@ struct ImportedDeckDetailView: View {
                         }
                         .buttonStyle(.plain)
                     }
+
+                    if rows.count > displayLimit {
+                        Button {
+                            displayLimit += 120
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("继续下滑加载更多（已显示 \(min(displayLimit, rows.count)) / \(rows.count)）")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                        .onAppear {
+                            displayLimit += 120
+                        }
+                    }
                 }
             } header: {
                 HStack {
@@ -153,6 +174,9 @@ struct ImportedDeckDetailView: View {
             await app.pullToRefreshSync()
         }
         .searchable(text: $searchText, prompt: "搜索此牌组内的卡片内容…")
+        .onChange(of: searchText) { _, _ in
+            displayLimit = 100
+        }
         .task(id: "\(store.documentID)-\(searchText)") {
             await observeDeckCards()
         }

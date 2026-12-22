@@ -70,7 +70,7 @@ struct StatisticsView: View {
             await app.pullToRefreshSync()
             load()
         }
-        .navigationTitle("学习统计")
+        .navigationTitle("统计")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 rangeFilterMenu
@@ -428,7 +428,11 @@ struct StatisticsView: View {
             }
             Picker("文件", selection: $documentID) {
                 Text("全部文件").tag(RowID?.none)
-                ForEach(app.library.documents) { doc in Text(doc.title).tag(RowID?.some(doc.id!)) }
+                ForEach(app.library.documents) { doc in
+                    if let docID = doc.id {
+                        Text(doc.title).tag(RowID?.some(docID))
+                    }
+                }
             }
         } label: {
             Label("统计范围", systemImage: "calendar")

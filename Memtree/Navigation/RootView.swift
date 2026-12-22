@@ -201,10 +201,27 @@ struct MindMapCompactWorkspace: View {
                 path = targetPath
             }
         }
+        .onChange(of: app.library.folders) { _, _ in
+            pruneDeletedRoutes()
+        }
         .onChange(of: app.library.documents) { _, _ in
-            if case let .document(openID) = path.last, app.document(openID) == nil {
-                path.removeLast()
+            pruneDeletedRoutes()
+        }
+    }
+
+    private func pruneDeletedRoutes() {
+        let liveFolderIDs = Set(app.library.folders.compactMap(\.id))
+        let liveDocIDs = Set(app.library.documents.compactMap(\.id))
+        let filtered = path.filter { route in
+            switch route {
+            case let .folder(fid, _):
+                return liveFolderIDs.contains(fid)
+            case let .document(did):
+                return liveDocIDs.contains(did)
             }
+        }
+        if filtered != path {
+            path = filtered
         }
     }
 
@@ -319,8 +336,14 @@ struct MacSidebarShellView: View {
                 sidebarSelection = .document(id)
             }
         }
-        .onChange(of: app.library.documents) { _, _ in
-            if case let .document(openID) = sidebarSelection, app.document(openID) == nil {
+        .onChange(of: app.selectedDocumentID) { _, newSelected in
+            if newSelected == nil, case .document = sidebarSelection {
+                sidebarSelection = .tab(.mindMap)
+            }
+        }
+        .onChange(of: app.library.documents) { _, docs in
+            let liveIDs = Set(docs.compactMap(\.id))
+            if case let .document(openID) = sidebarSelection, !liveIDs.contains(openID) {
                 sidebarSelection = .tab(.mindMap)
             }
         }
@@ -336,14 +359,20 @@ struct MacSidebarShellView: View {
         case .tab(.settings):
             NavigationStack { SettingsView(embeddedInTab: true) }
         case .document(let docID):
-            NavigationStack {
-                DocumentView(
-                    store: app.store(for: docID),
-                    onBackToFiles: {
-                        sidebarSelection = .tab(.mindMap)
-                    }
-                )
-                .id(docID)
+            if app.library.documents.contains(where: { $0.id == docID }) {
+                NavigationStack {
+                    DocumentView(
+                        store: app.store(for: docID),
+                        onBackToFiles: {
+                            sidebarSelection = .tab(.mindMap)
+                        }
+                    )
+                    .id(docID)
+                }
+            } else {
+                NavigationStack {
+                    LibraryView(folderID: nil, folderTitle: nil)
+                }
             }
         case .tab(.mindMap), nil:
             NavigationStack {
@@ -361,20 +390,24 @@ private struct MacFolderTree: View {
 
     var body: some View {
         ForEach(app.folders(in: parentID)) { folder in
-            MacFolderRow(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+            if folder.id != nil {
+                MacFolderRow(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+            }
         }
         ForEach(app.documents(in: parentID)) { doc in
-            NavigationLink(value: MacSidebarItem.document(doc.id!)) {
-                Label(
-                    doc.title,
-                    systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
-                )
-                .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
+            if let docID = doc.id {
+                NavigationLink(value: MacSidebarItem.document(docID)) {
+                    Label(
+                        doc.title,
+                        systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+                    )
+                    .badge(app.library.counts[docID]?.dueTotal ?? 0)
+                }
+                .contextMenu {
+                    DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
+                }
+                .draggable(DraggedDocument(id: docID))
             }
-            .contextMenu {
-                DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
-            }
-            .draggable(DraggedDocument(id: doc.id!))
         }
     }
 }
@@ -464,16 +497,27 @@ struct MindMapSplitWorkspace: View {
             }
             .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
         } detail: {
-            if let id = app.selectedDocumentID {
+            if let id = app.selectedDocumentID,
+               app.library.documents.contains(where: { $0.id == id }) {
                 NavigationStack {
                     DocumentView(store: app.store(for: id))
                         .id(id)
                 }
             } else {
-                ContentUnavailableView {
-                    Label("选择或新建一份文件", systemImage: "folder")
-                } description: {
-                    Text("轻点侧边栏右上角「+」即可新建思维导图、导入思维导图或导入 Anki 牌组。")
+                ScrollView {
+                    VStack(spacing: 20) {
+                        TodayTodoDashboardCard()
+                            .padding(.horizontal, 20)
+                            .padding(.top, 16)
+                            .frame(maxWidth: 640)
+
+                        ContentUnavailableView {
+                            Label("选择或新建一份文件", systemImage: "folder")
+                        } description: {
+                            Text("轻点侧边栏右上角「+」即可新建思维导图、导入思维导图或导入 Anki 牌组。")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
         }

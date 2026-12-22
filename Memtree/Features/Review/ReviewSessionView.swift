@@ -41,6 +41,18 @@ struct ReviewSessionView: View {
         return nil
     }
 
+    private func handleDoubleTapReveal() {
+        guard !session.finished else { return }
+        if !session.revealed {
+            isScratchpadFocused = false
+            Haptics.softTap(enabled: app.preferences.enableHaptics)
+            session.reveal()
+        } else if session.hasMoreBranchItemsToReveal {
+            Haptics.softTap(enabled: app.preferences.enableHaptics)
+            session.stepBranchReveal()
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -54,7 +66,8 @@ struct ReviewSessionView: View {
                         CardFace(
                             projection: projection,
                             revealed: session.revealed,
-                            visibleBranchLimit: session.revealedBranchCount
+                            visibleBranchLimit: session.revealedBranchCount,
+                            onDoubleTap: handleDoubleTapReveal
                         )
                         .overlay(alignment: .top) {
                             if let preview = swipePreviewGrade {
@@ -111,8 +124,16 @@ struct ReviewSessionView: View {
                     .padding(.vertical, 16)
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        handleDoubleTapReveal()
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    handleDoubleTapReveal()
+                }
                 if session.showContext {
                     contextDrawer
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -373,14 +394,14 @@ struct ReviewSessionView: View {
         }
     }
 
-    // MARK: Bottom Bar (Progressive Branch Reveal + 3-Option Grading: 困难 / 一般 / 简单)
+    // MARK: Floating Liquid Glass Bottom Dock (Progressive Branch Reveal + Sleek 困难 / 一般 / 简单 Pills)
 
     @ViewBuilder
     private var bottomBar: some View {
         let shortcutsActive = !isScratchpadFocused
         VStack(spacing: 10) {
             if session.revealed {
-                HStack(spacing: 12) {
+                HStack(spacing: 14) {
                     if !session.isCurrentDocumentCardDeck {
                         Button { session.showContext.toggle() } label: {
                             Label("导图定位", systemImage: "point.3.connected.trianglepath.dotted")
@@ -395,20 +416,22 @@ struct ReviewSessionView: View {
                     .bareReviewShortcut("e", enabled: shortcutsActive)
                     .help("原地修改卡片内容 (E)")
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
                     if canSwipeToGrade {
-                        Text("可左滑困难 · 上滑一般 · 右滑简单")
+                        Text("左滑困难 · 上滑一般 · 右滑简单")
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 .buttonStyle(.borderless)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.primary)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
 
                 if session.hasMoreBranchItemsToReveal {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Button {
                             Haptics.softTap(enabled: app.preferences.enableHaptics)
                             session.stepBranchReveal()
@@ -419,29 +442,30 @@ struct ReviewSessionView: View {
                             )
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 5)
                         }
                         .nativeGlassButton(prominent: true)
                         .bareReviewShortcut(.space, enabled: shortcutsActive)
-                        .help("逐条揭晓下一分支条目 (Space)")
+                        .help("逐条揭晓下一分支条目 (Space / 双击屏幕)")
 
                         Button {
                             session.revealAllBranchItems()
                         } label: {
                             Text("全部展开")
                                 .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
                         }
                         .nativeGlassButton()
                     }
                 }
 
-                // Exact 3 grading tabs/buttons: 困难 · 一般 · 简单
-                HStack(spacing: 12) {
+                // Redesigned sleek centered 3-option pill dock: 困难 · 一般 · 简单 (`image6.png`)
+                HStack(spacing: 10) {
                     ForEach(Array(CardGrade.allCases.enumerated()), id: \.element) { index, grade in
                         GradeOptionButton(
                             grade: grade,
+                            shortcutIndex: index + 1,
                             interval: app.preferences.showIntervalPreview && session.updatesSchedule ? session.intervalLabel(grade) : nil
                         ) {
                             session.grade(grade)
@@ -463,22 +487,34 @@ struct ReviewSessionView: View {
                     isScratchpadFocused = false
                     session.reveal()
                 } label: {
-                    Text("显示答案")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                    HStack(spacing: 8) {
+                        Image(systemName: "eye.fill")
+                            .font(.subheadline.weight(.semibold))
+                        Text("显示答案")
+                            .font(.headline.weight(.semibold))
+                        Text("· 双击屏幕")
+                            .font(.caption.weight(.medium))
+                            .opacity(0.72)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
                 }
                 .nativeGlassButton(prominent: true)
                 .controlSize(.large)
                 .bareReviewShortcut(.space, enabled: shortcutsActive)
-                .help("显示答案 (Space)")
+                .help("显示答案（按空格或双击卡片区域）")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .nativeGlassSurface(
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous),
+            interactive: true
+        )
+        .frame(maxWidth: 490)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     // MARK: Context Drawer
@@ -720,18 +756,31 @@ struct CardFace: View {
     let projection: CardProjection
     let revealed: Bool
     var visibleBranchLimit: Int? = nil
+    var onDoubleTap: (() -> Void)? = nil
 
     var body: some View {
         Group {
             if projection.hasRichHTML {
-                RichAnkiCardContainer(projection: projection, revealed: revealed)
-                    .padding(20)
+                RichAnkiCardContainer(
+                    projection: projection,
+                    revealed: revealed,
+                    onDoubleTap: onDoubleTap
+                )
+                .padding(20)
             } else {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("正文")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                        HStack {
+                            Text("正文")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if !revealed {
+                                Text("双击揭晓答案")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
                         front
                     }
                     if revealed {
@@ -748,6 +797,10 @@ struct CardFace: View {
             RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
         )
+        .contentShape(RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
+        .onTapGesture(count: 2) {
+            onDoubleTap?()
+        }
         .textSelection(.enabled)
     }
 
@@ -813,7 +866,7 @@ struct CardFace: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if hiddenCount > 0 {
-                    Text("还有 \(hiddenCount) 条下属分支待揭晓（按空格或点击下方「揭晓下一条」）")
+                    Text("还有 \(hiddenCount) 条下属分支待揭晓（按空格或双击继续揭晓）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.top, 2)
@@ -872,32 +925,75 @@ struct BranchLine: View {
     }
 }
 
-/// One of the 3 Apple-native review options: 困难 · 一般 · 简单.
+/// Redesigned sleek Apple pill card for the 3 review options (`困难` · `一般` · `简单`) on macOS & iOS.
 private struct GradeOptionButton: View {
+    @Environment(\.colorScheme) private var colorScheme
     let grade: CardGrade
+    var shortcutIndex: Int = 1
     let interval: String?
     let action: () -> Void
 
+    private var accent: Color {
+        switch grade {
+        case .hard: Color(red: 1.0, green: 0.30, blue: 0.28)
+        case .normal: Color(red: 0.06, green: 0.54, blue: 1.0)
+        case .easy: Color(red: 0.16, green: 0.78, blue: 0.38)
+        }
+    }
+
+    private var iconName: String {
+        switch grade {
+        case .hard: "arrow.counterclockwise"
+        case .normal: "checkmark"
+        case .easy: "sparkles"
+        }
+    }
+
     var body: some View {
+        let isDark = colorScheme == .dark
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 if let interval, !interval.isEmpty {
                     Text(interval)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(grade.tint.opacity(0.9))
+                        .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 1.5)
+                        .background(accent.opacity(isDark ? 0.20 : 0.12), in: Capsule())
                 }
-                Text(grade.title)
-                    .font(.headline)
+                HStack(spacing: 5) {
+                    Image(systemName: iconName)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(accent)
+                    Text(grade.title)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(isDark ? Color.white : Color.primary)
+                }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(grade.tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(grade.tint.opacity(0.22), lineWidth: 0.5)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isDark ? Color.white.opacity(0.065) : Color.white.opacity(0.92))
             )
-            .foregroundStyle(grade.tint)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(accent.opacity(isDark ? 0.45 : 0.32), lineWidth: 1.2)
+            )
+            .shadow(color: accent.opacity(isDark ? 0.12 : 0.08), radius: 6, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GradePillPressStyle())
+        .help("\(grade.title)（快捷键 \(shortcutIndex)）")
+    }
+}
+
+private struct GradePillPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

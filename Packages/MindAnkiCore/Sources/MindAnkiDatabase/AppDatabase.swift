@@ -80,6 +80,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v7_card_decks_and_rich_html") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV7"))
         }
+        // Uniform sibling width & compact mind-map layout options.
+        migrator.registerMigration("v8_map_templates_and_layout_options") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV8"))
+        }
         return migrator
     }
 }

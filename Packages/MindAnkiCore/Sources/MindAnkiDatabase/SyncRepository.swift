@@ -208,17 +208,20 @@ public struct SyncSnapshot: Sendable, Hashable, Codable {
     public var exportedAt: Date
     public var records: [SyncRecord]
     public var tombstones: [SyncTombstone]
+    public var appSettings: [String: String]?
 
     public init(
         formatVersion: Int = 1,
         exportedAt: Date = .now,
         records: [SyncRecord],
-        tombstones: [SyncTombstone] = []
+        tombstones: [SyncTombstone] = [],
+        appSettings: [String: String]? = nil
     ) {
         self.formatVersion = formatVersion
         self.exportedAt = exportedAt
         self.records = records
         self.tombstones = tombstones
+        self.appSettings = appSettings
     }
 }
 
@@ -326,7 +329,22 @@ public struct SyncRepository: Sendable {
                 deletedAt: Date(timeIntervalSince1970: row["changed_at"])
             )
         }
-        return SyncSnapshot(exportedAt: now, records: all, tombstones: tombstones)
+        let syncedSettingKeys = [
+            SettingsRepository.Key.homeTodoItems.rawValue,
+            SettingsRepository.Key.homeCountdownGoal.rawValue,
+        ]
+        var settingsMap: [String: String] = [:]
+        for key in syncedSettingKeys {
+            if let val = try String.fetchOne(db, sql: "SELECT value FROM app_settings WHERE key = ?", arguments: [key]) {
+                settingsMap[key] = val
+            }
+        }
+        return SyncSnapshot(
+            exportedAt: now,
+            records: all,
+            tombstones: tombstones,
+            appSettings: settingsMap.isEmpty ? nil : settingsMap
+        )
     }
 
     /// Bidirectionally merges a remote `SyncSnapshot` into the local SQLite database using
@@ -373,6 +391,19 @@ public struct SyncRepository: Sendable {
                 }
 
                 applyResult = try Self.apply(db, survivingRemoteRecords, deletions: effectiveDeletions)
+
+                // Merge portable home settings (Todos & Countdown) when local has none or remote snapshot is newer.
+                if let remoteSettings = remote.appSettings {
+                    for (k, v) in remoteSettings {
+                        let localVal = try String.fetchOne(db, sql: "SELECT value FROM app_settings WHERE key = ?", arguments: [k])
+                        if localVal == nil || remote.exportedAt >= localBefore.exportedAt {
+                            try db.execute(
+                                sql: "INSERT INTO app_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                                arguments: [k, v]
+                            )
+                        }
+                    }
+                }
             }
 
             let after = try Self.exportSnapshot(db, now: now)
@@ -388,7 +419,12 @@ public struct SyncRepository: Sendable {
                     return $0.syncID < $1.syncID
                 }
 
-            let unified = SyncSnapshot(exportedAt: now, records: after.records, tombstones: finalTombstones)
+            let unified = SyncSnapshot(
+                exportedAt: now,
+                records: after.records,
+                tombstones: finalTombstones,
+                appSettings: after.appSettings
+            )
             return (unified, applyResult)
         }
     }
@@ -406,6 +442,14 @@ public struct SyncRepository: Sendable {
             try db.execute(sql: "DELETE FROM sync_aliases")
             try db.execute(sql: "DELETE FROM sync_outbox")
             let result = try Self.apply(db, snapshot.records, deletions: [])
+            if let settings = snapshot.appSettings {
+                for (k, v) in settings {
+                    try db.execute(
+                        sql: "INSERT INTO app_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        arguments: [k, v]
+                    )
+                }
+            }
             // Re-queue restored records so optional cloud sync converges cleanly if enabled.
             let now = Date().timeIntervalSince1970
             for entity in SyncEntity.dependencyOrdered {
@@ -460,7 +504,7 @@ public struct SyncRepository: Sendable {
                 LEFT JOIN folders f ON f.id = d.folder_id WHERE d.sync_id = ?
                 """
             text = ["title", "folder_sync_id", "map_structure", "map_theme", "map_edge", "map_relations_json", "map_groups_json"]
-            ints = ["daily_new_limit", "is_card_deck"]; doubles = ["sort_order"]
+            ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .node:
             sql = """
@@ -679,10 +723,12 @@ public struct SyncRepository: Sendable {
         let title = try r.requiredText("title")
         let sortOrder = r["sort_order"].doubleValue ?? 0
         let limit = r["daily_new_limit"].intValue ?? Int64(Document.defaultDailyNewLimit)
-        // Presentation fields are absent in records from pre-v3 peers → defaults.
+        // Presentation fields are absent in records from pre-v3 / pre-v8 peers → defaults.
         let structure = r["map_structure"].textValue.flatMap(MapStructure.init(rawValue:)) ?? .balanced
         let theme = r["map_theme"].textValue.flatMap(MapTheme.init(rawValue:)) ?? .mist
         let edge = r["map_edge"].textValue.flatMap(MapEdgeStyle.init(rawValue:)) ?? .curve
+        let uniformWidth = (r["map_uniform_width"].intValue ?? 0) != 0
+        let compact = (r["map_compact"].intValue ?? 0) != 0
         let relationsJson = r["map_relations_json"].textValue ?? "[]"
         let groupsJson = r["map_groups_json"].textValue ?? "[]"
         let isCardDeck = (r["is_card_deck"].intValue ?? 0) != 0
@@ -697,17 +743,21 @@ public struct SyncRepository: Sendable {
             try db.execute(sql: """
                 UPDATE documents SET folder_id = ?, title = ?, sort_order = ?, daily_new_limit = ?,
                        created_at = ?, updated_at = ?, map_structure = ?, map_theme = ?, map_edge = ?,
+                       map_uniform_width = ?, map_compact = ?,
                        map_relations_json = ?, map_groups_json = ?, is_card_deck = ? WHERE id = ?
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
+                                 uniformWidth, compact,
                                  relationsJson, groupsJson, isCardDeck, local["id"] as RowID])
         } else {
             try db.execute(sql: """
                 INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, sync_id,
-                                       map_structure, map_theme, map_edge, map_relations_json, map_groups_json, is_card_deck)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       map_structure, map_theme, map_edge, map_uniform_width, map_compact,
+                                       map_relations_json, map_groups_json, is_card_deck)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, r.syncID,
-                                 structure.rawValue, theme.rawValue, edge.rawValue, relationsJson, groupsJson, isCardDeck])
+                                 structure.rawValue, theme.rawValue, edge.rawValue, uniformWidth, compact,
+                                 relationsJson, groupsJson, isCardDeck])
         }
         return .applied
     }

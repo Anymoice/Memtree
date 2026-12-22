@@ -157,6 +157,11 @@ final class DocumentStore {
         }
     }
 
+    func stop() {
+        task?.cancel()
+        task = nil
+    }
+
     private func apply(_ snap: Snapshot) {
         document = snap.document
         let newTree = OutlineTree(nodes: snap.nodes)
@@ -475,6 +480,15 @@ final class DocumentStore {
         }
     }
 
+    func deleteMany(_ ids: [RowID]) {
+        let valid = ids.filter { $0 != hoisted && tree[$0] != nil }
+        guard !valid.isEmpty else { return }
+        recordUndoCheckpoint()
+        app.perform {
+            try repo.deleteNodes(valid)
+        }
+    }
+
     func duplicate(_ id: RowID) {
         recordUndoCheckpoint()
         app.perform { _ = try repo.duplicate(id) }
@@ -510,11 +524,15 @@ final class DocumentStore {
         }
     }
 
-    /// Batch-creates cards for all parent chapters and note-bearing leaves under `rootNodeID` (or whole document).
-    func batchMakeCards(under rootNodeID: RowID? = nil) {
+    /// Batch-creates cards for all parent chapters and note-bearing leaves under `rootNodeID` (or explicit `nodeIDs`).
+    func batchMakeCards(under rootNodeID: RowID? = nil, nodeIDs: [RowID]? = nil) {
         recordUndoCheckpoint()
         app.perform {
-            let created = try repo.batchMakeCards(documentID: documentID, rootNodeID: rootNodeID ?? hoisted)
+            let created = try repo.batchMakeCards(
+                documentID: documentID,
+                rootNodeID: rootNodeID ?? hoisted,
+                nodeIDs: nodeIDs
+            )
             if created > 0 {
                 app.info("已智能批量生成 \(created) 张导图闪卡")
             } else {
@@ -627,6 +645,8 @@ final class DocumentStore {
     var mapStructure: MapStructure { document?.mapStructure ?? .balanced }
     var mapTheme: MapTheme { document?.mapTheme ?? .mist }
     var mapEdge: MapEdgeStyle { document?.mapEdge ?? .curve }
+    var mapUniformWidth: Bool { document?.mapUniformWidth ?? false }
+    var mapCompact: Bool { document?.mapCompact ?? false }
     var mapRelations: [MindMapRelation] { document?.mapRelations ?? [] }
     var mapGroups: [MindMapGroup] { document?.mapGroups ?? [] }
 
@@ -637,12 +657,23 @@ final class DocumentStore {
 
     func setMapTheme(_ theme: MapTheme) {
         recordUndoCheckpoint()
-        app.perform { try repo.setMapPresentation(documentID, theme: theme) }
+        let autoEdge: MapEdgeStyle? = ((theme.isUnderlineTemplate || theme.isCapsuleTemplate) && mapEdge == .curve) ? .elbow : nil
+        app.perform { try repo.setMapPresentation(documentID, theme: theme, edge: autoEdge) }
     }
 
     func setMapEdge(_ edge: MapEdgeStyle) {
         recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, edge: edge) }
+    }
+
+    func setMapUniformWidth(_ uniformWidth: Bool) {
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, uniformWidth: uniformWidth) }
+    }
+
+    func setMapCompact(_ compact: Bool) {
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, compact: compact) }
     }
 
     func upsertRelation(_ relation: MindMapRelation) {

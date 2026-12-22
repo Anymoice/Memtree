@@ -12,6 +12,7 @@ import WebKit
 struct RichAnkiCardContainer: View {
     let projection: CardProjection
     let revealed: Bool
+    var onDoubleTap: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var contentHeight: CGFloat = 180
 
@@ -29,7 +30,8 @@ struct RichAnkiCardContainer: View {
             bodyHTML: Self.upgradeSoundTokens(in: activeHTML),
             customCSS: projection.richCSS ?? "",
             isDarkMode: colorScheme == .dark,
-            dynamicHeight: $contentHeight
+            dynamicHeight: $contentHeight,
+            onDoubleTap: onDoubleTap
         )
         .frame(maxWidth: .infinity)
         .frame(height: max(120, contentHeight))
@@ -67,8 +69,10 @@ private struct RichAnkiCardWebView {
     let customCSS: String
     let isDarkMode: Bool
     @Binding var dynamicHeight: CGFloat
+    var onDoubleTap: (() -> Void)? = nil
 
     static let heightHandlerName = "memtreeHeight"
+    static let doubleTapHandlerName = "memtreeDoubleTap"
 
     func composeDocumentHTML() -> String {
         let nightClasses = isDarkMode ? "card nightMode night_mode" : "card"
@@ -199,11 +203,47 @@ private struct RichAnkiCardWebView {
                     window.webkit.messageHandlers.\(Self.heightHandlerName).postMessage(h);
                 }
             }
+            function isInteractiveTarget(el) {
+                if (!el || !el.closest) return false;
+                return !!el.closest('summary, details > summary, audio, video, a, button, input, .anki-hint-summary');
+            }
+            var lastDoubleSignal = 0;
+            function notifyDoubleTap(e) {
+                if (e && isInteractiveTarget(e.target)) return;
+                var now = Date.now();
+                if (now - lastDoubleSignal < 350) return;
+                lastDoubleSignal = now;
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(Self.doubleTapHandlerName)) {
+                    window.webkit.messageHandlers.\(Self.doubleTapHandlerName).postMessage(true);
+                }
+            }
             if (typeof ResizeObserver !== 'undefined') {
                 var ro = new ResizeObserver(function() { reportHeight(); });
                 var el = document.getElementById('ma-card-root');
                 if (el) ro.observe(el);
             }
+            document.addEventListener('dblclick', function(e) {
+                notifyDoubleTap(e);
+            }, false);
+            var lastTouchEnd = 0;
+            var lastTouchX = 0;
+            var lastTouchY = 0;
+            document.addEventListener('touchend', function(e) {
+                if (!e.changedTouches || e.changedTouches.length !== 1) return;
+                if (isInteractiveTarget(e.target)) return;
+                var t = e.changedTouches[0];
+                var now = Date.now();
+                var dt = now - lastTouchEnd;
+                var dist = Math.hypot(t.clientX - lastTouchX, t.clientY - lastTouchY);
+                if (dt > 30 && dt < 340 && dist < 36) {
+                    lastTouchEnd = 0;
+                    notifyDoubleTap(e);
+                } else {
+                    lastTouchEnd = now;
+                    lastTouchX = t.clientX;
+                    lastTouchY = t.clientY;
+                }
+            }, { passive: true });
             document.addEventListener('toggle', function() {
                 reportHeight();
                 setTimeout(reportHeight, 60);
@@ -255,6 +295,10 @@ private struct RichAnkiCardWebView {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == RichAnkiCardWebView.doubleTapHandlerName {
+                parent.onDoubleTap?()
+                return
+            }
             guard message.name == RichAnkiCardWebView.heightHandlerName else { return }
             let rawHeight: CGFloat?
             if let num = message.body as? NSNumber {
@@ -295,6 +339,7 @@ private struct RichAnkiCardWebView {
     static func makeConfiguredWebView(coordinator: Coordinator) -> WKWebView {
         let contentController = WKUserContentController()
         contentController.add(WeakScriptHandler(target: coordinator), name: heightHandlerName)
+        contentController.add(WeakScriptHandler(target: coordinator), name: doubleTapHandlerName)
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
         #if os(iOS)

@@ -9,6 +9,7 @@ struct CardsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var filter = BrowserFilter()
     @State private var rows: [BrowserRow] = []
+    @State private var displayLimit = 100
     @State private var summary = BrowserSummary()
     @State private var tags: [TagCount] = []
     @State private var isSelecting = false
@@ -52,6 +53,9 @@ struct CardsView: View {
         .animation(.spring(duration: 0.22), value: selection.isEmpty)
         .nativeSelectionFeedback(trigger: filter.grade, enabled: app.preferences.enableHaptics)
         .nativeSelectionFeedback(trigger: filter.state, enabled: app.preferences.enableHaptics)
+        .onChange(of: filter) { _, _ in
+            displayLimit = 100
+        }
         .sheet(isPresented: $showCardSettings) {
             CardsSettingsSheet()
                 .environment(app)
@@ -548,7 +552,8 @@ struct CardsView: View {
             if rows.isEmpty {
                 emptyState
             } else {
-                ForEach(rows) { row in
+                let visibleRows = rows.prefix(displayLimit)
+                ForEach(visibleRows) { row in
                     CardBrowserRowView(
                         row: row,
                         isSelecting: isSelecting,
@@ -586,6 +591,25 @@ struct CardsView: View {
                             confirmReset = true
                         }
                     )
+                }
+
+                if rows.count > displayLimit {
+                    Button {
+                        displayLimit += 120
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("继续下滑加载更多（已显示 \(min(displayLimit, rows.count)) / \(rows.count) 张）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                    .onAppear {
+                        displayLimit += 120
+                    }
                 }
             }
         } header: {
@@ -927,13 +951,23 @@ private struct CardBrowserRowView: View {
     let onToggleSuspend: () -> Void
     let onReset: () -> Void
 
+    private static func fastRelativeDueLabel(_ dueAt: Date) -> String {
+        let delta = dueAt.timeIntervalSinceNow
+        if delta <= 60 { return "已到期" }
+        let minutes = Int((delta / 60).rounded())
+        if minutes < 60 { return "\(minutes)分钟后" }
+        let hours = Int((delta / 3600).rounded())
+        if hours < 24 { return "\(hours)小时后" }
+        let days = Int((delta / 86_400).rounded())
+        if days < 365 { return "\(days)天后" }
+        return "\(max(1, days / 365))年后"
+    }
+
     var body: some View {
         let card = row.card
         let grade = card.effectiveGrade
-        let trimmedNote = row.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let plainTitle = MathAndMediaFormatter.formatInlineMath(
-            MathAndMediaFormatter.stripImageMarkdown(ClozeRenderer.plainText(row.content))
-        )
+        let plainTitle = row.displayTitle
+        let plainNote = row.displayNote
 
         HStack(alignment: .center, spacing: 10) {
             if isSelecting {
@@ -953,14 +987,27 @@ private struct CardBrowserRowView: View {
             }
 
             Button(action: isSelecting ? onToggleSelect : onOpenInMap) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(plainTitle.isEmpty ? "（图片或空白节点）" : plainTitle)
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
 
-                    if !trimmedNote.isEmpty {
-                        NoteCalloutBox(note: trimmedNote, compact: true)
+                    if !plainNote.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                                .fill(Color.orange.opacity(0.85))
+                                .frame(width: 2.5, height: 14)
+                                .padding(.top, 1.5)
+                            Text(plainNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
 
                     HStack(spacing: 6) {
@@ -975,7 +1022,7 @@ private struct CardBrowserRowView: View {
                         } else if card.isSuspended {
                             Text("已暂停")
                         } else if card.state != .new {
-                            Text(card.dueAt.formatted(.relative(presentation: .named)))
+                            Text(Self.fastRelativeDueLabel(card.dueAt))
                         } else {
                             Text("新卡")
                         }
@@ -1051,7 +1098,7 @@ private struct CardBrowserRowView: View {
             .tint(.orange)
         }
         .contextMenu {
-            let isDeck = app.document(row.card.documentID)?.isCardDeck == true
+            let isDeck = row.isCardDeck
             Button(action: onOpenInMap) {
                 Label(
                     isDeck ? "在导入牌组中查看" : "在思维导图中定位",

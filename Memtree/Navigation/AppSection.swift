@@ -3,7 +3,7 @@ import SwiftUI
 /// Four top-level tabs of Memtree, in fixed user-facing order across macOS & iOS:
 /// 1. 文件 (mind maps, imported Anki decks & custom-coloured folders)
 /// 2. 卡片 (merged daily review + card browser)
-/// 3. 学习统计 (reviews, FSRS retention & paste-filtered edited characters)
+/// 3. 统计 (reviews, FSRS retention & paste-filtered edited characters)
 /// 4. 设置
 enum AppSection: String, Hashable, Identifiable, CaseIterable {
     case mindMap
@@ -17,7 +17,7 @@ enum AppSection: String, Hashable, Identifiable, CaseIterable {
         switch self {
         case .mindMap: "文件"
         case .cards: "卡片"
-        case .statistics: "学习统计"
+        case .statistics: "统计"
         case .settings: "设置"
         }
     }
@@ -26,7 +26,7 @@ enum AppSection: String, Hashable, Identifiable, CaseIterable {
         switch self {
         case .mindMap: "文件"
         case .cards: "卡片"
-        case .statistics: "学习统计"
+        case .statistics: "统计"
         case .settings: "设置"
         }
     }

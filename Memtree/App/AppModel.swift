@@ -26,14 +26,18 @@ final class AppModel {
     }
 
     private(set) var launchState: LaunchState = .launching
-    /// Active top-level tab (1: 思维导图, 2: 卡片, 3: 学习统计, 4: 设置).
+    /// Active top-level tab (1: 文件, 2: 卡片, 3: 统计, 4: 设置).
     var tab: AppSection = .mindMap
-    /// Selected document inside the 思维导图 workspace.
+    /// Selected document inside the 文件 workspace.
     var selectedDocumentID: RowID?
     /// Incremented on explicit `open(_:)` calls so compact NavigationStack pushes reliably.
     var openDocumentToken = UUID()
 
     private(set) var library = LibrarySnapshot()
+    /// Home page `待办` tasks persisted in `app_settings` (and synced via SyncSnapshot).
+    private(set) var homeTodos: [HomeTodoItem] = []
+    /// Home page customizable countdown goal persisted in `app_settings`.
+    private(set) var countdownGoal: HomeCountdownGoal?
     /// Currently running review session (presented full screen on iOS / sheet on macOS).
     var session: ReviewSession?
     /// Global, user-visible error / info banner.
@@ -135,6 +139,14 @@ final class AppModel {
         guard database != nil else { return }
         scheduler = FSRSScheduler(parameters: settings.fsrsParameters())
         studyDay = StudyDay(rolloverHour: settings.rolloverHour())
+        homeTodos = settings.homeTodos()
+        countdownGoal = settings.countdownGoal()
+    }
+
+    private struct ObservedAppPayload: Sendable, Equatable {
+        var library: LibrarySnapshot
+        var todos: [HomeTodoItem]
+        var countdown: HomeCountdownGoal?
     }
 
     private func startObserving(_ db: AppDatabase) {
@@ -142,21 +154,40 @@ final class AppModel {
         let day = studyDay
         observationTask = Task { [weak self] in
             let stream = db.observe { db in
-                LibrarySnapshot(
-                    folders: try OutlineRepository.allFolders(db),
-                    documents: try OutlineRepository.allDocuments(db),
-                    counts: try ReviewRepository.deckCounts(db, now: .now, studyDay: day)
+                ObservedAppPayload(
+                    library: LibrarySnapshot(
+                        folders: try OutlineRepository.allFolders(db),
+                        documents: try OutlineRepository.allDocuments(db),
+                        counts: try ReviewRepository.deckCounts(db, now: .now, studyDay: day)
+                    ),
+                    todos: try SettingsRepository.value(db, [HomeTodoItem].self, for: .homeTodoItems) ?? [],
+                    countdown: try SettingsRepository.value(db, HomeCountdownGoal.self, for: .homeCountdownGoal)
                 )
             }
             do {
-                for try await snapshot in stream {
+                for try await payload in stream {
                     guard let self else { return }
+                    if payload.todos != self.homeTodos {
+                        self.homeTodos = payload.todos
+                    }
+                    if payload.countdown != self.countdownGoal {
+                        self.countdownGoal = payload.countdown
+                    }
+                    let snapshot = payload.library
                     if snapshot != self.library {
                         let docsChanged = snapshot.documents != self.library.documents
-                        self.library = snapshot
-                        if let sel = self.selectedDocumentID, !snapshot.documents.contains(where: { $0.id == sel }) {
+                        let liveDocIDs = Set(snapshot.documents.compactMap(\.id))
+                        for (docID, store) in self.documentStores where !liveDocIDs.contains(docID) {
+                            store.stop()
+                            self.documentStores.removeValue(forKey: docID)
+                        }
+                        if let sel = self.selectedDocumentID, !liveDocIDs.contains(sel) {
                             self.selectedDocumentID = nil
                         }
+                        if let rev = self.pendingReveal, !liveDocIDs.contains(rev.documentID) {
+                            self.pendingReveal = nil
+                        }
+                        self.library = snapshot
                         self.reminders.reschedule(dueCount: self.totalDue)
                         if docsChanged {
                             SpotlightIndexer.reindex(database: db, enabled: self.preferences.enableSpotlightIndexing)
@@ -190,6 +221,183 @@ final class AppModel {
         let s = DocumentStore(app: self, documentID: documentID)
         documentStores[documentID] = s
         return s
+    }
+
+    /// Whether a cached `DocumentStore` is currently retained for `documentID`.
+    func hasLoadedStore(for documentID: RowID) -> Bool {
+        documentStores[documentID] != nil
+    }
+
+    // MARK: Home Todo & Custom Countdown Actions
+
+    func addHomeTodo(_ rawTitle: String) {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, database != nil else { return }
+        var next = homeTodos
+        next.insert(HomeTodoItem(title: trimmed), at: 0)
+        homeTodos = next
+        perform { try settings.setHomeTodos(next) }
+    }
+
+    func toggleHomeTodo(_ id: UUID) {
+        guard database != nil, let idx = homeTodos.firstIndex(where: { $0.id == id }) else { return }
+        var next = homeTodos
+        next[idx].isCompleted.toggle()
+        homeTodos = next
+        perform { try settings.setHomeTodos(next) }
+    }
+
+    func deleteHomeTodo(_ id: UUID) {
+        guard database != nil else { return }
+        var next = homeTodos
+        next.removeAll { $0.id == id }
+        homeTodos = next
+        perform { try settings.setHomeTodos(next) }
+    }
+
+    func clearCompletedHomeTodos() {
+        guard database != nil else { return }
+        let next = homeTodos.filter { !$0.isCompleted }
+        homeTodos = next
+        perform { try settings.setHomeTodos(next) }
+    }
+
+    func saveCountdownGoal(_ goal: HomeCountdownGoal?) {
+        guard database != nil else { return }
+        let cleaned: HomeCountdownGoal?
+        if var g = goal {
+            g.title = g.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if g.title.isEmpty { g.title = "目标日" }
+            cleaned = g
+        } else {
+            cleaned = nil
+        }
+        countdownGoal = cleaned
+        perform { try settings.setCountdownGoal(cleaned) }
+    }
+
+    // MARK: Safe Folder & Document Deletion
+
+    /// Recursively collects `folderID` and all nested sub-folder IDs (consulting both memory and SQLite).
+    func recursiveFolderIDs(inFolder folderID: RowID) -> Set<RowID> {
+        var allFolders = library.folders
+        if let db = database,
+           let dbFolders = try? db.reader.read({ try OutlineRepository.allFolders($0) }),
+           dbFolders.count >= allFolders.count {
+            allFolders = dbFolders
+        }
+        var folderIDs: Set<RowID> = [folderID]
+        var changed = true
+        while changed {
+            changed = false
+            for f in allFolders {
+                if let pid = f.parentID, let fid = f.id, folderIDs.contains(pid), !folderIDs.contains(fid) {
+                    folderIDs.insert(fid)
+                    changed = true
+                }
+            }
+        }
+        return folderIDs
+    }
+
+    /// Recursively collects all document IDs living inside `folderID` and any nested sub-folders.
+    func recursiveDocumentIDs(inFolder folderID: RowID) -> Set<RowID> {
+        let folderIDs = recursiveFolderIDs(inFolder: folderID)
+        var allDocs = library.documents
+        if let db = database,
+           let dbDocs = try? db.reader.read({ try OutlineRepository.allDocuments($0) }),
+           dbDocs.count >= allDocs.count {
+            allDocs = dbDocs
+        }
+        return Set(
+            allDocs.compactMap { doc in
+                guard let fid = doc.folderID, folderIDs.contains(fid), let did = doc.id else { return nil }
+                return did
+            }
+        )
+    }
+
+    /// Evicts active document stores, clears selection/reveal references, updates the in-memory snapshot
+    /// without list-diff animation conflicts, and deletes the folder from SQLite.
+    func deleteFolderNow(_ folderID: RowID) throws {
+        let folderIDs = recursiveFolderIDs(inFolder: folderID)
+        let affectedDocIDs = recursiveDocumentIDs(inFolder: folderID)
+
+        for docID in affectedDocIDs {
+            documentStores[docID]?.stop()
+            documentStores.removeValue(forKey: docID)
+        }
+        if let sel = selectedDocumentID, affectedDocIDs.contains(sel) {
+            selectedDocumentID = nil
+        }
+        if let rev = pendingReveal, affectedDocIDs.contains(rev.documentID) {
+            pendingReveal = nil
+        }
+
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            library.folders.removeAll { f in
+                guard let fid = f.id else { return false }
+                return folderIDs.contains(fid)
+            }
+            library.documents.removeAll { d in
+                guard let did = d.id else { return false }
+                return affectedDocIDs.contains(did)
+            }
+            for docID in affectedDocIDs {
+                library.counts.removeValue(forKey: docID)
+            }
+        }
+
+        try outline.deleteFolder(folderID)
+    }
+
+    /// Evicts active store, clears selection/reveal references, and deletes a document from SQLite.
+    func deleteDocumentNow(_ documentID: RowID) throws {
+        documentStores[documentID]?.stop()
+        documentStores.removeValue(forKey: documentID)
+        if selectedDocumentID == documentID {
+            selectedDocumentID = nil
+        }
+        if pendingReveal?.documentID == documentID {
+            pendingReveal = nil
+        }
+
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            library.documents.removeAll { $0.id == documentID }
+            library.counts.removeValue(forKey: documentID)
+        }
+
+        try outline.deleteDocument(documentID)
+    }
+
+    /// UI-safe folder deletion invoked from confirmation dialogs / swipe actions:
+    /// lets UIKit/AppKit finish dismissing the sheet/menu cell before mutating `List` sections.
+    func deleteFolderSafely(_ folderID: RowID) {
+        let affectedDocIDs = recursiveDocumentIDs(inFolder: folderID)
+        if let sel = selectedDocumentID, affectedDocIDs.contains(sel) {
+            selectedDocumentID = nil
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard let self else { return }
+            self.perform { try self.deleteFolderNow(folderID) }
+        }
+    }
+
+    /// UI-safe document deletion invoked from confirmation dialogs / swipe actions.
+    func deleteDocumentSafely(_ documentID: RowID) {
+        if selectedDocumentID == documentID {
+            selectedDocumentID = nil
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard let self else { return }
+            self.perform { try self.deleteDocumentNow(documentID) }
+        }
     }
 
     // MARK: Derived
@@ -232,27 +440,6 @@ final class AppModel {
         documents(in: nil)
     }
 
-    /// Recursively collects all document IDs living inside `folderID` and any nested sub-folders.
-    func recursiveDocumentIDs(inFolder folderID: RowID) -> Set<RowID> {
-        var folderIDs: Set<RowID> = [folderID]
-        var changed = true
-        while changed {
-            changed = false
-            for f in library.folders {
-                if let pid = f.parentID, let fid = f.id, folderIDs.contains(pid), !folderIDs.contains(fid) {
-                    folderIDs.insert(fid)
-                    changed = true
-                }
-            }
-        }
-        return Set(
-            library.documents.compactMap { doc in
-                guard let fid = doc.folderID, folderIDs.contains(fid), let did = doc.id else { return nil }
-                return did
-            }
-        )
-    }
-
     /// Aggregated `DeckCounts` across all documents inside `folderID` (including sub-folders).
     func aggregatedCounts(inFolder folderID: RowID) -> DeckCounts {
         let docIDs = recursiveDocumentIDs(inFolder: folderID)
@@ -282,7 +469,7 @@ final class AppModel {
         banner = Banner(message: message, isError: false)
     }
 
-    /// Native Apple pull-to-refresh action for `文件`, `卡片`, and `学习统计`:
+    /// Native Apple pull-to-refresh action for `文件`, `卡片`, and `统计`:
     /// synchronizes with Baidu Netdisk (and iCloud if enabled) and refreshes due counts.
     func pullToRefreshSync() async {
         guard let db = database else { return }
@@ -358,7 +545,9 @@ final class AppModel {
                 mapTheme: preferences.defaultMapTheme,
                 mapEdge: preferences.defaultMapEdge
             )
-            open(doc.id!)
+            if let docID = doc.id {
+                open(docID)
+            }
             return doc
         } catch {
             show(error)

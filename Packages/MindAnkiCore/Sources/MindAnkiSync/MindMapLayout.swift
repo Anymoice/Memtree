@@ -27,22 +27,30 @@ public enum MindMapLayout {
         public var structure: MapStructure
         /// Indentation step of the `.tree` structure.
         public var treeIndent: CGFloat
+        /// When `true`, sibling nodes under the same parent share equal horizontal width.
+        public var uniformSiblingWidth: Bool
+        /// When `true`, tightens horizontal, vertical, and tree-indentation spacing.
+        public var compact: Bool
 
         public init(
             horizontalGap: CGFloat = 60,
             verticalGap: CGFloat = 16,
             structure: MapStructure = .right,
-            treeIndent: CGFloat = 34
+            treeIndent: CGFloat = 34,
+            uniformSiblingWidth: Bool = false,
+            compact: Bool = false
         ) {
-            self.horizontalGap = horizontalGap
-            self.verticalGap = verticalGap
+            self.horizontalGap = compact ? min(horizontalGap, 34) : horizontalGap
+            self.verticalGap = compact ? min(verticalGap, 6) : verticalGap
             self.structure = structure
-            self.treeIndent = treeIndent
+            self.treeIndent = compact ? min(treeIndent, 22) : treeIndent
+            self.uniformSiblingWidth = uniformSiblingWidth
+            self.compact = compact
         }
 
         /// Gaps for the vertical (organisation chart) structure.
-        var downLevelGap: CGFloat { max(44, verticalGap * 2.8) }
-        var downSiblingGap: CGFloat { max(18, verticalGap + 4) }
+        var downLevelGap: CGFloat { compact ? 28 : max(44, verticalGap * 2.8) }
+        var downSiblingGap: CGFloat { compact ? 10 : max(18, verticalGap + 4) }
     }
 
     /// Node key: `nil` = the (virtual) root, e.g. the document title.
@@ -112,6 +120,12 @@ public enum MindMapLayout {
                 for (k, kid) in kids.enumerated() {
                     childIdx.append(build(kid, depth: depth + 1, branch: depth == 0 ? k : branch))
                 }
+                if config.uniformSiblingWidth && childIdx.count > 1 && !(config.structure == .balanced && depth == 0) {
+                    let maxW = childIdx.map { items[$0].size.width }.max() ?? 0
+                    for ci in childIdx {
+                        items[ci].size.width = maxW
+                    }
+                }
                 items[index].children = childIdx
             }
             return index
@@ -134,6 +148,16 @@ public enum MindMapLayout {
         case .balanced:
             engine.placeRoot(rootIndex, direction: .right)
             let (right, left) = engine.split(rootKids)
+            if config.uniformSiblingWidth {
+                if right.count > 1 {
+                    let maxRightW = right.map { engine.items[$0].size.width }.max() ?? 0
+                    for ci in right { engine.items[ci].size.width = maxRightW }
+                }
+                if left.count > 1 {
+                    let maxLeftW = left.map { engine.items[$0].size.width }.max() ?? 0
+                    for ci in left { engine.items[ci].size.width = maxLeftW }
+                }
+            }
             engine.layoutSide(rootIndex, kids: right, direction: .right)
             engine.layoutSide(rootIndex, kids: left, direction: .left)
         case .tree:

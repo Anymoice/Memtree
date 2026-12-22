@@ -87,34 +87,59 @@ public enum NodeNumbering: String, Codable, Sendable, CaseIterable, Hashable {
     }
 }
 
-/// XMind-style icon / marker attached to a node (schema v5).
+/// XMind-style icon / color dot / priority / progress / sticker attached to a node (schema v5 / v8).
 public enum NodeMarker: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
-    // Priority (exclusive group)
-    case p1, p2, p3, p4, p5
-    // Task progress (exclusive group)
-    case prog0, prog25, prog50, prog75, prog100
-    // Symbols & flags (combinable)
-    case star, fire, heart, idea, question, warning, flagRed, flagBlue, pin, book
+    // 7-colour hue dots matching reference palette (exclusive group: 7)
+    case dotRed, dotOrange, dotYellow, dotGreen, dotBlue, dotPurple, dotGray
+    // Priority 1–7 in matching 7-colour palette (exclusive group: 7)
+    case p1, p2, p3, p4, p5, p6, p7
+    // Task progress & status (exclusive group: 7)
+    case prog0, prog25, prog50, prog75, prog100, progPause, progCancel
+    // 7-colour flags & 20 rich study/logic symbols (combinable: 27)
+    case flagRed, flagOrange, flagYellow, flagGreen, flagBlue, flagPurple, flagGray
+    case star, fire, heart, idea, question, warning, pin, book
+    case bolt, tag, bell, clock, target, crown, key, link, thumbsUp, brain, bookmark, formula
+    // Illustrated colorful stickers (combinable: 16)
+    case stickerTrophy, stickerRocket, stickerTarget, stickerBulb
+    case stickerMedal, stickerFire, stickerSparkles, stickerBook
+    case stickerPencil, stickerMagnifier, stickerPuzzle, stickerCompass
+    case stickerAlarm, stickerClover, stickerGem, stickerCheck
 
     public var id: String { rawValue }
 
     public enum Category: String, Sendable, CaseIterable {
+        case colorDot
         case priority
         case progress
         case symbol
+        case sticker
     }
 
     public var category: Category {
         switch self {
-        case .p1, .p2, .p3, .p4, .p5: .priority
-        case .prog0, .prog25, .prog50, .prog75, .prog100: .progress
-        default: .symbol
+        case .dotRed, .dotOrange, .dotYellow, .dotGreen, .dotBlue, .dotPurple, .dotGray:
+            .colorDot
+        case .p1, .p2, .p3, .p4, .p5, .p6, .p7:
+            .priority
+        case .prog0, .prog25, .prog50, .prog75, .prog100, .progPause, .progCancel:
+            .progress
+        case .stickerTrophy, .stickerRocket, .stickerTarget, .stickerBulb,
+             .stickerMedal, .stickerFire, .stickerSparkles, .stickerBook,
+             .stickerPencil, .stickerMagnifier, .stickerPuzzle, .stickerCompass,
+             .stickerAlarm, .stickerClover, .stickerGem, .stickerCheck:
+            .sticker
+        default:
+            .symbol
         }
     }
 
-    /// Priority and progress markers replace other markers in the same category.
+    public static func markers(in category: Category) -> [NodeMarker] {
+        allCases.filter { $0.category == category }
+    }
+
+    /// Colour-dot, priority, and progress markers replace other markers in the same category.
     public var isExclusiveInCategory: Bool {
-        category == .priority || category == .progress
+        category == .colorDot || category == .priority || category == .progress
     }
 
     public static func parse(_ csv: String) -> [NodeMarker] {
@@ -138,11 +163,16 @@ public enum NodeMarker: String, Codable, Sendable, CaseIterable, Hashable, Ident
         if marker.isExclusiveInCategory {
             result.removeAll { $0.category == marker.category }
         }
-        // Keep priority & progress ahead of general symbols for clean visual order.
         result.append(marker)
         return result.sorted { a, b in
             let rank: (Category) -> Int = {
-                switch $0 { case .priority: 0; case .progress: 1; case .symbol: 2 }
+                switch $0 {
+                case .colorDot: 0
+                case .priority: 1
+                case .progress: 2
+                case .symbol: 3
+                case .sticker: 4
+                }
             }
             if rank(a.category) != rank(b.category) { return rank(a.category) < rank(b.category) }
             return false
@@ -181,9 +211,9 @@ public enum MapEdgeStyle: String, Codable, Sendable, CaseIterable, Hashable {
     case tapered
 }
 
-/// Built-in colour themes for the mind map (fresh light & coordinated dark palettes).
+/// Built-in templates & colour themes for the mind map (`underline` & `capsule` classic templates + fresh & dark palettes).
 public enum MapTheme: String, Codable, Sendable, CaseIterable, Hashable {
-    case ocean, mint, mist, meadow, lemon, lavender, sakura, amber, ink, dusk
+    case underline, capsule, ocean, mint, mist, meadow, lemon, lavender, sakura, amber, ink, dusk
 }
 
 /// Cross-branch curved arrow reference between any two nodes (XMind Relationship).
@@ -551,3 +581,46 @@ public enum EditCharacterCounter {
         return meaningful
     }
 }
+
+// MARK: - Home Page Todo & Countdown Models
+
+/// A daily checkable task item displayed on the Files home page `待办` card.
+public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
+    public var id: UUID
+    public var title: String
+    public var isCompleted: Bool
+    public var createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        isCompleted: Bool = false,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.title = title
+        self.isCompleted = isCompleted
+        self.createdAt = createdAt
+    }
+}
+
+/// Customizable target event countdown displayed on the Files home page `待办` card.
+public struct HomeCountdownGoal: Sendable, Hashable, Codable {
+    public var title: String
+    public var targetDate: Date
+    public var isEnabled: Bool
+
+    public init(title: String, targetDate: Date, isEnabled: Bool = true) {
+        self.title = title
+        self.targetDate = targetDate
+        self.isEnabled = isEnabled
+    }
+
+    /// Remaining calendar days from `now` to `targetDate` (0 when today, negative when past).
+    public func remainingDays(from now: Date = .now, calendar: Calendar = .current) -> Int {
+        let start = calendar.startOfDay(for: now)
+        let end = calendar.startOfDay(for: targetDate)
+        return calendar.dateComponents([.day], from: start, to: end).day ?? 0
+    }
+}
+
