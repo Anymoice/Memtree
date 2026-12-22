@@ -465,7 +465,7 @@ private struct AboutAndUpdateSection: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("Memtree")
                             .font(.headline.weight(.bold))
-                        Text(updater.currentVersion)
+                        Text(updater.currentVersion.description)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                     }

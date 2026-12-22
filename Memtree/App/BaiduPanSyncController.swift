@@ -674,12 +674,12 @@ final class BaiduPanSyncController {
     nonisolated private static func formURLEncoded(_ pairs: [(String, String)]) -> Data? {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
-        let encoded = pairs.map { k, v in
+        let parts: [String] = pairs.map { k, v -> String in
             let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
             let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
             return "\(ek)=\(ev)"
-        }.joined(separator: "&")
-        return encoded.data(using: .utf8)
+        }
+        return Data(parts.joined(separator: "&").utf8)
     }
 
     nonisolated private static func describe(_ error: any Error) -> String {
