@@ -91,6 +91,11 @@ final class AppPreferences {
         didSet { defaults.set(enableSpotlightIndexing, forKey: Keys.enableSpotlightIndexing) }
     }
 
+    /// Controls whether scrolling upward on iOS collapses/minimizes the bottom Liquid Glass tab bar.
+    var collapseTabBarOnScroll: Bool {
+        didSet { defaults.set(collapseTabBarOnScroll, forKey: Keys.collapseTabBarOnScroll) }
+    }
+
     private var customFlagNames: [Int: String] {
         didSet {
             let dict = Dictionary(uniqueKeysWithValues: customFlagNames.map { ("\($0.key)", $0.value) })
@@ -111,6 +116,7 @@ final class AppPreferences {
         static let progressiveBranchReveal = "review.progressiveBranchReveal"
         static let autoSpeakOnReveal = "review.autoSpeakOnReveal"
         static let enableSpotlightIndexing = "system.enableSpotlightIndexing"
+        static let collapseTabBarOnScroll = "ui.collapseTabBarOnScroll"
         static let flagNames = "cards.flagNames"
     }
 
@@ -130,6 +136,7 @@ final class AppPreferences {
         progressiveBranchReveal = (defaults.object(forKey: Keys.progressiveBranchReveal) as? Bool) ?? true
         autoSpeakOnReveal = (defaults.object(forKey: Keys.autoSpeakOnReveal) as? Bool) ?? false
         enableSpotlightIndexing = (defaults.object(forKey: Keys.enableSpotlightIndexing) as? Bool) ?? true
+        collapseTabBarOnScroll = (defaults.object(forKey: Keys.collapseTabBarOnScroll) as? Bool) ?? true
         if let raw = defaults.dictionary(forKey: Keys.flagNames) as? [String: String] {
             var parsed: [Int: String] = [:]
             for (k, v) in raw {

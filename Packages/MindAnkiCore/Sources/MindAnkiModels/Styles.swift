@@ -21,9 +21,9 @@ public enum NodeColor: String, Codable, Sendable, CaseIterable, Hashable {
     case red, orange, yellow, green, teal, blue, purple, gray
 }
 
-/// Heading level of a node: 0 = body text, 1…3 = H1…H3.
+/// Heading level of a node: 0 = body text (`T`), 1…4 = `H1`…`H4`.
 public enum NodeHeading {
-    public static let range = 0...3
+    public static let range = 0...4
     public static func clamp(_ level: Int) -> Int { min(max(level, range.lowerBound), range.upperBound) }
 }
 

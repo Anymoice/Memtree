@@ -76,6 +76,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v6_folder_color_and_writing_stats") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV6"))
         }
+        // External card-only decks, rich Anki HTML/CSS templates, and H4 headings.
+        migrator.registerMigration("v7_card_decks_and_rich_html") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV7"))
+        }
         return migrator
     }
 }

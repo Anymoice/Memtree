@@ -238,8 +238,11 @@ struct FolderContents: View {
         }
         ForEach(app.documents(in: parentID)) { doc in
             NavigationLink(value: doc.id!) {
-                Label(doc.title, systemImage: "point.3.connected.trianglepath.dotted")
-                    .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
+                Label(
+                    doc.title,
+                    systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+                )
+                .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
             }
             .contextMenu {
                 DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
@@ -460,6 +463,9 @@ struct LibraryView: View {
         #else
         .listStyle(.inset)
         #endif
+        .refreshable {
+            await app.pullToRefreshSync()
+        }
         .navigationTitle(folderTitle ?? "文件")
         .searchable(text: $query, prompt: "搜索文件节点或 #标签")
         .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
@@ -480,6 +486,12 @@ struct LibraryView: View {
                 }
             }
             Divider()
+            Button {
+                Task { await app.pullToRefreshSync() }
+            } label: {
+                Label("与百度网盘同步", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(app.baiduPan.status.isBusy)
             Button {
                 app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
             } label: {
@@ -544,21 +556,31 @@ struct LibraryView: View {
     @ViewBuilder
     private func documentRow(_ doc: Document) -> some View {
         let c = app.library.counts[doc.id!] ?? DeckCounts()
+        let iconTint: Color = doc.isCardDeck ? .indigo : doc.mapTheme.palette.rootFill
+        let iconName = doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+        let subtitle: String = if doc.isCardDeck {
+            "导入牌组 · \(c.total) 张卡片"
+        } else if c.total > 0 {
+            "\(c.total) 张卡片 · \(doc.mapTheme.title)"
+        } else {
+            "\(doc.mapStructure.title) · \(doc.mapTheme.title)"
+        }
+
         let rowContent = HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(doc.mapTheme.palette.rootFill.opacity(0.14))
+                    .fill(iconTint.opacity(0.14))
                     .frame(width: 32, height: 32)
-                Image(systemName: "point.3.connected.trianglepath.dotted")
+                Image(systemName: iconName)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(doc.mapTheme.palette.rootFill)
+                    .foregroundStyle(iconTint)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(doc.title)
                     .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(c.total > 0 ? "\(c.total) 张卡片 · \(doc.mapTheme.title)" : "\(doc.mapStructure.title) · \(doc.mapTheme.title)")
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

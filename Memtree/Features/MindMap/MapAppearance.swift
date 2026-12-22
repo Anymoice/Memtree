@@ -60,19 +60,31 @@ extension NodeColor {
 extension NodeHeading {
     static func title(_ level: Int) -> String {
         switch level {
-        case 1: "大标题"
-        case 2: "中标题"
-        case 3: "小标题"
-        default: "正文"
+        case 1: "一级标题 H1"
+        case 2: "二级标题 H2"
+        case 3: "三级标题 H3"
+        case 4: "四级标题 H4"
+        default: "正文 T"
+        }
+    }
+
+    static func shortLabel(_ level: Int) -> String {
+        switch level {
+        case 1: "H1"
+        case 2: "H2"
+        case 3: "H3"
+        case 4: "H4"
+        default: "T"
         }
     }
 
     /// Extra point size added to the base font.
     static func sizeBoost(_ level: Int) -> CGFloat {
         switch level {
-        case 1: 5
-        case 2: 3
-        case 3: 1.5
+        case 1: 7
+        case 2: 4.5
+        case 3: 2.5
+        case 4: 1.0
         default: 0
         }
     }

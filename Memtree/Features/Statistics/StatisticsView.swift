@@ -66,6 +66,10 @@ struct StatisticsView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.groupedBackground)
+        .refreshable {
+            await app.pullToRefreshSync()
+            load()
+        }
         .navigationTitle("学习统计")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

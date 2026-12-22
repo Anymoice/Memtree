@@ -189,19 +189,38 @@ extension View {
     }
 }
 
-/// Native `Label` with monochrome SF Symbol icon used in Apple grouped `Form` / `List` settings rows.
+/// ChatGPT-inspired sleek Settings row label with uniform `22×22` monochrome icon box and crisp vertical alignment.
 struct SettingsRowLabel: View {
     let title: String
     let systemImage: String
+    var subtitle: String? = nil
+    var tint: Color = .primary
 
     var body: some View {
-        Label {
-            Text(title)
-                .foregroundStyle(.primary)
-        } icon: {
+        HStack(alignment: .center, spacing: 14) {
             Image(systemName: systemImage)
-                .foregroundStyle(.primary)
+                .font(.system(size: 16.5, weight: .regular))
+                .imageScale(.medium)
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 22, alignment: .center)
+
+            if let subtitle, !subtitle.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(tint)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(tint)
+            }
         }
+        .padding(.vertical, 1)
     }
 }
 

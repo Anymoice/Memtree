@@ -113,4 +113,43 @@ public enum ClozeRenderer {
     public static func plainText(_ source: String, activeIndex: Int? = nil, side: Side = .back) -> String {
         runs(for: source, activeIndex: activeIndex ?? -1, side: side).map(\.text).joined()
     }
+
+    /// Expands `{{cN::answer::hint}}` markers inside rich Anki HTML while preserving surrounding and inner HTML tags.
+    public static func renderHTML(in html: String, activeIndex: Int, side: Side) -> String {
+        guard html.contains("{{c") else { return html }
+        var out = ""
+        for segment in ClozeParser.parse(html) {
+            switch segment {
+            case let .text(t):
+                out += t
+            case let .cloze(c) where c.index == activeIndex:
+                switch side {
+                case .front:
+                    let hintText = (c.hint?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    let label = hintText.map { "[\(escapeHTML($0))]" } ?? "[...]"
+                    out += "<span class=\"cloze cloze-blank\">\(label)</span>"
+                case .back:
+                    out += "<span class=\"cloze cloze-revealed\">\(c.answer)</span>"
+                }
+            case let .cloze(c):
+                out += c.answer
+            }
+        }
+        return out
+    }
+
+    private static func escapeHTML(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for ch in s {
+            switch ch {
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            default: out.append(ch)
+            }
+        }
+        return out
+    }
 }

@@ -222,6 +222,45 @@ struct SettingsHelperTests {
             "https://openapi.baidu.com/oauth/2.0/login_success?code=9f8e7d6c5b"
         )
         #expect(parsedCode.code == "9f8e7d6c5b")
+
+        // Multi-line copied browser text containing an embedded OAuth redirect URL
+        let embeddedURL = BaiduPanSyncController.parseInput(
+            "授权成功！请复制以下链接：\nhttps://openapi.baidu.com/oauth/2.0/login_success#expires_in=2592000&access_token=121.embedded.token99\n返回应用粘贴"
+        )
+        #expect(embeddedURL.accessToken == "121.embedded.token99")
+
+        // Multi-line labeled authorization code paste
+        let bareToken = BaiduPanSyncController.extractBareCredentialToken(
+            from: "百度网盘授权码：\n  a9f8e7d6c5b4a3210fed  \n请勿泄露给他人"
+        )
+        #expect(bareToken == "a9f8e7d6c5b4a3210fed")
+
+        // Tab-bar scroll-collapse preference persistence
+        let prefs = AppPreferences(defaults: defaults)
+        #expect(prefs.collapseTabBarOnScroll == true)
+        prefs.collapseTabBarOnScroll = false
+        #expect(AppPreferences(defaults: defaults).collapseTabBarOnScroll == false)
+    }
+
+    @Test @MainActor
+    func appModelFolderGroupsAggregateNestedSubfoldersWithoutListingInnerDocumentsAsRoot() throws {
+        let model = AppModel.preview()
+        let group = try model.outline.createFolder(name: "计算机科学群组", parentID: nil)
+        let sub = try model.outline.createFolder(name: "数据结构子目录", parentID: group.id)
+        let d1 = try model.outline.createDocument(title: "红黑树", folderID: group.id)
+        let d2 = try model.outline.createDocument(title: "B+树", folderID: sub.id, isCardDeck: true)
+        let n1 = try model.outline.insertNode(documentID: d1.id!, .lastChild(of: nil), content: "性质1", note: "节点是红或黑")
+        try model.outline.setQAMode(n1.id!, .note)
+        let n2 = try model.outline.insertNode(documentID: d2.id!, .lastChild(of: nil), content: "叶子链表", note: "有序双向指针")
+        try model.outline.setQAMode(n2.id!, .note)
+
+        // Force synchronous library snapshot refresh for assertion
+        let db = try #require(model.database)
+        let counts = try db.reader.read { try ReviewRepository.deckCounts($0, now: .now, studyDay: model.studyDay) }
+        #expect((counts[d1.id!]?.total ?? 0) == 1)
+        #expect((counts[d2.id!]?.total ?? 0) == 1)
+        #expect(Set(try model.outline.recursiveDocumentIDs(inFolder: group.id!)) == Set([d1.id!, d2.id!]))
+        #expect(model.recursiveDocumentIDs(inFolder: group.id!) == Set([d1.id!, d2.id!]))
     }
 
     @Test @MainActor

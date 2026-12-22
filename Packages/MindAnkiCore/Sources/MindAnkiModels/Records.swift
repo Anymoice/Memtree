@@ -49,6 +49,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     /// XMind-style cross-node relationship arrows & group callout boxes (schema v5).
     public var mapRelationsJson: String
     public var mapGroupsJson: String
+    /// `true` when imported from an external Anki `.apkg` as a pure card-study deck (no mind map).
+    public var isCardDeck: Bool
 
     public init(
         id: RowID? = nil,
@@ -62,7 +64,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         mapTheme: MapTheme = .mist,
         mapEdge: MapEdgeStyle = .curve,
         mapRelationsJson: String = "[]",
-        mapGroupsJson: String = "[]"
+        mapGroupsJson: String = "[]",
+        isCardDeck: Bool = false
     ) {
         self.id = id
         self.folderID = folderID
@@ -76,6 +79,7 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.mapEdge = mapEdge
         self.mapRelationsJson = mapRelationsJson
         self.mapGroupsJson = mapGroupsJson
+        self.isCardDeck = isCardDeck
     }
 
     public var mapRelations: [MindMapRelation] {
@@ -126,8 +130,8 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
     public var qaCardMode: QACardMode
     public var createdAt: Date
     public var updatedAt: Date
-    // Formatting (schema v3)
-    /// 0 = body, 1…3 = heading level.
+    // Formatting (schema v3 / v7)
+    /// 0 = body (`T`), 1…4 = heading level (`H1`…`H4`).
     public var heading: Int
     public var textStyle: NodeTextStyle
     public var textColor: NodeColor?
@@ -141,6 +145,10 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
     public var numbering: NodeNumbering
     /// Comma-separated `NodeMarker` identifiers.
     public var markers: String
+    // Rich Anki HTML/CSS card template payload (schema v7)
+    public var richFrontHTML: String?
+    public var richBackHTML: String?
+    public var richCSS: String?
 
     public init(
         id: RowID? = nil,
@@ -160,7 +168,10 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         isDone: Bool = false,
         customWidth: Int? = nil,
         numbering: NodeNumbering = .none,
-        markers: String = ""
+        markers: String = "",
+        richFrontHTML: String? = nil,
+        richBackHTML: String? = nil,
+        richCSS: String? = nil
     ) {
         self.id = id
         self.documentID = documentID
@@ -180,6 +191,14 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         self.customWidth = customWidth.map(NodeWidth.clamp)
         self.numbering = numbering
         self.markers = markers
+        self.richFrontHTML = richFrontHTML
+        self.richBackHTML = richBackHTML
+        self.richCSS = richCSS
+    }
+
+    /// Clamped heading level (`0...4`, where `0` = body `T` and `1...4` = `H1`…`H4`).
+    public var clampedHeading: Int {
+        NodeHeading.clamp(heading)
     }
 
     /// Parsed XMind-style markers on this node.

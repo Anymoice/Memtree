@@ -152,20 +152,28 @@ struct DocumentView: View {
         }
     }
 
+    private var isCardDeck: Bool {
+        store.document?.isCardDeck == true
+    }
+
     // MARK: - Main Workspace Content
 
     @ViewBuilder
     private var workspaceContent: some View {
-        switch effectiveMode {
-        case .mindMap:
-            MindMapView(store: store)
-        case .outline:
-            OutlinerView(store: store)
-        case .split:
-            HSplitViewCompat {
-                OutlinerView(store: store)
-            } trailing: {
+        if isCardDeck {
+            ImportedDeckDetailView(store: store)
+        } else {
+            switch effectiveMode {
+            case .mindMap:
                 MindMapView(store: store)
+            case .outline:
+                OutlinerView(store: store)
+            case .split:
+                HSplitViewCompat {
+                    OutlinerView(store: store)
+                } trailing: {
+                    MindMapView(store: store)
+                }
             }
         }
     }
@@ -181,102 +189,96 @@ struct DocumentView: View {
             Label("重命名…", systemImage: "pencil")
         }
 
-        Button {
-            store.batchMakeCards(under: store.hoisted)
-        } label: {
-            Label("一键批量智能制卡（章节与备注节点）", systemImage: "rectangle.stack.badge.plus")
-        }
-
-        Button {
-            app.transfer.beginMindMapImport(
-                targetDocument: store.documentID,
-                targetParentNode: store.focusedNodeID ?? store.hoisted
-            )
-        } label: {
-            Label("导入思维导图 / AI 结构…", systemImage: "sparkles.rectangle.stack")
-        }
-
-        if store.hoisted != nil {
+        if !isCardDeck {
             Button {
-                store.hoist(nil)
+                store.batchMakeCards(under: store.hoisted)
             } label: {
-                Label("退出分支聚焦", systemImage: "arrow.up.left.and.arrow.down.right")
-            }
-        }
-
-        Divider()
-
-        Menu {
-            ExpandLevelMenu(store: store)
-        } label: {
-            Label("展开层级", systemImage: "list.bullet.indent")
-        }
-
-        Menu {
-            ForEach([0, 5, 10, 20, 30, 50, 100], id: \.self) { n in
-                Button {
-                    app.perform { try app.outline.setDailyNewLimit(store.documentID, n) }
-                } label: {
-                    if store.document?.dailyNewLimit == n {
-                        Label("\(n) 张/天", systemImage: "checkmark")
-                    } else {
-                        Text("\(n) 张/天")
-                    }
-                }
-            }
-        } label: {
-            Label("每日新卡上限", systemImage: "plus.rectangle.on.rectangle")
-        }
-
-        Divider()
-
-        Menu {
-            if effectiveMode != .outline {
-                Button {
-                    store.exportPDFToken = UUID()
-                } label: {
-                    Label("导出矢量导图 (PDF)…", systemImage: "doc.richtext")
-                }
-
-                Button {
-                    store.exportPNGToken = UUID()
-                } label: {
-                    Label("导出高清图片 (PNG)…", systemImage: "photo")
-                }
-
-                Button {
-                    store.sharePNGToken = UUID()
-                } label: {
-                    Label("生成并系统分享图片…", systemImage: "square.and.arrow.up.on.square")
-                }
+                Label("一键批量智能制卡（章节与备注节点）", systemImage: "rectangle.stack.badge.plus")
             }
 
             Button {
-                beginTextExport(.markdown)
+                app.transfer.beginMindMapImport(
+                    targetDocument: store.documentID,
+                    targetParentNode: store.focusedNodeID ?? store.hoisted
+                )
             } label: {
-                Label("导出 Markdown 大纲 (.md)…", systemImage: "doc.plaintext")
+                Label("导入思维导图 / AI 结构…", systemImage: "sparkles.rectangle.stack")
             }
 
-            Button {
-                beginTextExport(.opml)
-            } label: {
-                Label("导出通用大纲 (.opml)…", systemImage: "list.bullet.rectangle")
+            if store.hoisted != nil {
+                Button {
+                    store.hoist(nil)
+                } label: {
+                    Label("退出分支聚焦", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
             }
 
             Divider()
 
+            Menu {
+                ExpandLevelMenu(store: store)
+            } label: {
+                Label("展开层级", systemImage: "list.bullet.indent")
+            }
+        }
+
+        Divider()
+
+        if isCardDeck {
             Button {
                 store.exportApkg()
             } label: {
                 Label("导出 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
             }
-        } label: {
-            Label("导出与分享", systemImage: "square.and.arrow.up")
-        }
+        } else {
+            Menu {
+                if effectiveMode != .outline {
+                    Button {
+                        store.exportPDFToken = UUID()
+                    } label: {
+                        Label("导出矢量导图 (PDF)…", systemImage: "doc.richtext")
+                    }
 
-        if let pngURL = store.sharedPNGURL {
-            ShareLink(item: pngURL) {
-                Label("隔空投送 / 分享已生成导图 PNG", systemImage: "paperplane")
+                    Button {
+                        store.exportPNGToken = UUID()
+                    } label: {
+                        Label("导出高清图片 (PNG)…", systemImage: "photo")
+                    }
+
+                    Button {
+                        store.sharePNGToken = UUID()
+                    } label: {
+                        Label("生成并系统分享图片…", systemImage: "square.and.arrow.up.on.square")
+                    }
+                }
+
+                Button {
+                    beginTextExport(.markdown)
+                } label: {
+                    Label("导出 Markdown 大纲 (.md)…", systemImage: "doc.plaintext")
+                }
+
+                Button {
+                    beginTextExport(.opml)
+                } label: {
+                    Label("导出通用大纲 (.opml)…", systemImage: "list.bullet.rectangle")
+                }
+
+                Divider()
+
+                Button {
+                    store.exportApkg()
+                } label: {
+                    Label("导出 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
+                }
+            } label: {
+                Label("导出与分享", systemImage: "square.and.arrow.up")
+            }
+
+            if let pngURL = store.sharedPNGURL {
+                ShareLink(item: pngURL) {
+                    Label("隔空投送 / 分享已生成导图 PNG", systemImage: "paperplane")
+                }
             }
         }
     }
@@ -309,53 +311,74 @@ struct DocumentView: View {
             }
         }
 
-        ToolbarItemGroup(placement: .navigation) {
-            undoRedoButtons
-        }
-
-        ToolbarItem(placement: .principal) {
-            Picker("视图模式", selection: effectiveModeBinding) {
-                ForEach(DocumentViewMode.allCases) { mode in
-                    Label(mode.title, systemImage: mode.systemImage)
-                        .tag(mode)
-                }
+        if !isCardDeck {
+            ToolbarItemGroup(placement: .navigation) {
+                undoRedoButtons
             }
-            .pickerStyle(.segmented)
-            .frame(width: 220)
-            .help("切换导图 / 大纲 / 左右分屏视图")
-        }
 
-        ToolbarItemGroup(placement: .primaryAction) {
-            trailingActionItems
+            ToolbarItem(placement: .principal) {
+                Picker("视图模式", selection: effectiveModeBinding) {
+                    ForEach(DocumentViewMode.allCases) { mode in
+                        Label(mode.title, systemImage: mode.systemImage)
+                            .tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+                .help("切换导图 / 大纲 / 左右分屏视图")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                trailingActionItems
+            }
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    store.exportApkg()
+                } label: {
+                    Label("导出牌组", systemImage: "square.and.arrow.up")
+                }
+                .help("导出为标准 Anki (.apkg) 牌组")
+            }
         }
         #else
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            undoRedoButtons
+        if !isCardDeck {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                undoRedoButtons
 
-            if allowsSplit {
-                Menu {
-                    Picker("视图模式", selection: effectiveModeBinding) {
-                        ForEach(DocumentViewMode.allCases) { mode in
-                            Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                if allowsSplit {
+                    Menu {
+                        Picker("视图模式", selection: effectiveModeBinding) {
+                            ForEach(DocumentViewMode.allCases) { mode in
+                                Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                            }
                         }
+                    } label: {
+                        Label("视图模式", systemImage: effectiveMode.systemImage)
                     }
-                } label: {
-                    Label("视图模式", systemImage: effectiveMode.systemImage)
+                } else {
+                    Button {
+                        withAnimation(.spring(duration: 0.24)) {
+                            store.viewMode = (effectiveMode == .mindMap) ? .outline : .mindMap
+                        }
+                    } label: {
+                        Label(
+                            effectiveMode == .mindMap ? "切换为大纲" : "切换为导图",
+                            systemImage: effectiveMode == .mindMap ? "list.bullet.indent" : "point.3.connected.trianglepath.dotted"
+                        )
+                    }
                 }
-            } else {
+
+                trailingActionItems
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    withAnimation(.spring(duration: 0.24)) {
-                        store.viewMode = (effectiveMode == .mindMap) ? .outline : .mindMap
-                    }
+                    store.exportApkg()
                 } label: {
-                    Label(
-                        effectiveMode == .mindMap ? "切换为大纲" : "切换为导图",
-                        systemImage: effectiveMode == .mindMap ? "list.bullet.indent" : "point.3.connected.trianglepath.dotted"
-                    )
+                    Label("导出牌组", systemImage: "square.and.arrow.up")
                 }
             }
-
-            trailingActionItems
         }
         #endif
     }

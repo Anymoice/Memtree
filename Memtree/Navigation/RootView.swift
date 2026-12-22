@@ -97,7 +97,7 @@ struct IOSTabShellView: View {
         Group {
             if #available(iOS 26.0, *) {
                 modernTabView
-                    .tabBarMinimizeBehavior(.onScrollDown)
+                    .tabBarMinimizeBehavior(app.preferences.collapseTabBarOnScroll ? .onScrollDown : .never)
             } else if #available(iOS 18.0, *) {
                 modernTabView
             } else {
@@ -365,8 +365,11 @@ private struct MacFolderTree: View {
         }
         ForEach(app.documents(in: parentID)) { doc in
             NavigationLink(value: MacSidebarItem.document(doc.id!)) {
-                Label(doc.title, systemImage: "point.3.connected.trianglepath.dotted")
-                    .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
+                Label(
+                    doc.title,
+                    systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+                )
+                .badge(app.library.counts[doc.id!]?.dueTotal ?? 0)
             }
             .contextMenu {
                 DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)

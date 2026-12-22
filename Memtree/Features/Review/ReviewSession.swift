@@ -74,10 +74,16 @@ final class ReviewSession: Identifiable {
         revealed && projection?.cardType == .qaChildren && revealedBranchCount < totalBranchItems
     }
 
+    var isCurrentDocumentCardDeck: Bool {
+        card.flatMap { app.document($0.documentID)?.isCardDeck } ?? false
+    }
+
     var title: String {
         switch scope {
         case .daily(let doc): doc.flatMap { app.document($0)?.title } ?? "今日复习"
+        case .dailyFolder(let fid): app.folder(fid)?.name ?? "群组今日复习"
         case .document(let doc): app.document(doc)?.title ?? "文档复习"
+        case .folder(let fid): app.folder(fid)?.name ?? "群组专项"
         case .subtree: "分支专项"
         case .tag(let t): "#" + t.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         case .mistakes: "顽固难点专项"

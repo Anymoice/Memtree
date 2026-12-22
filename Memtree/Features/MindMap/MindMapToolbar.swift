@@ -14,7 +14,7 @@ struct NodeFormatMenu: View {
     var body: some View {
         let node = node
         Section("标题层级") {
-            ForEach(0...3, id: \.self) { level in
+            ForEach(Array(NodeHeading.range), id: \.self) { level in
                 Button {
                     store.setHeading(level, ids: targets)
                 } label: {
@@ -409,9 +409,11 @@ struct NodeMarkersPopover: View {
 struct MindMapBottomBar: View {
     let store: DocumentStore
     let selected: RowID?
+    let isEditingTitleInline: Bool
     let isEditingNoteInline: Bool
     let isLinkingArrow: Bool
     let isBoxSelecting: Bool
+    let onToggleInlineTitle: (RowID) -> Void
     let onToggleInlineNote: (RowID) -> Void
     let onStartArrowLink: (RowID) -> Void
     let onCancelModes: () -> Void
@@ -467,11 +469,26 @@ struct MindMapBottomBar: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: compact ? 6 : 8) {
                 // =========================================================
+                // 0. DIRECT IME TEXT EDITING TRIGGER (编辑书写)
+                // =========================================================
+                dockButton(
+                    title: isEditingTitleInline ? "完成" : "编辑",
+                    symbol: isEditingTitleInline ? "checkmark" : "character.cursor.ibeam",
+                    tint: isEditingTitleInline ? activeOnInk : .primary,
+                    activeBackground: isEditingTitleInline ? activeInk : wellBackground,
+                    alwaysShowTitle: true,
+                    help: "调用输入法编辑当前节点文字（单击已选节点或按空格亦可直接书写）"
+                ) {
+                    if let selected { onToggleInlineTitle(selected) }
+                }
+                .disabled(selected == nil)
+
+                // =========================================================
                 // 1. FIRST-LEVEL TEXT STYLES (黑白功能胶囊，深浅色下均层次分明)
                 // =========================================================
                 HStack(spacing: 2) {
                     Menu {
-                        ForEach(0...3, id: \.self) { level in
+                        ForEach(Array(NodeHeading.range), id: \.self) { level in
                             Button {
                                 store.setHeading(level, ids: selected.map { [$0] })
                             } label: {
@@ -483,7 +500,7 @@ struct MindMapBottomBar: View {
                             }
                         }
                     } label: {
-                        Text(heading == 0 ? "H" : "H\(heading)")
+                        Text(heading == 0 ? "T" : "H\(heading)")
                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
                             .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (heading > 0 ? activeOnInk : Color.primary))
                             .frame(width: 30, height: 30)
@@ -498,7 +515,7 @@ struct MindMapBottomBar: View {
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
                     .disabled(selected == nil)
-                    .help("标题字号层级")
+                    .help("标题字号层级 (T / H1–H4)")
 
                     inlineStyleToggle(symbol: "bold", active: textStyle.contains(.bold), help: "加粗 (⌘B)") {
                         store.toggleStyle(.bold, ids: selected.map { [$0] })

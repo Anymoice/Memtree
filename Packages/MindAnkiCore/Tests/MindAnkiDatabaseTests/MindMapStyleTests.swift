@@ -58,7 +58,7 @@ struct MindMapStyleTests {
         #expect(try node(a).textStyle == [.italic, .underline])
 
         try repo.setHeading([a], 9, now: t0)
-        #expect(try node(a).heading == 3)
+        #expect(try node(a).heading == 4)
         try repo.setTextColor([a], .red, now: t0)
         try repo.setHighlight([a], .yellow, now: t0)
         let later = t0.addingTimeInterval(50)

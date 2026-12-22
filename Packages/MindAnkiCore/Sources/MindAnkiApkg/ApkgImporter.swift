@@ -121,6 +121,9 @@ final class ImportSession {
         var qaMode: QACardMode
         var breadcrumb: [String]
         var childItems: [ListItem]
+        var richFrontHTML: String?
+        var richBackHTML: String?
+        var richCSS: String?
     }
 
     /// One `<li>` of a branch-card answer (HTML text + nested items).
@@ -195,9 +198,6 @@ final class ImportSession {
                 continue
             }
             let kind = Self.kind(of: notetype)
-            if notetype.kind == .standard, notetype.templates.count > 1, warnedNotetypes.insert(notetype.id).inserted {
-                report.warnings.append("笔记类型「\(notetype.name)」有 \(notetype.templates.count) 个卡片模板，仅导入第一张卡片的进度")
-            }
 
             if kind == .memtreeCloze, note.guid.hasSuffix(ApkgGUID.clozeSuffix) {
                 let baseGuid = String(note.guid.dropLast(ApkgGUID.clozeSuffix.count))
@@ -237,57 +237,108 @@ final class ImportSession {
     // MARK: Units
 
     func importUnit(_ db: Database, primary: AnkiNote, notetype: AnkiNotetype, kind: NoteKind, secondary: AnkiNote?) throws {
-        var resolved = resolve(primary, notetype: notetype, kind: kind)
+        let isExternal = (kind == .standard || kind == .cloze)
+        let primaryDeckPath = deckPath(for: primary)
+        var resolved = resolve(primary, notetype: notetype, kind: kind, templateOrd: 0, deckPath: primaryDeckPath)
         if let secondary {
             // The Cloze twin holds the raw text (with markup); the Basic note the answer side.
             resolved.content = appendTags(secondary.tags, to: markdown(field(secondary, 0)))
         }
-        if resolved.content.isEmpty, resolved.note == nil, resolved.childItems.isEmpty {
+        if resolved.content.isEmpty, resolved.note == nil, resolved.childItems.isEmpty,
+           resolved.richFrontHTML == nil, resolved.richBackHTML == nil {
             report.notesSkipped += 1
             report.warnings.append("空笔记已跳过（guid \(primary.guid)）")
             return
         }
 
-        var cards = (cardsByNote[primary.id] ?? []).compactMap { card in slot(for: card, kind: kind).map { (card, $0) } }
+        let allNoteCards = (cardsByNote[primary.id] ?? []).sorted { ($0.ord, $0.id) < ($1.ord, $1.id) }
+        var primaryCards = allNoteCards.compactMap { card in slot(for: card, kind: kind).map { (card, $0) } }
         if let secondary {
-            cards += (cardsByNote[secondary.id] ?? []).map { ($0, $0.ord + 1) }
+            primaryCards += (cardsByNote[secondary.id] ?? []).map { ($0, $0.ord + 1) }
         }
 
-        if let existingID = try linkedNode(db, guid: primary.guid) {
+        try upsertImportedUnit(
+            db,
+            guid: primary.guid,
+            deckPath: primaryDeckPath,
+            isCardDeck: isExternal,
+            resolved: resolved,
+            cards: primaryCards,
+            countAsImportedNote: true
+        )
+
+        // External standard notes with multiple card templates (ord > 0, e.g. EN→CN + CN→EN):
+        // import each non-empty additional template card so no reverse/multi-angle card is dropped.
+        if kind == .standard {
+            let extraCards = allNoteCards.filter { $0.ord > 0 }
+            for extraCard in extraCards {
+                let extraDeckPath = collection.decks[extraCard.homeDeckID]?.path ?? primaryDeckPath
+                let extraResolved = resolve(primary, notetype: notetype, kind: kind, templateOrd: extraCard.ord, deckPath: extraDeckPath)
+                guard extraResolved.richFrontHTML != nil || !extraResolved.content.isEmpty else { continue }
+                try upsertImportedUnit(
+                    db,
+                    guid: "\(primary.guid)#ord\(extraCard.ord)",
+                    deckPath: extraDeckPath,
+                    isCardDeck: true,
+                    resolved: extraResolved,
+                    cards: [(extraCard, 0)],
+                    countAsImportedNote: false
+                )
+            }
+        }
+    }
+
+    private func upsertImportedUnit(
+        _ db: Database,
+        guid: String,
+        deckPath: [String],
+        isCardDeck: Bool,
+        resolved: ResolvedNote,
+        cards: [(AnkiCard, Int)],
+        countAsImportedNote: Bool
+    ) throws {
+        if let existingID = try linkedNode(db, guid: guid) {
             guard options.duplicatePolicy == .update else {
-                report.notesSkipped += 1
+                if countAsImportedNote { report.notesSkipped += 1 }
                 return
             }
             guard var node = try OutlineNode.fetchOne(db, key: existingID) else { return }
-            if node.content != resolved.content || node.note != resolved.note || node.qaCardMode != resolved.qaMode {
+            if node.content != resolved.content
+                || node.note != resolved.note
+                || node.qaCardMode != resolved.qaMode
+                || node.richFrontHTML != resolved.richFrontHTML
+                || node.richBackHTML != resolved.richBackHTML
+                || node.richCSS != resolved.richCSS {
                 node.content = resolved.content
                 node.note = resolved.note
                 node.qaCardMode = resolved.qaMode
+                node.richFrontHTML = resolved.richFrontHTML
+                node.richBackHTML = resolved.richBackHTML
+                node.richCSS = resolved.richCSS
                 node.updatedAt = now
                 try node.update(db)
                 try CardSync.afterEdit(db, node: node, now: now)
             }
-            report.notesUpdated += 1
+            if countAsImportedNote { report.notesUpdated += 1 }
             remember(documentID: node.documentID)
             try applyScheduling(db, nodeID: existingID, cards: cards, onlyIfNew: true)
             return
         }
 
-        let deckPath = deckPath(for: primary)
-        let (documentID, chapters) = try document(db, for: deckPath)
+        let (documentID, chapters) = try document(db, for: deckPath, isCardDeck: isCardDeck)
         var parent: RowID?
         for segment in chapters + resolved.breadcrumb {
             parent = try ensureStructuralNode(db, document: documentID, parent: parent, content: segment)
         }
-        let nodeID = try placeNoteNode(db, document: documentID, parent: parent, resolved: resolved)
+        let nodeID = try placeNoteNode(db, document: documentID, parent: parent, resolved: resolved, allowClaimPlaceholder: !isCardDeck)
         try db.execute(
             sql: "INSERT INTO anki_note_links(node_id, anki_guid, imported_at) VALUES (?, ?, ?)",
-            arguments: [nodeID, primary.guid, now.timeIntervalSince1970]
+            arguments: [nodeID, guid, now.timeIntervalSince1970]
         )
         if resolved.qaMode == .children {
             try createListChildren(db, document: documentID, parent: nodeID, items: resolved.childItems)
         }
-        report.notesImported += 1
+        if countAsImportedNote { report.notesImported += 1 }
         try applyScheduling(db, nodeID: nodeID, cards: cards, onlyIfNew: false)
     }
 
@@ -331,7 +382,13 @@ final class ImportSession {
         return mediaRenames.isEmpty ? text : AnkiHTML.rewriteMediaReferences(inMarkdown: text, renames: mediaRenames)
     }
 
-    func resolve(_ note: AnkiNote, notetype: AnkiNotetype, kind: NoteKind) -> ResolvedNote {
+    func resolve(
+        _ note: AnkiNote,
+        notetype: AnkiNotetype,
+        kind: NoteKind,
+        templateOrd: Int = 0,
+        deckPath: [String] = []
+    ) -> ResolvedNote {
         switch kind {
         case .memtreeBasic:
             let back = field(note, 1)
@@ -366,24 +423,52 @@ final class ImportSession {
         case .cloze:
             let textIndex = note.fields.firstIndex(where: ClozeParser.containsCloze) ?? 0
             let rest = note.fields.indices.filter { $0 != textIndex }.map { markdown(note.fields[$0]) }.filter { !$0.isEmpty }
+            let rendered = AnkiTemplateRenderer.render(
+                note: note,
+                notetype: notetype,
+                templateOrd: 0,
+                deckPath: deckPath,
+                mediaRenames: mediaRenames
+            )
             return ResolvedNote(
                 content: appendTags(note.tags, to: markdown(field(note, textIndex))),
                 note: rest.isEmpty ? nil : rest.joined(separator: "\n\n"), qaMode: .none,
-                breadcrumb: [], childItems: []
+                breadcrumb: [], childItems: [],
+                richFrontHTML: rendered?.frontHTML.nilIfEmpty,
+                richBackHTML: rendered?.backHTML.nilIfEmpty,
+                richCSS: rendered?.css.nilIfEmpty
             )
         case .standard:
+            let rendered = AnkiTemplateRenderer.render(
+                note: note,
+                notetype: notetype,
+                templateOrd: templateOrd,
+                deckPath: deckPath,
+                mediaRenames: mediaRenames
+            )
             let converted = note.fields.map(markdown)
             var frontIndex = converted.indices.contains(notetype.sortFieldIndex) ? notetype.sortFieldIndex : 0
             if converted.indices.contains(frontIndex), converted[frontIndex].isEmpty,
                let firstNonEmpty = converted.firstIndex(where: { !$0.isEmpty }) {
                 frontIndex = firstNonEmpty
             }
-            let front = converted.indices.contains(frontIndex) ? converted[frontIndex] : ""
-            let rest = converted.indices.filter { $0 != frontIndex }.map { converted[$0] }.filter { !$0.isEmpty }
+            let front: String
+            let noteText: String?
+            if templateOrd > 0, let rendered {
+                front = markdown(rendered.frontHTML)
+                noteText = markdown(rendered.backHTML).nilIfEmpty
+            } else {
+                front = converted.indices.contains(frontIndex) ? converted[frontIndex] : ""
+                let rest = converted.indices.filter { $0 != frontIndex }.map { converted[$0] }.filter { !$0.isEmpty }
+                noteText = rest.isEmpty ? nil : rest.joined(separator: "\n\n")
+            }
             return ResolvedNote(
                 content: appendTags(note.tags, to: front),
-                note: rest.isEmpty ? nil : rest.joined(separator: "\n\n"), qaMode: .note,
-                breadcrumb: [], childItems: []
+                note: noteText, qaMode: .note,
+                breadcrumb: [], childItems: [],
+                richFrontHTML: rendered?.frontHTML.nilIfEmpty,
+                richBackHTML: rendered?.backHTML.nilIfEmpty,
+                richCSS: rendered?.css.nilIfEmpty
             )
         }
     }
@@ -520,7 +605,7 @@ final class ImportSession {
         return collection.decks[1]?.path ?? ["Default"]
     }
 
-    func document(_ db: Database, for path: [String]) throws -> (RowID, [String]) {
+    func document(_ db: Database, for path: [String], isCardDeck: Bool) throws -> (RowID, [String]) {
         if let cached = documentsByDeckPath[path] { return (cached.document, cached.chapters) }
         let segments = path.isEmpty ? ["Default"] : path
         var folderID = baseFolderID
@@ -550,7 +635,14 @@ final class ImportSession {
             try loadIndex(db, document: existing)
         } else {
             let order = (try Double.fetchOne(db, sql: "SELECT MAX(sort_order) FROM documents WHERE folder_id IS ?", arguments: [folderID]) ?? 0) + 1
-            var doc = Document(folderID: folderID, title: title, sortOrder: order, createdAt: now, updatedAt: now)
+            var doc = Document(
+                folderID: folderID,
+                title: title,
+                sortOrder: order,
+                createdAt: now,
+                updatedAt: now,
+                isCardDeck: isCardDeck
+            )
             try doc.insert(db)
             documentID = doc.id!
             loadedDocuments.insert(documentID)
@@ -597,14 +689,27 @@ final class ImportSession {
         }
     }
 
-    func insertNode(_ db: Database, document: RowID, parent: RowID?, content: String, note: String?, qaMode: QACardMode) throws -> RowID {
+    func insertNode(
+        _ db: Database,
+        document: RowID,
+        parent: RowID?,
+        content: String,
+        note: String?,
+        qaMode: QACardMode,
+        richFrontHTML: String? = nil,
+        richBackHTML: String? = nil,
+        richCSS: String? = nil
+    ) throws -> RowID {
         let key = ParentKey(document: document, parent: parent)
         let order = nextOrder[key] ?? 1
         nextOrder[key] = order + 1
         var node = OutlineNode(
             documentID: document, parentID: parent, sortOrder: order,
             content: content, note: note, qaCardMode: qaMode,
-            createdAt: now, updatedAt: now
+            createdAt: now, updatedAt: now,
+            richFrontHTML: richFrontHTML,
+            richBackHTML: richBackHTML,
+            richCSS: richCSS
         )
         try node.insert(db)
         try CardSync.afterEdit(db, node: node, now: now)
@@ -627,9 +732,16 @@ final class ImportSession {
 
     /// Creates the note's node, or claims a structural placeholder with the same text
     /// (created earlier from a breadcrumb or a `qa_children` list).
-    func placeNoteNode(_ db: Database, document: RowID, parent: RowID?, resolved: ResolvedNote) throws -> RowID {
+    func placeNoteNode(
+        _ db: Database,
+        document: RowID,
+        parent: RowID?,
+        resolved: ResolvedNote,
+        allowClaimPlaceholder: Bool = true
+    ) throws -> RowID {
         let key = AnkiHTML.matchKey(resolved.content)
-        if !key.isEmpty,
+        if allowClaimPlaceholder,
+           !key.isEmpty,
            let candidate = childIndex[ParentKey(document: document, parent: parent)]?
             .first(where: { $0.key == key && placeholders.contains($0.id) }),
            var node = try OutlineNode.fetchOne(db, key: candidate.id) {
@@ -637,12 +749,25 @@ final class ImportSession {
             node.content = resolved.content
             node.note = resolved.note
             node.qaCardMode = resolved.qaMode
+            node.richFrontHTML = resolved.richFrontHTML
+            node.richBackHTML = resolved.richBackHTML
+            node.richCSS = resolved.richCSS
             node.updatedAt = now
             try node.update(db)
             try CardSync.afterEdit(db, node: node, now: now)
             return candidate.id
         }
-        return try insertNode(db, document: document, parent: parent, content: resolved.content, note: resolved.note, qaMode: resolved.qaMode)
+        return try insertNode(
+            db,
+            document: document,
+            parent: parent,
+            content: resolved.content,
+            note: resolved.note,
+            qaMode: resolved.qaMode,
+            richFrontHTML: resolved.richFrontHTML,
+            richBackHTML: resolved.richBackHTML,
+            richCSS: resolved.richCSS
+        )
     }
 
     /// Subtree of a branch card, reusing existing children with the same text.

@@ -6,6 +6,7 @@ import SwiftUI
 /// category flags ("分类旗标"), and permanent familiar ("熟悉 · 不再安排复习").
 struct CardsView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @State private var filter = BrowserFilter()
     @State private var rows: [BrowserRow] = []
     @State private var summary = BrowserSummary()
@@ -35,6 +36,9 @@ struct CardsView: View {
         #else
         .listStyle(.inset)
         #endif
+        .refreshable {
+            await app.pullToRefreshSync()
+        }
         .navigationTitle("卡片")
         .searchable(text: $filter.text, prompt: "搜索卡片内容或 #标签")
         .toolbar { toolbar }
@@ -71,9 +75,36 @@ struct CardsView: View {
         }
     }
 
-    // MARK: - Live DB Observation
+    // MARK: - Group Scope & Live DB Observation
+
+    private var activeGroupLabel: String {
+        if let fid = filter.folderID, let folder = app.folder(fid) {
+            return folder.name
+        }
+        if let did = filter.documentID, let doc = app.document(did) {
+            return doc.title
+        }
+        return "全部群组"
+    }
+
+    private var activeGroupIcon: String {
+        if filter.folderID != nil {
+            return "folder.fill"
+        }
+        if let did = filter.documentID, let doc = app.document(did) {
+            return doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+        }
+        return "square.stack.3d.up"
+    }
+
+    private var isGroupFiltered: Bool {
+        filter.folderID != nil || filter.documentID != nil
+    }
 
     private var totals: DeckCounts {
+        if let fid = filter.folderID {
+            return app.aggregatedCounts(inFolder: fid)
+        }
         if let doc = filter.documentID {
             return app.library.counts[doc] ?? DeckCounts()
         }
@@ -86,13 +117,31 @@ struct CardsView: View {
         }
     }
 
+    private func startDailyReviewForActiveGroup() {
+        if let fid = filter.folderID {
+            app.startReview(.dailyFolder(fid))
+        } else {
+            app.startReview(.daily(documentID: filter.documentID))
+        }
+    }
+
     private func observe() async {
         guard let db = app.database else { return }
+        if let fid = filter.folderID, app.folder(fid) == nil {
+            filter.folderID = nil
+        }
+        if let did = filter.documentID, app.document(did) == nil {
+            filter.documentID = nil
+        }
         tags = (try? app.search.allTags()) ?? []
         let currentFilter = filter
         let stream = db.observe { db -> ([BrowserRow], BrowserSummary) in
             let r = try BrowserRepository.rows(db, currentFilter)
-            let s = try BrowserRepository.summary(db, documentID: currentFilter.documentID)
+            let s = try BrowserRepository.summary(
+                db,
+                documentID: currentFilter.documentID,
+                folderID: currentFilter.folderID
+            )
             return (r, s)
         }
         do {
@@ -107,17 +156,20 @@ struct CardsView: View {
         }
     }
 
-    // MARK: - Section 1: Today's Review Hero
+    // MARK: - Section 1: Today's Review Hero (with Embedded Group Selector & High-Contrast Action Button)
 
     private var todayHeroSection: some View {
         let t = totals
         return Section {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(filter.documentID.flatMap { app.document($0)?.title } ?? "今日待复习")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text("今日待复习")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            heroGroupFilterMenu
+                        }
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("\(t.dueTotal)")
                                 .font(.system(size: 40, weight: .bold, design: .rounded))
@@ -127,7 +179,7 @@ struct CardsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     cramMenu
                 }
 
@@ -141,19 +193,116 @@ struct CardsView: View {
                 }
 
                 Button {
-                    app.startReview(.daily(documentID: filter.documentID))
+                    startDailyReviewForActiveGroup()
                 } label: {
-                    Label(t.dueTotal > 0 ? "开始今日复习" : "今日计划已完成", systemImage: t.dueTotal > 0 ? "play.fill" : "checkmark.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                    HStack(spacing: 8) {
+                        Image(systemName: t.dueTotal > 0 ? "book.pages.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(t.dueTotal > 0 ? "开始今日复习" : "今日计划已完成")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(t.dueTotal > 0 ? Theme.monoOnInk(colorScheme) : Color.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(t.dueTotal > 0 ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
+                    )
+                    .contentShape(Capsule())
                 }
-                .nativeGlassButton(prominent: true)
-                .controlSize(.large)
+                .buttonStyle(.plain)
                 .disabled(t.dueTotal == 0)
             }
             .padding(.vertical, 6)
         }
+    }
+
+    /// Group filter pill placed inside the "今日待复习" card:
+    /// displays the active group name (`全部群组` / folder group name / root standalone deck)
+    /// and aggregates folder contents by folder group name without listing individual inner documents/cards.
+    private var heroGroupFilterMenu: some View {
+        let folderGroups = app.topLevelFolderGroups
+        let rootDocs = app.standaloneRootDocuments
+
+        return Menu {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    filter.folderID = nil
+                    filter.documentID = nil
+                }
+            } label: {
+                if !isGroupFiltered {
+                    Label("全部群组（\(app.totalDue) 待学）", systemImage: "checkmark")
+                } else {
+                    Label("全部群组（\(app.totalDue) 待学）", systemImage: "square.stack.3d.up")
+                }
+            }
+
+            if !folderGroups.isEmpty {
+                Section("文件夹群组") {
+                    ForEach(folderGroups) { folder in
+                        if let fid = folder.id {
+                            let c = app.aggregatedCounts(inFolder: fid)
+                            let isCurrent = filter.folderID == fid
+                            Button {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    filter.folderID = fid
+                                    filter.documentID = nil
+                                }
+                            } label: {
+                                Label(
+                                    "\(folder.name)（\(c.total) 张）",
+                                    systemImage: isCurrent ? "checkmark" : "folder.fill"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !rootDocs.isEmpty {
+                Section(folderGroups.isEmpty ? "群组与牌组" : "未分组导图 / 牌组") {
+                    ForEach(rootDocs) { doc in
+                        if let did = doc.id {
+                            let c = app.library.counts[did] ?? DeckCounts()
+                            let isCurrent = filter.documentID == did && filter.folderID == nil
+                            Button {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    filter.folderID = nil
+                                    filter.documentID = did
+                                }
+                            } label: {
+                                Label(
+                                    "\(doc.title)（\(c.total) 张）",
+                                    systemImage: isCurrent
+                                        ? "checkmark"
+                                        : (doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: activeGroupIcon)
+                    .font(.caption2.weight(.semibold))
+                Text(activeGroupLabel)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .opacity(0.7)
+            }
+            .foregroundStyle(isGroupFiltered ? Theme.monoOnInk(colorScheme) : Color.primary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isGroupFiltered ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func metricPill(_ title: String, _ value: Int, _ color: Color) -> some View {
@@ -169,7 +318,10 @@ struct CardsView: View {
     }
 
     private var cramMenu: some View {
-        Menu {
+        let folderGroups = app.topLevelFolderGroups
+        let rootDocs = app.standaloneRootDocuments
+
+        return Menu {
             Section("按分类专项学习") {
                 Button {
                     app.startReview(.mistakes, updatesSchedule: cramUpdatesSchedule)
@@ -216,13 +368,32 @@ struct CardsView: View {
                 .disabled(summary.flagged == 0)
             }
 
-            if !app.library.documents.isEmpty {
-                Section("按导图文档突击") {
-                    ForEach(app.library.documents) { doc in
-                        let count = app.library.counts[doc.id!]?.total ?? 0
-                        if count > 0 {
-                            Button("\(doc.title)（\(count)）") {
-                                app.startReview(.document(doc.id!), updatesSchedule: cramUpdatesSchedule)
+            if !folderGroups.isEmpty || !rootDocs.isEmpty {
+                Section("按群组专项突击") {
+                    ForEach(folderGroups) { folder in
+                        if let fid = folder.id {
+                            let count = app.aggregatedCounts(inFolder: fid).total
+                            if count > 0 {
+                                Button {
+                                    app.startReview(.folder(fid), updatesSchedule: cramUpdatesSchedule)
+                                } label: {
+                                    Label("\(folder.name)（\(count)）", systemImage: "folder.fill")
+                                }
+                            }
+                        }
+                    }
+                    ForEach(rootDocs) { doc in
+                        if let did = doc.id {
+                            let count = app.library.counts[did]?.total ?? 0
+                            if count > 0 {
+                                Button {
+                                    app.startReview(.document(did), updatesSchedule: cramUpdatesSchedule)
+                                } label: {
+                                    Label(
+                                        "\(doc.title)（\(count)）",
+                                        systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+                                    )
+                                }
                             }
                         }
                     }
@@ -418,30 +589,133 @@ struct CardsView: View {
                 }
             }
         } header: {
-            HStack {
-                Text(sectionHeading)
-                if filter.state == .mistakes && !rows.isEmpty {
-                    Button {
-                        app.startReview(.mistakes, updatesSchedule: cramUpdatesSchedule)
-                    } label: {
-                        Label("突击难点", systemImage: "bolt.fill")
-                            .font(.caption2.weight(.semibold))
+            cardListHeaderBar
+                .textCase(nil)
+        }
+    }
+
+    /// Card list section header with trailing count, learning-state filter (`筛选`), and batch mode (`批量`) controls.
+    private var cardListHeaderBar: some View {
+        HStack(spacing: 8) {
+            Text(sectionHeading)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if filter.state == .mistakes && !rows.isEmpty {
+                Button {
+                    app.startReview(.mistakes, updatesSchedule: cramUpdatesSchedule)
+                } label: {
+                    Label("突击难点", systemImage: "bolt.fill")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+            }
+
+            Spacer(minLength: 6)
+
+            if isSelecting && !selection.isEmpty {
+                Text("已选 \(selection.count)/\(rows.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.primary)
+            } else {
+                Text("\(rows.count) 张")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            listHeaderStatusFilterMenu
+
+            if isSelecting && !rows.isEmpty {
+                Button(selection.count == rows.count ? "取消全选" : "全选") {
+                    if selection.count == rows.count {
+                        selection.removeAll()
+                    } else {
+                        selection = Set(rows.map(\.id))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.red)
                 }
-                Spacer()
-                if isSelecting && !selection.isEmpty {
-                    Text("已选 \(selection.count) / \(rows.count) 张")
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                } else {
-                    Text("\(rows.count) 张")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
+            }
+
+            if !rows.isEmpty || isSelecting {
+                Button {
+                    isSelecting.toggle()
+                    if !isSelecting {
+                        selection.removeAll()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: isSelecting ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(.caption)
+                        Text(isSelecting ? "完成" : "批量")
+                            .font(.caption.weight(isSelecting ? .semibold : .medium))
+                    }
+                    .foregroundStyle(isSelecting ? Theme.monoOnInk(colorScheme) : Color.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isSelecting ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
+                    )
                 }
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    private var isStatusFilterActive: Bool {
+        filter.state != .all || filter.grade != nil || filter.flag != nil
+    }
+
+    private var listHeaderStatusFilterMenu: some View {
+        Menu {
+            Picker("学习状态", selection: $filter.state) {
+                Text("全部状态").tag(BrowserFilter.StateFilter.all)
+                Text("今日已到期").tag(BrowserFilter.StateFilter.due)
+                Text("顽固难点（遗忘 ≥ 2）").tag(BrowserFilter.StateFilter.mistakes)
+                Text("新卡").tag(BrowserFilter.StateFilter.new)
+                Text("学习中").tag(BrowserFilter.StateFilter.learning)
+                Text("复习中").tag(BrowserFilter.StateFilter.review)
+                Text("已熟悉（免复习）").tag(BrowserFilter.StateFilter.familiar)
+                Text("已暂停").tag(BrowserFilter.StateFilter.suspended)
+            }
+            if isStatusFilterActive || isGroupFiltered {
+                Divider()
+                Button("清除状态筛选") {
+                    filter.state = .all
+                    filter.grade = nil
+                    filter.flag = nil
+                }
+                if isGroupFiltered {
+                    Button("切换回全部群组") {
+                        filter.folderID = nil
+                        filter.documentID = nil
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(
+                    systemName: isStatusFilterActive
+                        ? "line.3.horizontal.decrease.circle.fill"
+                        : "line.3.horizontal.decrease.circle"
+                )
+                .font(.caption)
+                Text("筛选")
+                    .font(.caption.weight(.medium))
+            }
+            .foregroundStyle(isStatusFilterActive ? Theme.monoOnInk(colorScheme) : Color.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isStatusFilterActive ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Bottom Liquid Glass Multi-Select Batch Action Bar
@@ -569,7 +843,7 @@ struct CardsView: View {
             Text(summary.total == 0 ? "还没有制作卡片" : "没有符合当前筛选条件的卡片")
                 .font(.subheadline.weight(.medium))
             Text(summary.total == 0
-                 ? "在「思维导图」中选中任意节点，轻点底部工具栏「制卡」即可将节点及其分支生成卡片。"
+                 ? "在「思维导图」中选中任意节点轻点「制卡」，或在「文件」页导入 Anki 牌组即可开始学习。"
                  : "切换上方分段选项或筛选条件即可查看其他卡片。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -579,84 +853,17 @@ struct CardsView: View {
         .padding(.vertical, 24)
     }
 
-    // MARK: - Native System Toolbar (Multi-Select + Filter + Cards & Review Settings)
-
-    private var isFilterDefault: Bool {
-        filter.state == .all && filter.grade == nil && filter.documentID == nil && filter.flag == nil
-    }
+    // MARK: - Native System Toolbar (Cards & Review Settings)
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if isSelecting && !rows.isEmpty {
-                Button(selection.count == rows.count ? "取消全选" : "全选") {
-                    if selection.count == rows.count {
-                        selection.removeAll()
-                    } else {
-                        selection = Set(rows.map(\.id))
-                    }
-                }
-            }
-
-            if !rows.isEmpty || isSelecting {
-                Button {
-                    isSelecting.toggle()
-                    if !isSelecting {
-                        selection.removeAll()
-                    }
-                } label: {
-                    if isSelecting {
-                        Text("完成").fontWeight(.semibold)
-                    } else {
-                        Label("批量选择", systemImage: "checkmark.circle")
-                    }
-                }
-                .help(isSelecting ? "退出批量选择" : "批量选择卡片")
-            }
-
-            filterMenu
-
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 showCardSettings = true
             } label: {
                 Label("卡片与复习设置", systemImage: "slider.horizontal.3")
             }
             .help("卡片与复习设置")
-        }
-    }
-
-    private var filterMenu: some View {
-        Menu {
-            Picker("按导图文档", selection: $filter.documentID) {
-                Text("全部文档").tag(RowID?.none)
-                ForEach(app.library.documents) { doc in
-                    Text(doc.title).tag(RowID?.some(doc.id!))
-                }
-            }
-            Divider()
-            Picker("学习状态", selection: $filter.state) {
-                Text("全部状态").tag(BrowserFilter.StateFilter.all)
-                Text("今日已到期").tag(BrowserFilter.StateFilter.due)
-                Text("顽固难点（遗忘 ≥ 2）").tag(BrowserFilter.StateFilter.mistakes)
-                Text("新卡").tag(BrowserFilter.StateFilter.new)
-                Text("学习中").tag(BrowserFilter.StateFilter.learning)
-                Text("复习中").tag(BrowserFilter.StateFilter.review)
-                Text("已熟悉（免复习）").tag(BrowserFilter.StateFilter.familiar)
-                Text("已暂停").tag(BrowserFilter.StateFilter.suspended)
-            }
-            if !isFilterDefault {
-                Divider()
-                Button("清除所有筛选") {
-                    filter = BrowserFilter(text: filter.text)
-                }
-            }
-        } label: {
-            Label(
-                "筛选",
-                systemImage: isFilterDefault
-                    ? "line.3.horizontal.decrease.circle"
-                    : "line.3.horizontal.decrease.circle.fill"
-            )
         }
     }
 }
@@ -844,8 +1051,12 @@ private struct CardBrowserRowView: View {
             .tint(.orange)
         }
         .contextMenu {
+            let isDeck = app.document(row.card.documentID)?.isCardDeck == true
             Button(action: onOpenInMap) {
-                Label("在思维导图中定位", systemImage: "point.3.connected.trianglepath.dotted")
+                Label(
+                    isDeck ? "在导入牌组中查看" : "在思维导图中定位",
+                    systemImage: isDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+                )
             }
             Divider()
             Button(action: onToggleStar) {
@@ -968,41 +1179,66 @@ struct CardsSettingsSheet: View {
 struct CardsAndReviewSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
+    @State private var limitText = ""
+    @FocusState private var isLimitFieldFocused: Bool
 
     var body: some View {
         @Bindable var prefs = app.preferences
         Section {
-            Stepper(value: $prefs.defaultDailyNewLimit, in: 0...200, step: 5) {
-                LabeledContent {
-                    Text("\(prefs.defaultDailyNewLimit) 张")
-                        .monospacedDigit()
+            HStack(spacing: 10) {
+                SettingsRowLabel(title: "每日新卡默认上限", systemImage: "rectangle.stack.badge.plus")
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    TextField("20", text: $limitText)
+                        .textFieldStyle(.plain)
+                        .font(.body.monospacedDigit())
+                        .multilineTextAlignment(.center)
+                        .focused($isLimitFieldFocused)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                        .frame(width: 56, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    isLimitFieldFocused ? Color.primary.opacity(0.35) : Color.primary.opacity(0.10),
+                                    lineWidth: 0.8
+                                )
+                        )
+                        .onChange(of: limitText) { _, newValue in
+                            let digitsOnly = newValue.filter(\.isNumber)
+                            if digitsOnly != newValue {
+                                limitText = digitsOnly
+                                return
+                            }
+                            if let parsed = Int(digitsOnly) {
+                                let clamped = min(max(parsed, 0), 9999)
+                                if clamped != parsed {
+                                    limitText = "\(clamped)"
+                                }
+                                applyDailyNewLimit(clamped)
+                            }
+                        }
+                        .onSubmit {
+                            commitLimitField()
+                        }
+                        .onChange(of: isLimitFieldFocused) { _, focused in
+                            if !focused {
+                                commitLimitField()
+                            }
+                        }
+                    Text("张")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                } label: {
-                    SettingsRowLabel(title: "每日新卡默认上限", systemImage: "plus.rectangle.on.rectangle")
                 }
             }
-            if !app.library.documents.isEmpty {
-                Button {
-                    app.perform {
-                        try app.outline.setAllDailyNewLimits(prefs.defaultDailyNewLimit)
-                        app.info("已更新全部文档的每日新卡上限")
-                    }
-                } label: {
-                    SettingsRowLabel(
-                        title: "将 \(prefs.defaultDailyNewLimit) 张/天应用到全部现有文档",
-                        systemImage: "arrow.triangle.2.circlepath"
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-            Picker(selection: $prefs.hardTriggersRelearn) {
-                Text("短期重学巩固（推荐）").tag(true)
-                Text("仅缩短下次间隔").tag(false)
-            } label: {
-                SettingsRowLabel(title: "「困难」排期策略", systemImage: "tortoise")
-            }
+
             Toggle(isOn: $prefs.progressiveBranchReveal) {
-                SettingsRowLabel(title: "分支卡逐条渐进揭晓", systemImage: "list.bullet.indent")
+                SettingsRowLabel(title: "分支卡逐条渐进揭晓", systemImage: "list.bullet.rectangle.portrait")
             }
             Toggle(isOn: $prefs.autoSpeakOnReveal) {
                 SettingsRowLabel(title: "翻面时自动离线语音朗读", systemImage: "speaker.wave.2")
@@ -1011,14 +1247,33 @@ struct CardsAndReviewSection: View {
                 SettingsRowLabel(title: "评分按钮显示下次复习时间", systemImage: "clock")
             }
             Toggle(isOn: $prefs.enableHaptics) {
-                SettingsRowLabel(title: "触觉震动反馈", systemImage: "iphone.radiowaves.left.and.right")
+                SettingsRowLabel(title: "触觉震动反馈", systemImage: "hand.tap")
             }
         } header: {
             Text("卡片与复习")
         } footer: {
-            Text("复习界面提供「困难、一般、简单」三档选项与滑动评分手势；右上角支持离线语音朗读、默写校验与「熟悉（免后续复习）」。")
+            Text("修改每日新卡上限后将自动同步应用到现有牌组与文档。复习界面提供「困难、一般、简单」三档选项与滑动评分手势。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
+        .onAppear {
+            limitText = "\(app.preferences.defaultDailyNewLimit)"
+        }
+    }
+
+    private func commitLimitField() {
+        let digitsOnly = limitText.filter(\.isNumber)
+        let clamped = min(max(Int(digitsOnly) ?? app.preferences.defaultDailyNewLimit, 0), 9999)
+        limitText = "\(clamped)"
+        applyDailyNewLimit(clamped)
+    }
+
+    private func applyDailyNewLimit(_ limit: Int) {
+        if app.preferences.defaultDailyNewLimit != limit {
+            app.preferences.defaultDailyNewLimit = limit
+        }
+        if app.database != nil {
+            try? app.outline.setAllDailyNewLimits(limit)
+        }
     }
 }
 

@@ -135,6 +135,7 @@ public struct BrowserFilter: Sendable, Hashable {
     }
     public var text: String = ""
     public var documentID: RowID?
+    public var folderID: RowID?
     public var state: StateFilter = .all
     public var grade: CardGrade?
     public var flag: CardFlag?
@@ -142,12 +143,14 @@ public struct BrowserFilter: Sendable, Hashable {
     public init(
         text: String = "",
         documentID: RowID? = nil,
+        folderID: RowID? = nil,
         state: StateFilter = .all,
         grade: CardGrade? = nil,
         flag: CardFlag? = nil
     ) {
         self.text = text
         self.documentID = documentID
+        self.folderID = folderID
         self.state = state
         self.grade = grade
         self.flag = flag
@@ -187,10 +190,23 @@ public struct BrowserRepository: Sendable {
         try database.reader.read { db in try Self.rows(db, filter, now: now, limit: limit) }
     }
 
+    public func summary(documentID: RowID? = nil, folderID: RowID? = nil, now: Date = .now) throws -> BrowserSummary {
+        try database.reader.read { db in try Self.summary(db, documentID: documentID, folderID: folderID, now: now) }
+    }
+
     public static func rows(_ db: Database, _ filter: BrowserFilter, now: Date = .now, limit: Int = 2000) throws -> [BrowserRow] {
         var clauses: [String] = []
         var args: [any DatabaseValueConvertible] = []
-        if let doc = filter.documentID { clauses.append("c.document_id = ?"); args.append(doc) }
+        if let folderID = filter.folderID {
+            let docIDs = try OutlineRepository.recursiveDocumentIDs(db, inFolder: folderID)
+            guard !docIDs.isEmpty else { return [] }
+            let placeholders = Array(repeating: "?", count: docIDs.count).joined(separator: ",")
+            clauses.append("c.document_id IN (\(placeholders))")
+            for id in docIDs { args.append(id) }
+        } else if let doc = filter.documentID {
+            clauses.append("c.document_id = ?")
+            args.append(doc)
+        }
         switch filter.state {
         case .all: break
         case .new: clauses.append("c.state = 'new' AND c.is_suspended = 0 AND c.is_familiar = 0")
@@ -233,10 +249,14 @@ public struct BrowserRepository: Sendable {
         }
     }
 
-    public static func summary(_ db: Database, documentID: RowID? = nil, now: Date = .now) throws -> BrowserSummary {
+    public static func summary(_ db: Database, documentID: RowID? = nil, folderID: RowID? = nil, now: Date = .now) throws -> BrowserSummary {
         var s = BrowserSummary()
         let cards: [Flashcard]
-        if let documentID {
+        if let folderID {
+            let docIDs = try OutlineRepository.recursiveDocumentIDs(db, inFolder: folderID)
+            guard !docIDs.isEmpty else { return s }
+            cards = try Flashcard.filter(docIDs.contains(Column("document_id"))).fetchAll(db)
+        } else if let documentID {
             cards = try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
         } else {
             cards = try Flashcard.fetchAll(db)

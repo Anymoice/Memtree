@@ -58,6 +58,64 @@ extension Document: MindAnkiRecord {
 extension OutlineNode: MindAnkiRecord {
     public static let databaseTableName = "outline_nodes"
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+
+    public init(row: Row) throws {
+        let rawHeading: Int
+        if row.hasColumn("heading_level"), let ext: Int = row["heading_level"] {
+            rawHeading = ext
+        } else {
+            rawHeading = (row["heading"] as Int?) ?? 0
+        }
+        self.init(
+            id: row["id"],
+            documentID: row["document_id"],
+            parentID: row["parent_id"],
+            sortOrder: row["sort_order"],
+            content: row["content"] ?? "",
+            note: row["note"],
+            isCollapsed: (row["is_collapsed"] as Bool?) ?? false,
+            qaCardMode: QACardMode(rawValue: (row["qa_card_mode"] as String?) ?? "none") ?? .none,
+            createdAt: Date(timeIntervalSince1970: (row["created_at"] as Double?) ?? 0),
+            updatedAt: Date(timeIntervalSince1970: (row["updated_at"] as Double?) ?? 0),
+            heading: rawHeading,
+            textStyle: NodeTextStyle(rawValue: (row["text_style"] as Int?) ?? 0),
+            textColor: (row["text_color"] as String?).flatMap(NodeColor.init(rawValue:)),
+            highlight: (row["highlight"] as String?).flatMap(NodeColor.init(rawValue:)),
+            isDone: (row["is_done"] as Bool?) ?? false,
+            customWidth: row["custom_width"] as Int?,
+            numbering: (row["numbering"] as String?).flatMap(NodeNumbering.init(rawValue:)) ?? .none,
+            markers: (row["markers"] as String?) ?? "",
+            richFrontHTML: row.hasColumn("rich_front_html") ? (row["rich_front_html"] as String?) : nil,
+            richBackHTML: row.hasColumn("rich_back_html") ? (row["rich_back_html"] as String?) : nil,
+            richCSS: row.hasColumn("rich_css") ? (row["rich_css"] as String?) : nil
+        )
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["id"] = id
+        container["document_id"] = documentID
+        container["parent_id"] = parentID
+        container["sort_order"] = sortOrder
+        container["content"] = content
+        container["note"] = note
+        container["is_collapsed"] = isCollapsed
+        container["qa_card_mode"] = qaCardMode.rawValue
+        container["created_at"] = createdAt.timeIntervalSince1970
+        container["updated_at"] = updatedAt.timeIntervalSince1970
+        let clampedHeading = NodeHeading.clamp(heading)
+        container["heading"] = min(clampedHeading, 3)
+        container["heading_level"] = clampedHeading
+        container["text_style"] = textStyle.rawValue
+        container["text_color"] = textColor?.rawValue
+        container["highlight"] = highlight?.rawValue
+        container["is_done"] = isDone
+        container["custom_width"] = customWidth
+        container["numbering"] = numbering.rawValue
+        container["markers"] = markers
+        container["rich_front_html"] = richFrontHTML
+        container["rich_back_html"] = richBackHTML
+        container["rich_css"] = richCSS
+    }
 }
 
 extension Flashcard: MindAnkiRecord {

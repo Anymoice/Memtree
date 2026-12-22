@@ -72,7 +72,7 @@ public struct OutlineRepository: Sendable {
 
     // MARK: - Documents
 
-    /// Creates a document with one empty top-level node ready for typing.
+    /// Creates a document with one empty top-level node ready for typing (or an empty card deck when `isCardDeck == true`).
     @discardableResult
     public func createDocument(
         title: String,
@@ -81,6 +81,7 @@ public struct OutlineRepository: Sendable {
         mapStructure: MapStructure = .balanced,
         mapTheme: MapTheme = .mist,
         mapEdge: MapEdgeStyle = .curve,
+        isCardDeck: Bool = false,
         now: Date = .now
     ) throws -> Document {
         try writer.write { db in
@@ -94,11 +95,14 @@ public struct OutlineRepository: Sendable {
                 updatedAt: now,
                 mapStructure: mapStructure,
                 mapTheme: mapTheme,
-                mapEdge: mapEdge
+                mapEdge: mapEdge,
+                isCardDeck: isCardDeck
             )
             try doc.insert(db)
-            var first = OutlineNode(documentID: doc.id!, sortOrder: 1, createdAt: now, updatedAt: now)
-            try first.insert(db)
+            if !isCardDeck {
+                var first = OutlineNode(documentID: doc.id!, sortOrder: 1, createdAt: now, updatedAt: now)
+                try first.insert(db)
+            }
             return doc
         }
     }
@@ -197,6 +201,22 @@ public struct OutlineRepository: Sendable {
         return rows
     }
 
+    /// All document IDs inside `folderID` and any nested sub-folders (recursive CTE).
+    public static func recursiveDocumentIDs(_ db: Database, inFolder folderID: RowID) throws -> [RowID] {
+        try RowID.fetchAll(db, sql: """
+            WITH RECURSIVE sub_folders(id) AS (
+                SELECT ?
+                UNION ALL
+                SELECT f.id FROM folders f JOIN sub_folders sf ON f.parent_id = sf.id
+            )
+            SELECT id FROM documents WHERE folder_id IN (SELECT id FROM sub_folders) ORDER BY sort_order, id
+            """, arguments: [folderID])
+    }
+
+    public func recursiveDocumentIDs(inFolder folderID: RowID) throws -> [RowID] {
+        try database.reader.read { db in try Self.recursiveDocumentIDs(db, inFolder: folderID) }
+    }
+
     // MARK: - Node creation
 
     public enum Placement: Sendable, Hashable {
@@ -281,8 +301,19 @@ public struct OutlineRepository: Sendable {
     public func updateNode(_ id: RowID, content: String? = nil, note: String?? = nil, now: Date = .now) throws -> CardSyncPlan {
         try writer.write { db in
             var node = try Self.require(db, id)
-            if let content { node.content = content }
-            if let note { node.note = note.flatMap { $0.isEmpty ? nil : $0 } }
+            if let content, content != node.content {
+                node.content = content
+                node.richFrontHTML = nil
+                node.richBackHTML = nil
+            }
+            if let note {
+                let cleaned = note.flatMap { $0.isEmpty ? nil : $0 }
+                if cleaned != node.note {
+                    node.note = cleaned
+                    node.richFrontHTML = nil
+                    node.richBackHTML = nil
+                }
+            }
             node.updatedAt = now
             try node.update(db)
             let plan = try CardSync.sync(db, node: node, now: now)

@@ -57,21 +57,35 @@ final class BaiduPanSyncController {
     /// Baidu PCS superfile2 block size (4 MB).
     nonisolated private static let chunkSize = 4 * 1024 * 1024
 
+    private let defaults: UserDefaults
+
     var appKey: String {
-        didSet { UserDefaults.standard.set(appKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.appKeyDefaultsKey) }
+        didSet { defaults.set(appKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.appKeyDefaultsKey) }
+    }
+
+    /// Editable SecretKey persisted directly inside secure credentials so switching to Safari never loses input.
+    var secretKey: String {
+        didSet {
+            let trimmed = secretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if credentials.secretKey != trimmed {
+                var updated = credentials
+                updated.secretKey = trimmed
+                saveCredentials(updated)
+            }
+        }
     }
 
     /// Directory name under `/apps/<appDirName>/` matching the user's Baidu Open Platform app name.
     var appDirName: String {
-        didSet { UserDefaults.standard.set(sanitizedAppDirName, forKey: Self.appDirDefaultsKey) }
+        didSet { defaults.set(appDirName, forKey: Self.appDirDefaultsKey) }
     }
 
     var autoSyncOnLaunch: Bool {
-        didSet { UserDefaults.standard.set(autoSyncOnLaunch, forKey: Self.autoSyncDefaultsKey) }
+        didSet { defaults.set(autoSyncOnLaunch, forKey: Self.autoSyncDefaultsKey) }
     }
 
     private(set) var accountName: String {
-        didSet { UserDefaults.standard.set(accountName, forKey: Self.accountNameDefaultsKey) }
+        didSet { defaults.set(accountName, forKey: Self.accountNameDefaultsKey) }
     }
 
     private(set) var status: Status = .unconfigured
@@ -94,15 +108,20 @@ final class BaiduPanSyncController {
     }
 
     init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let loadedCreds = Self.loadCredentials()
+        self.credentials = loadedCreds
         self.appKey = defaults.string(forKey: Self.appKeyDefaultsKey) ?? ""
+        self.secretKey = loadedCreds.secretKey
         self.appDirName = defaults.string(forKey: Self.appDirDefaultsKey) ?? "Memtree"
         self.accountName = defaults.string(forKey: Self.accountNameDefaultsKey) ?? ""
         self.autoSyncOnLaunch = defaults.bool(forKey: Self.autoSyncDefaultsKey)
-        self.credentials = Self.loadCredentials()
 
         let lastTs = defaults.double(forKey: Self.lastSyncDefaultsKey)
         let lastDate = lastTs > 0 ? Date(timeIntervalSince1970: lastTs) : nil
-        self.status = isConnected ? .idle(lastDate) : .unconfigured
+        self.status = !loadedCreds.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? .idle(lastDate)
+            : .unconfigured
     }
 
     func start(database: AppDatabase) {
@@ -117,13 +136,13 @@ final class BaiduPanSyncController {
     /// Generates the official Baidu OAuth 2.0 `oob` authorization URL:
     /// - Uses `response_type=code` when `secretKey` is provided (enables 10-year `refresh_token` auto-renewal).
     /// - Uses `response_type=token` (Implicit Grant, serverless) when `secretKey` is omitted.
-    func authorizationURL(secretKey: String) -> URL? {
+    func authorizationURL(secretKey overrideSecret: String? = nil) -> URL? {
         let cleanKey = appKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanKey.isEmpty else { return nil }
-        let cleanSecret = secretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveSecret = (overrideSecret ?? secretKey).trimmingCharacters(in: .whitespacesAndNewlines)
         var comps = URLComponents(string: "https://openapi.baidu.com/oauth/2.0/authorize")
         comps?.queryItems = [
-            URLQueryItem(name: "response_type", value: cleanSecret.isEmpty ? "token" : "code"),
+            URLQueryItem(name: "response_type", value: effectiveSecret.isEmpty ? "token" : "code"),
             URLQueryItem(name: "client_id", value: cleanKey),
             URLQueryItem(name: "redirect_uri", value: "oob"),
             URLQueryItem(name: "scope", value: "basic,netdisk"),
@@ -134,12 +153,15 @@ final class BaiduPanSyncController {
     }
 
     /// Accepts:
-    /// 1. Full `oob` redirect URL containing `#access_token=...` or `?code=...`
+    /// 1. Full `oob` redirect URL (or surrounding copied page text) containing `#access_token=...` or `?code=...`
     /// 2. One-time authorization `code` (when `secretKey` is supplied)
     /// 3. Raw `access_token` (e.g. `121.xxxx...`)
-    func connect(pastedInput: String, secretKey: String) async {
+    func connect(pastedInput: String, secretKey overrideSecret: String? = nil) async {
         let raw = pastedInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanSecret = secretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSecret = (overrideSecret ?? secretKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSecret.isEmpty && secretKey != cleanSecret {
+            secretKey = cleanSecret
+        }
         guard !raw.isEmpty else {
             status = .failed("请输入授权码、回调链接或 Access Token")
             return
@@ -163,7 +185,7 @@ final class BaiduPanSyncController {
             } else if let code = parsed.code {
                 let cleanAppKey = appKey.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !cleanAppKey.isEmpty, !cleanSecret.isEmpty else {
-                    status = .failed("使用授权码 (Code) 换取令牌需同时填写 AppKey 与 SecretKey；若不填 SecretKey，请重新打开授权页复制回调地址中的 access_token。")
+                    status = .failed("使用授权码 (Code) 换取令牌需同时填写 AppKey 与 SecretKey；若不填 SecretKey，请清空 SecretKey 后重新打开授权页复制回调链接。")
                     return
                 }
                 let exchanged = try await Self.exchangeAuthorizationCode(
@@ -176,11 +198,11 @@ final class BaiduPanSyncController {
                 accountName = user
                 status = .idle(lastSyncDate)
             } else {
-                // Treat directly as an access token if it looks like a token, or exchange if secretKey exists
+                let candidate = Self.extractBareCredentialToken(from: raw)
                 let cleanAppKey = appKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !raw.contains(".") && !cleanAppKey.isEmpty && !cleanSecret.isEmpty {
+                if !candidate.contains(".") && !cleanAppKey.isEmpty && !cleanSecret.isEmpty {
                     let exchanged = try await Self.exchangeAuthorizationCode(
-                        code: raw,
+                        code: candidate,
                         appKey: cleanAppKey,
                         secretKey: cleanSecret
                     )
@@ -189,8 +211,13 @@ final class BaiduPanSyncController {
                     accountName = user
                     status = .idle(lastSyncDate)
                 } else {
-                    let user = try await Self.fetchUserInfo(accessToken: raw)
-                    let next = StoredCredentials(accessToken: raw, refreshToken: "", secretKey: cleanSecret, expiresAt: nil)
+                    let user = try await Self.fetchUserInfo(accessToken: candidate)
+                    let next = StoredCredentials(
+                        accessToken: candidate,
+                        refreshToken: "",
+                        secretKey: cleanSecret,
+                        expiresAt: nil
+                    )
                     saveCredentials(next)
                     accountName = user
                     status = .idle(lastSyncDate)
@@ -202,10 +229,11 @@ final class BaiduPanSyncController {
     }
 
     func disconnect() {
-        credentials = StoredCredentials()
-        Self.clearCredentials()
+        let keptSecret = credentials.secretKey
+        credentials = StoredCredentials(secretKey: keptSecret)
+        saveCredentials(credentials)
         accountName = ""
-        UserDefaults.standard.removeObject(forKey: Self.lastSyncDefaultsKey)
+        defaults.removeObject(forKey: Self.lastSyncDefaultsKey)
         status = .unconfigured
     }
 
@@ -302,13 +330,13 @@ final class BaiduPanSyncController {
     }
 
     private var lastSyncDate: Date? {
-        let ts = UserDefaults.standard.double(forKey: Self.lastSyncDefaultsKey)
+        let ts = defaults.double(forKey: Self.lastSyncDefaultsKey)
         return ts > 0 ? Date(timeIntervalSince1970: ts) : nil
     }
 
     private func recordSyncSuccess() {
         let now = Date()
-        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastSyncDefaultsKey)
+        defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncDefaultsKey)
         status = .idle(now)
     }
 
@@ -333,8 +361,29 @@ final class BaiduPanSyncController {
     // MARK: - Input Parser
 
     nonisolated static func parseInput(_ input: String) -> (accessToken: String?, refreshToken: String?, expiresIn: Int?, code: String?) {
-        // Check URL fragment (#access_token=...) or query (?code=... / ?access_token=...)
-        if let url = URL(string: input), url.scheme != nil {
+        let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedInput.isEmpty else { return (nil, nil, nil, nil) }
+
+        // 1. JSON payload paste (e.g. {"access_token":"...", "refresh_token":"...", "expires_in":2592000})
+        if trimmedInput.hasPrefix("{"),
+           let data = trimmedInput.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(TokenResponse.self, from: data),
+           let token = decoded.access_token, !token.isEmpty {
+            return (token, decoded.refresh_token, decoded.expires_in, nil)
+        }
+
+        // 2. Direct URL or URL embedded inside copied multi-line web page text
+        let candidateURLString: String? = {
+            if let u = URL(string: trimmedInput), u.scheme != nil {
+                return trimmedInput
+            }
+            if let range = trimmedInput.range(of: #"https?://[^\s"'<>]+"#, options: .regularExpression) {
+                return String(trimmedInput[range])
+            }
+            return nil
+        }()
+
+        if let urlStr = candidateURLString, let url = URL(string: urlStr), url.scheme != nil {
             var pairs: [String: String] = [:]
             if let qItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
                 for item in qItems {
@@ -355,20 +404,53 @@ final class BaiduPanSyncController {
                 return (nil, nil, nil, code)
             }
         }
-        // Also handle pasted fragment strings like "access_token=121.xxx&expires_in=2592000"
-        if input.contains("access_token=") {
-            let trimmed = input.trimmingCharacters(in: CharacterSet(charactersIn: "#?"))
-            var comps = URLComponents()
-            comps.query = trimmed
-            var pairs: [String: String] = [:]
-            for item in comps.queryItems ?? [] {
-                if let v = item.value { pairs[item.name] = v }
-            }
-            if let token = pairs["access_token"], !token.isEmpty {
-                return (token, pairs["refresh_token"], pairs["expires_in"].flatMap(Int.init), nil)
+
+        // 3. Pasted query / fragment snippets like "access_token=121.xxx&expires_in=2592000" or "code=abcd1234"
+        for line in trimmedInput.components(separatedBy: .newlines) {
+            let cleanLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#?&"))
+            if cleanLine.contains("access_token=") || cleanLine.hasPrefix("code=") || cleanLine.contains("&code=") {
+                let queryPart: String
+                if let idx = cleanLine.range(of: "access_token=")?.lowerBound {
+                    queryPart = String(cleanLine[idx...])
+                } else if let idx = cleanLine.range(of: "code=")?.lowerBound {
+                    queryPart = String(cleanLine[idx...])
+                } else {
+                    queryPart = cleanLine
+                }
+                var comps = URLComponents()
+                comps.query = queryPart
+                var pairs: [String: String] = [:]
+                for item in comps.queryItems ?? [] {
+                    if let v = item.value { pairs[item.name] = v }
+                }
+                if let token = pairs["access_token"], !token.isEmpty {
+                    return (token, pairs["refresh_token"], pairs["expires_in"].flatMap(Int.init), nil)
+                }
+                if let code = pairs["code"], !code.isEmpty {
+                    return (nil, nil, nil, code)
+                }
             }
         }
+
         return (nil, nil, nil, nil)
+    }
+
+    /// Extracts a clean token or authorization code from multi-line or labeled copied text
+    /// (e.g. `"授权码：\n 8f29a4b1..."`).
+    nonisolated static func extractBareCredentialToken(from raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Prefer the longest ASCII token-like run (`[A-Za-z0-9._-]+`) of length >= 12
+        var matches: [String] = []
+        var searchRange = trimmed.startIndex..<trimmed.endIndex
+        while let r = trimmed.range(of: #"[A-Za-z0-9._\-]{12,}"#, options: .regularExpression, range: searchRange) {
+            matches.append(String(trimmed[r]))
+            searchRange = r.upperBound..<trimmed.endIndex
+        }
+        if let best = matches.max(by: { $0.count < $1.count }) {
+            return best
+        }
+        return trimmed.components(separatedBy: .whitespacesAndNewlines).joined()
     }
 
     // MARK: - Baidu OpenAPI & xpan Networking

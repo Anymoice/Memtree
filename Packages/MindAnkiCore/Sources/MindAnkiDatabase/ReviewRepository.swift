@@ -8,8 +8,12 @@ import MindAnkiSync
 public enum ReviewScope: Sendable, Hashable, Codable {
     /// Daily FSRS queue (due + daily new limit). `nil` = every document.
     case daily(documentID: RowID?)
+    /// Daily FSRS queue restricted to all documents recursively inside a folder group.
+    case dailyFolder(RowID)
     /// Every active card of a document (cram).
     case document(RowID)
+    /// Every active card recursively inside a folder group (cram).
+    case folder(RowID)
     /// Every active card under a node, the node included (mind-map branch review).
     case subtree(RowID)
     /// Every active card on nodes carrying `#tag`.
@@ -25,7 +29,12 @@ public enum ReviewScope: Sendable, Hashable, Codable {
     /// Explicit multi-selected card IDs from the card browser.
     case custom([RowID])
 
-    public var isDaily: Bool { if case .daily = self { true } else { false } }
+    public var isDaily: Bool {
+        switch self {
+        case .daily, .dailyFolder: true
+        default: false
+        }
+    }
 }
 
 /// Per-deck counters shown as badges.
@@ -169,30 +178,22 @@ public struct ReviewRepository: Sendable {
     func queue(_ db: Database, _ scope: ReviewScope, now: Date) throws -> [Flashcard] {
         switch scope {
         case .daily(let documentID):
-            let counts = try Self.deckCounts(db, now: now, studyDay: studyDay, learnAhead: learnAhead)
-            let docFilter = documentID.map { "AND document_id = \($0)" } ?? ""
-            let learning = try Flashcard.fetchAll(db, sql: """
-                SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state IN ('learning','relearning')
-                AND due_at <= ? \(docFilter) ORDER BY due_at
-                """, arguments: [now.timeIntervalSince1970 + learnAhead])
-            let reviews = try Flashcard.fetchAll(db, sql: """
-                SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review'
-                AND due_at < ? \(docFilter) ORDER BY due_at
-                """, arguments: [studyDay.end(of: now).timeIntervalSince1970])
-            var fresh: [Flashcard] = []
-            let docs = documentID.map { [$0] } ?? Array(counts.keys).sorted()
-            for doc in docs {
-                let limit = counts[doc]?.newAvailable ?? 0
-                guard limit > 0 else { continue }
-                fresh += try Flashcard.fetchAll(db, sql: """
-                    SELECT c.* FROM flashcards c JOIN outline_nodes n ON n.id = c.node_id
-                    WHERE c.document_id = ? AND c.is_suspended = 0 AND c.is_familiar = 0 AND c.state = 'new'
-                    ORDER BY c.created_at, n.sort_order, c.cloze_index LIMIT ?
-                    """, arguments: [doc, limit])
-            }
-            return learning + reviews + fresh
+            return try dailyQueue(db, documentIDs: documentID.map { [$0] }, now: now)
+        case .dailyFolder(let folderID):
+            let docIDs = try OutlineRepository.recursiveDocumentIDs(db, inFolder: folderID)
+            guard !docIDs.isEmpty else { return [] }
+            return try dailyQueue(db, documentIDs: docIDs, now: now)
         case .document(let id):
             return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE document_id = ? AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id", arguments: [id])
+        case .folder(let folderID):
+            let docIDs = try OutlineRepository.recursiveDocumentIDs(db, inFolder: folderID)
+            guard !docIDs.isEmpty else { return [] }
+            let placeholders = Array(repeating: "?", count: docIDs.count).joined(separator: ",")
+            return try Flashcard.fetchAll(
+                db,
+                sql: "SELECT * FROM flashcards WHERE document_id IN (\(placeholders)) AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id",
+                arguments: StatementArguments(docIDs)
+            )
         case .subtree(let root):
             let ids = try OutlineRepository.subtreeIDs(db, rootID: root)
             let all = try Flashcard
@@ -231,6 +232,38 @@ public struct ReviewRepository: Sendable {
             let byID = Dictionary(uniqueKeysWithValues: fetched.compactMap { c in c.id.map { ($0, c) } })
             return ids.compactMap { byID[$0] }
         }
+    }
+
+    private func dailyQueue(_ db: Database, documentIDs: [RowID]?, now: Date) throws -> [Flashcard] {
+        let counts = try Self.deckCounts(db, now: now, studyDay: studyDay, learnAhead: learnAhead)
+        let docFilter: String
+        if let documentIDs {
+            guard !documentIDs.isEmpty else { return [] }
+            let list = documentIDs.map(String.init).joined(separator: ",")
+            docFilter = "AND document_id IN (\(list))"
+        } else {
+            docFilter = ""
+        }
+        let learning = try Flashcard.fetchAll(db, sql: """
+            SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state IN ('learning','relearning')
+            AND due_at <= ? \(docFilter) ORDER BY due_at
+            """, arguments: [now.timeIntervalSince1970 + learnAhead])
+        let reviews = try Flashcard.fetchAll(db, sql: """
+            SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review'
+            AND due_at < ? \(docFilter) ORDER BY due_at
+            """, arguments: [studyDay.end(of: now).timeIntervalSince1970])
+        var fresh: [Flashcard] = []
+        let docs = documentIDs ?? Array(counts.keys).sorted()
+        for doc in docs {
+            let limit = counts[doc]?.newAvailable ?? 0
+            guard limit > 0 else { continue }
+            fresh += try Flashcard.fetchAll(db, sql: """
+                SELECT c.* FROM flashcards c JOIN outline_nodes n ON n.id = c.node_id
+                WHERE c.document_id = ? AND c.is_suspended = 0 AND c.is_familiar = 0 AND c.state = 'new'
+                ORDER BY c.created_at, n.sort_order, c.cloze_index LIMIT ?
+                """, arguments: [doc, limit])
+        }
+        return learning + reviews + fresh
     }
 
     // MARK: Grading

@@ -233,6 +233,38 @@ public enum AnkiHTML {
         return text
     }
 
+    /// Rewrites `<img src="old">` and `[sound:old]` references inside raw Anki HTML using `renames`.
+    public static func rewriteMediaReferences(inHTML html: String, renames: [String: String]) -> String {
+        guard !renames.isEmpty else { return html }
+        var out = ""
+        var i = html.startIndex
+        while let open = html.range(of: "<", range: i..<html.endIndex) {
+            out += html[i..<open.lowerBound]
+            if let tag = parseTag(in: html, at: open.lowerBound),
+               tag.name == "img", !tag.isClosing,
+               let src = tag.attributes["src"]?.trimmingCharacters(in: .whitespaces),
+               let newSrc = renames[src] {
+                let rawTag = String(html[open.lowerBound..<tag.end])
+                let replaced = rawTag
+                    .replacingOccurrences(of: "\"\(src)\"", with: "\"\(escape(newSrc))\"")
+                    .replacingOccurrences(of: "'\(src)'", with: "'\(escape(newSrc))'")
+                out += replaced
+                i = tag.end
+            } else if let tag = parseTag(in: html, at: open.lowerBound) {
+                out += html[open.lowerBound..<tag.end]
+                i = tag.end
+            } else {
+                out += "<"
+                i = open.upperBound
+            }
+        }
+        out += html[i...]
+        out = replace(soundPattern, in: out) { groups in
+            "[sound:\(renames[groups[1]] ?? groups[1])]"
+        }
+        return out
+    }
+
     static func isLocalMediaName(_ name: String) -> Bool {
         !name.isEmpty && !name.contains("://") && !name.lowercased().hasPrefix("data:")
     }

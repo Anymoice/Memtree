@@ -217,69 +217,80 @@ final class MindMapMeasurer {
 
 // MARK: - Isolated Inline Title & Inline Note Editors (Zero-Lag, Paste-Filtered)
 
-/// Isolates keystroke `@State` locally for node title editing and tracks genuine typed characters.
+/// Native AppKit/UIKit inline node title editor with full CJK IME support and paste-filtered typing stats.
 private struct InlineNodeEditorView: View {
     let nodeID: RowID
     let initialText: String
-    let font: Font
+    let initialSeed: String?
+    let fontSize: CGFloat
+    let isBold: Bool
+    let isSemibold: Bool
+    let isItalic: Bool
     let textColor: Color
     let onCommit: (RowID, String, Int) -> Void
     let onCancel: () -> Void
+    let onSwitchToNote: () -> Void
 
     @State private var draft: String
-    @State private var previousDraft: String
     @State private var typedCount = 0
     @State private var didFinish = false
-    @FocusState private var isFieldFocused: Bool
 
     init(
         nodeID: RowID,
         initialText: String,
-        font: Font,
+        initialSeed: String? = nil,
+        fontSize: CGFloat,
+        isBold: Bool,
+        isSemibold: Bool,
+        isItalic: Bool,
         textColor: Color,
         onCommit: @escaping (RowID, String, Int) -> Void,
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        onSwitchToNote: @escaping () -> Void
     ) {
         self.nodeID = nodeID
         self.initialText = initialText
-        self.font = font
+        self.initialSeed = initialSeed
+        self.fontSize = fontSize
+        self.isBold = isBold
+        self.isSemibold = isSemibold
+        self.isItalic = isItalic
         self.textColor = textColor
         self.onCommit = onCommit
         self.onCancel = onCancel
+        self.onSwitchToNote = onSwitchToNote
         _draft = State(initialValue: initialText)
-        _previousDraft = State(initialValue: initialText)
     }
 
     var body: some View {
-        TextField("输入主题…", text: $draft, axis: .vertical)
-            .textFieldStyle(.plain)
-            .font(font)
-            .foregroundStyle(textColor)
-            .focused($isFieldFocused)
-            .onChange(of: draft) { _, newValue in
-                typedCount += EditCharacterCounter.typedDelta(from: previousDraft, to: newValue)
-                previousDraft = newValue
-            }
-            .onSubmit {
-                finishCommit()
-            }
-            #if os(macOS)
-            .onExitCommand {
+        MindMapNativeTextEditor(
+            text: $draft,
+            placeholder: "输入主题…",
+            fontSize: fontSize,
+            isBold: isBold,
+            isSemibold: isSemibold,
+            isItalic: isItalic,
+            textColor: textColor,
+            commitsOnReturn: true,
+            initialSeed: initialSeed,
+            onTypedDelta: { typedCount += $0 },
+            onCommit: { finishCommit() },
+            onCancel: {
                 didFinish = true
                 onCancel()
+            },
+            onSwitchToNote: {
+                finishCommit()
+                onSwitchToNote()
             }
-            #endif
-            .onAppear {
-                DispatchQueue.main.async {
-                    isFieldFocused = true
-                }
+        )
+        .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+        .onDisappear {
+            if !didFinish {
+                didFinish = true
+                onCommit(nodeID, draft, typedCount)
             }
-            .onDisappear {
-                if !didFinish {
-                    didFinish = true
-                    onCommit(nodeID, draft, typedCount)
-                }
-            }
+        }
     }
 
     private func finishCommit() {
@@ -289,40 +300,43 @@ private struct InlineNodeEditorView: View {
     }
 }
 
-/// Direct inline note editor embedded right inside the Mind Map node card (no modal sheet jump!).
+/// Direct inline note editor embedded right inside the Mind Map node card using native IME text view.
 private struct InlineNoteEditorView: View {
     let nodeID: RowID
     let initialNote: String
+    let fontSize: CGFloat
     let isRoot: Bool
     let isDark: Bool
     let textColor: Color
     let onCommit: (RowID, String, Int) -> Void
     let onCancel: () -> Void
+    let onSwitchToTitle: () -> Void
 
     @State private var draft: String
-    @State private var previousDraft: String
     @State private var typedCount = 0
     @State private var didFinish = false
-    @FocusState private var isFocused: Bool
 
     init(
         nodeID: RowID,
         initialNote: String,
+        fontSize: CGFloat,
         isRoot: Bool,
         isDark: Bool,
         textColor: Color,
         onCommit: @escaping (RowID, String, Int) -> Void,
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        onSwitchToTitle: @escaping () -> Void
     ) {
         self.nodeID = nodeID
         self.initialNote = initialNote
+        self.fontSize = fontSize
         self.isRoot = isRoot
         self.isDark = isDark
         self.textColor = textColor
         self.onCommit = onCommit
         self.onCancel = onCancel
+        self.onSwitchToTitle = onSwitchToTitle
         _draft = State(initialValue: initialNote)
-        _previousDraft = State(initialValue: initialNote)
     }
 
     var body: some View {
@@ -334,7 +348,7 @@ private struct InlineNoteEditorView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
                     Text("备注")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
                         .foregroundStyle(isRoot ? Color.white.opacity(0.9) : Color.orange)
                     Spacer(minLength: 4)
                     if !draft.isEmpty {
@@ -342,7 +356,7 @@ private struct InlineNoteEditorView: View {
                             draft = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: max(11, fontSize * 0.95)))
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -352,7 +366,7 @@ private struct InlineNoteEditorView: View {
                         finishCommit()
                     } label: {
                         Text("完成")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -361,22 +375,28 @@ private struct InlineNoteEditorView: View {
                     .buttonStyle(.plain)
                 }
 
-                TextField("直接在此输入备注…", text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: MapNodeStyle.noteFontSize))
-                    .foregroundStyle(textColor)
-                    .lineLimit(2...5)
-                    .focused($isFocused)
-                    .onChange(of: draft) { _, newValue in
-                        typedCount += EditCharacterCounter.typedDelta(from: previousDraft, to: newValue)
-                        previousDraft = newValue
-                    }
-                    #if os(macOS)
-                    .onExitCommand {
+                MindMapNativeTextEditor(
+                    text: $draft,
+                    placeholder: "直接在此输入备注…",
+                    fontSize: fontSize,
+                    isBold: false,
+                    isSemibold: false,
+                    isItalic: false,
+                    textColor: textColor,
+                    commitsOnReturn: false,
+                    initialSeed: nil,
+                    onTypedDelta: { typedCount += $0 },
+                    onCommit: { finishCommit() },
+                    onCancel: {
                         didFinish = true
                         onCancel()
+                    },
+                    onSwitchToNote: {
+                        finishCommit()
+                        onSwitchToTitle()
                     }
-                    #endif
+                )
+                .frame(minWidth: 140, minHeight: max(32, fontSize * 2.4), maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 7)
@@ -390,11 +410,6 @@ private struct InlineNoteEditorView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(Color.orange.opacity(0.55), lineWidth: 1)
         )
-        .onAppear {
-            DispatchQueue.main.async {
-                isFocused = true
-            }
-        }
         .onDisappear {
             if !didFinish {
                 didFinish = true
@@ -595,6 +610,7 @@ struct MindMapCanvas: View {
     var revealedRecallNodes: Set<RowID> = []
     var editing: RowID?
     var noteEditing: RowID?
+    var initialEditSeed: String? = nil
     var precomputedLayout: MindMapLayout.Result? = nil
     /// Unscaled visible canvas rect for viewport culling (`nil` = draw everything, e.g. PNG export).
     var visibleCanvasRect: CGRect? = nil
@@ -607,6 +623,8 @@ struct MindMapCanvas: View {
     var onCancelEdit: () -> Void = {}
     var onCommitNoteEdit: (RowID, String, Int) -> Void = { _, _, _ in }
     var onCancelNoteEdit: () -> Void = {}
+    var onSwitchToNoteEdit: (RowID) -> Void = { _ in }
+    var onSwitchToTitleEdit: (RowID) -> Void = { _ in }
     var onLiveResizeWidth: ((RowID, CGFloat?) -> Void)? = nil
     var onCommitResizeWidth: ((RowID, Int?) -> Void)? = nil
     var onSelectRelation: ((MindMapRelation) -> Void)? = nil
@@ -615,6 +633,17 @@ struct MindMapCanvas: View {
     var contextMenu: ((RowID) -> AnyView)?
 
     static let margin: CGFloat = 76
+    /// Maximum scaled tile dimension (`2048 pt` = `6144 px` on `@3x` iOS, strictly well under
+    /// Metal / CoreAnimation's `16,384 px` texture hardware limit so 2,000–5,000+ expanded
+    /// nodes NEVER clip, fracture, or drop backing textures).
+    private static let tilePixelSpan: CGFloat = 2048
+
+    private struct CanvasTileSpec: Hashable, Identifiable {
+        var col: Int
+        var row: Int
+        var rect: CGRect
+        var id: String { "\(col)_\(row)" }
+    }
 
     private var palette: MapPalette { theme.palette }
 
@@ -760,40 +789,104 @@ struct MindMapCanvas: View {
         return box
     }
 
+    private func computeVisibleTiles(scaledSize: CGSize, scale s: CGFloat, cullRect: CGRect?) -> [CanvasTileSpec] {
+        let totalW = max(scaledSize.width, 1)
+        let totalH = max(scaledSize.height, 1)
+        let span = Self.tilePixelSpan
+        let maxCol = max(0, Int(ceil(totalW / span)) - 1)
+        let maxRow = max(0, Int(ceil(totalH / span)) - 1)
+
+        let minCol: Int
+        let endCol: Int
+        let minRow: Int
+        let endRow: Int
+
+        if let cullRect {
+            let scaledWindow = CGRect(
+                x: cullRect.minX * s,
+                y: cullRect.minY * s,
+                width: cullRect.width * s,
+                height: cullRect.height * s
+            )
+            minCol = min(maxCol, max(0, Int(floor(scaledWindow.minX / span))))
+            endCol = min(maxCol, max(minCol, Int(floor(max(scaledWindow.minX, scaledWindow.maxX - 0.01) / span))))
+            minRow = min(maxRow, max(0, Int(floor(scaledWindow.minY / span))))
+            endRow = min(maxRow, max(minRow, Int(floor(max(scaledWindow.minY, scaledWindow.maxY - 0.01) / span))))
+        } else {
+            minCol = 0
+            endCol = maxCol
+            minRow = 0
+            endRow = maxRow
+        }
+
+        var tiles: [CanvasTileSpec] = []
+        tiles.reserveCapacity((endCol - minCol + 1) * (endRow - minRow + 1))
+        for r in minRow...endRow {
+            for c in minCol...endCol {
+                let x = CGFloat(c) * span
+                let y = CGFloat(r) * span
+                let w = min(span, totalW - x)
+                let h = min(span, totalH - y)
+                if w > 0.5 && h > 0.5 {
+                    tiles.append(CanvasTileSpec(col: c, row: r, rect: CGRect(x: x, y: y, width: w, height: h)))
+                }
+            }
+        }
+        return tiles
+    }
+
     var body: some View {
         let result = layout
         let m = Self.margin
         let s = max(zoomScale, 0.1)
         let naturalSize = CGSize(width: result.bounds.width + m * 2, height: result.bounds.height + m * 2)
         let scaledSize = CGSize(width: naturalSize.width * s, height: naturalSize.height * s)
-        let cullRect = visibleCanvasRect?.insetBy(dx: -360, dy: -360)
+        let cullRect = visibleCanvasRect?.insetBy(dx: -420, dy: -420)
+        let tiles = computeVisibleTiles(scaledSize: scaledSize, scale: s, cullRect: cullRect)
 
         ZStack(alignment: .topLeading) {
-            // 1. Single GPU Canvas drawing background grid, groups, edges, static nodes, badges & collapse pills
-            Canvas { ctx, _ in
-                ctx.scaleBy(x: s, y: s)
-                if showGrid {
-                    drawDotGrid(ctx, size: naturalSize, cullRect: cullRect)
-                }
-                drawGroups(ctx, result: result, margin: m, cullRect: cullRect)
-                drawEdges(ctx, result: result, margin: m, cullRect: cullRect)
-                drawNodes(ctx, result: result, margin: m, cullRect: cullRect)
-                drawCollapsePills(ctx, result: result, margin: m, cullRect: cullRect)
-                drawRelations(ctx, result: result, margin: m)
-            }
-            .frame(width: scaledSize.width, height: scaledSize.height)
-            .contentShape(Rectangle())
-            .gesture(
-                SpatialTapGesture(count: 1)
-                    .onEnded { value in
-                        let unscaled = CGPoint(x: value.location.x / s, y: value.location.y / s)
-                        if let onSpatialTap {
-                            onSpatialTap(unscaled)
+            // 0. Zero-VRAM full-extent hit surface for scrolling and O(1) spatial tap hit-testing
+            Color.clear
+                .frame(width: scaledSize.width, height: scaledSize.height)
+                .contentShape(Rectangle())
+                .gesture(
+                    SpatialTapGesture(count: 1)
+                        .onEnded { value in
+                            let unscaled = CGPoint(x: value.location.x / s, y: value.location.y / s)
+                            if let onSpatialTap {
+                                onSpatialTap(unscaled)
+                            }
                         }
-                    }
-            )
+                )
 
-            // 2. Scroll anchors for programmatic ScrollViewReader centering (tiny 1pt invisible markers, capped for huge trees)
+            // 1. Virtualized 2048x2048pt GPU Canvas Tiles — eliminates Metal's 16,384px texture cutoff
+            //    so 2,000–5,000+ fully expanded nodes render 100% crisp from top to bottom at 120fps!
+            ForEach(tiles) { tile in
+                let tileUnscaled = CGRect(
+                    x: tile.rect.minX / s,
+                    y: tile.rect.minY / s,
+                    width: tile.rect.width / s,
+                    height: tile.rect.height / s
+                )
+                let tileCull = tileUnscaled.insetBy(dx: -180, dy: -180)
+                Canvas { ctx, _ in
+                    ctx.translateBy(x: -tile.rect.minX, y: -tile.rect.minY)
+                    ctx.scaleBy(x: s, y: s)
+                    if showGrid {
+                        drawDotGrid(ctx, size: naturalSize, cullRect: tileCull)
+                    }
+                    drawGroups(ctx, result: result, margin: m, cullRect: tileCull)
+                    drawEdges(ctx, result: result, margin: m, cullRect: tileCull)
+                    drawNodes(ctx, result: result, margin: m, cullRect: tileCull)
+                    drawCollapsePills(ctx, result: result, margin: m, cullRect: tileCull)
+                    drawRelations(ctx, result: result, margin: m, cullRect: tileCull)
+                }
+                .frame(width: tile.rect.width, height: tile.rect.height)
+                .position(x: tile.rect.midX, y: tile.rect.midY)
+                .allowsHitTesting(false)
+            }
+
+            // 2. Scroll anchors for programmatic ScrollViewReader centering
             Color.clear
                 .frame(width: 1, height: 1)
                 .position(
@@ -835,14 +928,15 @@ struct MindMapCanvas: View {
             }
 
             // 4. Active Selected / Inline-Editing Node Overlay (ONLY 1 live SwiftUI subtree!)
-            if let activeID = selected ?? editing ?? noteEditing,
+            if let activeID = editing ?? noteEditing ?? selected,
                let frame = result.frames[activeID] {
                 activeNodeOverlay(id: activeID, frame: frame, margin: m, scale: s)
             }
 
             // 5. Group title badges (clickable to edit / delete boundary or summary brace)
             ForEach(groups) { group in
-                if let box = groupBoundingRect(group, result: result, margin: m) {
+                if let box = groupBoundingRect(group, result: result, margin: m),
+                   (cullRect == nil || box.insetBy(dx: -120, dy: -60).intersects(cullRect!)) {
                     groupBadgeView(group: group, box: box, isLeft: groupIsLeftBranch(group, result: result), scale: s)
                 }
             }
@@ -855,7 +949,9 @@ struct MindMapCanvas: View {
                         to: b.rect.offsetBy(dx: m, dy: m),
                         curvature: rel.curvature
                     )
-                    relationPillView(rel: rel, at: CGPoint(x: curve.mid.x * s, y: curve.mid.y * s))
+                    if cullRect == nil || cullRect!.insetBy(dx: -80, dy: -80).contains(curve.mid) {
+                        relationPillView(rel: rel, at: CGPoint(x: curve.mid.x * s, y: curve.mid.y * s))
+                    }
                 }
             }
         }
@@ -879,7 +975,7 @@ struct MindMapCanvas: View {
         return ids
     }
 
-    // MARK: Active Selected Node Live Overlay (Inline Title / Inline Note / Width Handle / Context Menu)
+    // MARK: Active Selected Node Live Overlay (Unwarped Native IME Title & Note Editors / Width Handle / Context Menu)
 
     @ViewBuilder
     private func activeNodeOverlay(id: RowID, frame: MindMapLayout.Frame, margin m: CGFloat, scale s: CGFloat) -> some View {
@@ -890,91 +986,111 @@ struct MindMapCanvas: View {
         let isEditingTitle = editing == id
         let isEditingNote = noteEditing == id
 
-        ZStack(alignment: .leading) {
-            if isEditingTitle || isEditingNote {
-                // Crisp live card surface while editing title or inline note
-                let branch = palette.branchColor(frame.branchIndex)
-                let shape = RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                Group {
-                    if isRoot {
-                        shape.fill(palette.rootFill)
-                    } else if style.depth == 1 {
-                        shape.fill(palette.canvas)
-                            .overlay(shape.fill(branch.opacity(palette.topicFillOpacity)))
-                            .overlay(shape.strokeBorder(branch.opacity(0.85), lineWidth: 1.2))
-                    } else {
-                        shape.fill(palette.boxFill)
-                            .overlay(shape.strokeBorder(branch.opacity(0.55), lineWidth: 1))
-                    }
+        if isEditingTitle || isEditingNote {
+            // Unwarped native IME surface rendered directly at scaled screen pixels (NO `.scaleEffect` or `.draggable`),
+            // ensuring macOS Chinese IME candidate windows and iOS keyboard loupes align to exact cursor coordinates.
+            let branch = palette.branchColor(frame.branchIndex)
+            let cr = style.cornerRadius * s
+            let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
+            let cardWidth = max(r.width * s, isEditingNote ? 220 : 156)
+            let minCardHeight = max(r.height * s, 36)
+
+            VStack(alignment: .leading, spacing: 5 * s) {
+                if isEditingTitle {
+                    InlineNodeEditorView(
+                        nodeID: id,
+                        initialText: node?.content ?? "",
+                        initialSeed: initialEditSeed,
+                        fontSize: style.fontSize * s,
+                        isBold: style.isBold,
+                        isSemibold: style.isSemibold,
+                        isItalic: style.textStyle.contains(.italic),
+                        textColor: isRoot ? palette.rootText : palette.text,
+                        onCommit: onCommitEdit,
+                        onCancel: onCancelEdit,
+                        onSwitchToNote: { onSwitchToNoteEdit(id) }
+                    )
+                } else {
+                    Text(label(id))
+                        .font(.system(
+                            size: style.fontSize * s,
+                            weight: style.isBold ? .bold : (style.isSemibold ? .semibold : .regular),
+                            design: .rounded
+                        ))
+                        .foregroundStyle(node?.textColor?.color ?? (isRoot ? palette.rootText : palette.text))
+                        .lineLimit(3)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    if isEditingTitle {
-                        InlineNodeEditorView(
+                if isEditingNote {
+                    InlineNoteEditorView(
+                        nodeID: id,
+                        initialNote: node?.note ?? "",
+                        fontSize: MapNodeStyle.noteFontSize * s,
+                        isRoot: isRoot,
+                        isDark: palette.isDark,
+                        textColor: isRoot ? palette.rootText : palette.text,
+                        onCommit: onCommitNoteEdit,
+                        onCancel: onCancelNoteEdit,
+                        onSwitchToTitle: { onSwitchToTitleEdit(id) }
+                    )
+                }
+            }
+            .padding(.horizontal, style.padding.width * s)
+            .padding(.vertical, style.padding.height * s)
+            .frame(width: cardWidth, alignment: .leading)
+            .frame(minHeight: minCardHeight)
+            .background {
+                if isRoot {
+                    shape.fill(palette.rootFill)
+                } else if style.depth == 1 {
+                    shape.fill(palette.canvas)
+                        .overlay(shape.fill(branch.opacity(palette.topicFillOpacity)))
+                        .overlay(shape.strokeBorder(branch.opacity(0.85), lineWidth: 1.2))
+                } else {
+                    shape.fill(palette.boxFill)
+                        .overlay(shape.strokeBorder(branch.opacity(0.55), lineWidth: 1))
+                }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cr + 3, style: .continuous)
+                    .strokeBorder(palette.rootFill, lineWidth: 2.2)
+                    .padding(-3)
+            }
+            .shadow(color: .black.opacity(palette.isDark ? 0.34 : 0.14), radius: 10, y: 4)
+            .position(x: (r.minX * s) + cardWidth * 0.5, y: r.midY * s)
+        } else {
+            Color.clear
+                .frame(width: r.width, height: r.height)
+                .overlay {
+                    RoundedRectangle(cornerRadius: style.cornerRadius + 3, style: .continuous)
+                        .strokeBorder(palette.rootFill, lineWidth: 2.2)
+                        .padding(-3)
+                }
+                .overlay(alignment: .trailing) {
+                    if onCommitResizeWidth != nil {
+                        NodeWidthResizeHandle(
                             nodeID: id,
-                            initialText: node?.content ?? "",
-                            font: style.font,
-                            textColor: isRoot ? palette.rootText : palette.text,
-                            onCommit: onCommitEdit,
-                            onCancel: onCancelEdit
+                            currentWidth: r.width,
+                            hasCustomWidth: node?.customWidth != nil,
+                            zoomScale: s,
+                            tint: palette.rootFill,
+                            onLiveWidth: { onLiveResizeWidth?(id, $0) },
+                            onCommitWidth: { onCommitResizeWidth?(id, $0) }
                         )
-                    } else {
-                        Text(label(id))
-                            .font(style.font)
-                            .foregroundStyle(node?.textColor?.color ?? (isRoot ? palette.rootText : palette.text))
-                            .lineLimit(3)
-                    }
-
-                    if isEditingNote {
-                        InlineNoteEditorView(
-                            nodeID: id,
-                            initialNote: node?.note ?? "",
-                            isRoot: isRoot,
-                            isDark: palette.isDark,
-                            textColor: isRoot ? palette.rootText : palette.text,
-                            onCommit: onCommitNoteEdit,
-                            onCancel: onCancelNoteEdit
-                        )
+                        .offset(x: 7)
                     }
                 }
-                .padding(.horizontal, style.padding.width)
-                .padding(.vertical, style.padding.height)
-            } else {
-                Color.clear
-            }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onSpatialTap?(CGPoint(x: r.midX, y: r.midY))
+                }
+                .contextMenu {
+                    if let menu = contextMenu { menu(id) }
+                }
+                .modifier(NodeDragDrop(id: id, label: label(id), tint: palette.rootFill, onDrop: onDrop))
+                .scaleEffect(s, anchor: .center)
+                .position(x: r.midX * s, y: r.midY * s)
         }
-        .frame(width: r.width, height: r.height)
-        .overlay {
-            RoundedRectangle(cornerRadius: style.cornerRadius + 3, style: .continuous)
-                .strokeBorder(palette.rootFill, lineWidth: 2.2)
-                .padding(-3)
-        }
-        .overlay(alignment: .trailing) {
-            if !isEditingTitle, !isEditingNote, onCommitResizeWidth != nil {
-                NodeWidthResizeHandle(
-                    nodeID: id,
-                    currentWidth: r.width,
-                    hasCustomWidth: node?.customWidth != nil,
-                    zoomScale: s,
-                    tint: palette.rootFill,
-                    onLiveWidth: { onLiveResizeWidth?(id, $0) },
-                    onCommitWidth: { onCommitResizeWidth?(id, $0) }
-                )
-                .offset(x: 7)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !isEditingTitle && !isEditingNote {
-                onSpatialTap?(CGPoint(x: r.midX, y: r.midY))
-            }
-        }
-        .contextMenu {
-            if let menu = contextMenu { menu(id) }
-        }
-        .modifier(NodeDragDrop(id: id, label: label(id), tint: palette.rootFill, onDrop: (isEditingTitle || isEditingNote) ? nil : onDrop))
-        .scaleEffect(s, anchor: .center)
-        .position(x: r.midX * s, y: r.midY * s)
     }
 
     // MARK: GPU Canvas Drawing Passes
@@ -1052,51 +1168,177 @@ struct MindMapCanvas: View {
         return true
     }
 
+    private struct ParentDirectionKey: Hashable {
+        var parent: MindMapLayout.Key
+        var direction: MindMapLayout.Direction
+    }
+
     private func drawEdges(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect?) {
+        // Group edges by (parent, direction) so large multi-child branches (>= 7 children or
+        // vertical span > 360pt) route cleanly via a single shared vertical trunk spine
+        // instead of stacking dozens of overlapping multi-thousand-point Bezier walls.
+        var grouped: [ParentDirectionKey: [MindMapLayout.Edge]] = [:]
+        var orderedKeys: [ParentDirectionKey] = []
+        grouped.reserveCapacity(min(result.edges.count, 512))
         for edge in result.edges {
-            guard let a = result.frames[edge.from], let b = result.frames[edge.to] else { continue }
-            let ra = a.rect.offsetBy(dx: m, dy: m), rb = b.rect.offsetBy(dx: m, dy: m)
-            if let cullRect, !ra.union(rb).intersects(cullRect) { continue }
-
-            let parentHasStem = a.depth > 0 && b.direction != .indent
-            let (border, fork, target) = MindMapEdges.anchors(
-                parent: ra,
-                parentUnderline: isUnderline(a, key: edge.from),
-                parentHasStem: parentHasStem,
-                child: rb,
-                childUnderline: isUnderline(b, key: edge.to),
-                direction: b.direction
-            )
-            let emphasised = edge.to.map { highlight.contains($0) } ?? false
-            var color = palette.branchColor(b.branchIndex)
-            if heatmap, let id = edge.to, let level = mastery[id], level != .noCards { color = level.color }
-            if emphasised { color = palette.rootFill }
-            let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.8 : 0)
-
-            if edgeStyle == .tapered, b.direction != .indent {
-                if border != fork {
-                    var stemPath = Path()
-                    stemPath.move(to: border)
-                    stemPath.addLine(to: fork)
-                    ctx.stroke(stemPath, with: .color(color.opacity(0.9)), style: StrokeStyle(lineWidth: width * 1.3, lineCap: .round))
-                }
-                let w0 = MindMapEdges.lineWidth(childDepth: max(b.depth - 1, 1)) * 2.0
-                let path = MindMapEdges.tapered(fork, target, direction: b.direction, w0: w0, w1: width * 0.75)
-                ctx.fill(path, with: .color(color.opacity(0.9)))
+            guard let b = result.frames[edge.to] else { continue }
+            let k = ParentDirectionKey(parent: edge.from, direction: b.direction)
+            if grouped[k] == nil {
+                orderedKeys.append(k)
+                grouped[k] = [edge]
             } else {
-                let path = MindMapEdges.path(border: border, fork: fork, target: target, direction: b.direction, style: edgeStyle)
-                ctx.stroke(
-                    path,
-                    with: .color(color.opacity(0.86)),
-                    style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                grouped[k]!.append(edge)
+            }
+        }
+
+        for groupKey in orderedKeys {
+            guard let edges = grouped[groupKey],
+                  let firstEdge = edges.first,
+                  let a = result.frames[firstEdge.from] else { continue }
+            let ra = a.rect.offsetBy(dx: m, dy: m)
+            let parentUnder = isUnderline(a, key: firstEdge.from)
+            let dir = groupKey.direction
+
+            let isHorizontalFan = (dir == .right || dir == .left)
+            var minTargetY = CGFloat.greatestFiniteMagnitude
+            var maxTargetY = -CGFloat.greatestFiniteMagnitude
+            var minChildNearX = CGFloat.greatestFiniteMagnitude
+            var maxChildNearX = -CGFloat.greatestFiniteMagnitude
+            if isHorizontalFan && edges.count >= 4 {
+                for e in edges {
+                    guard let bf = result.frames[e.to] else { continue }
+                    let rb = bf.rect.offsetBy(dx: m, dy: m)
+                    let ty = isUnderline(bf, key: e.to) ? rb.maxY : rb.midY
+                    minTargetY = min(minTargetY, ty)
+                    maxTargetY = max(maxTargetY, ty)
+                    minChildNearX = min(minChildNearX, rb.minX)
+                    maxChildNearX = max(maxChildNearX, rb.maxX)
+                }
+            }
+            let useSharedSpine = isHorizontalFan && edges.count >= 4 && (edges.count >= 7 || (maxTargetY - minTargetY) > 360)
+
+            if useSharedSpine {
+                let parentY = parentUnder ? ra.maxY : ra.midY
+                let busX: CGFloat
+                let parentExitX: CGFloat
+                if dir == .right {
+                    parentExitX = ra.maxX
+                    busX = min(ra.maxX + 22, max(ra.maxX + 8, minChildNearX - 18))
+                } else {
+                    parentExitX = ra.minX
+                    busX = max(ra.minX - 22, min(ra.minX - 8, maxChildNearX + 18))
+                }
+                let spineTop = min(minTargetY, parentY)
+                let spineBottom = max(maxTargetY, parentY)
+                let spineBounds = CGRect(
+                    x: min(parentExitX, busX) - 40,
+                    y: spineTop - 20,
+                    width: abs(busX - parentExitX) + 120,
+                    height: (spineBottom - spineTop) + 40
                 )
+                let firstB = edges.first.flatMap { result.frames[$0.to] }
+                let spineColor = palette.branchColor(firstB?.branchIndex)
+                let spineWidth = MindMapEdges.lineWidth(childDepth: firstB?.depth ?? (a.depth + 1))
+
+                if cullRect == nil || spineBounds.intersects(cullRect!) {
+                    var trunk = Path()
+                    trunk.move(to: CGPoint(x: parentExitX, y: parentY))
+                    trunk.addLine(to: CGPoint(x: busX, y: parentY))
+                    let drawTop = cullRect.map { max(spineTop, $0.minY - 40) } ?? spineTop
+                    let drawBot = cullRect.map { min(spineBottom, $0.maxY + 40) } ?? spineBottom
+                    if drawBot >= drawTop {
+                        trunk.move(to: CGPoint(x: busX, y: drawTop))
+                        trunk.addLine(to: CGPoint(x: busX, y: drawBot))
+                    }
+                    ctx.stroke(
+                        trunk,
+                        with: .color(spineColor.opacity(0.86)),
+                        style: StrokeStyle(lineWidth: spineWidth, lineCap: .round, lineJoin: .round)
+                    )
+                }
+
+                for edge in edges {
+                    guard let b = result.frames[edge.to] else { continue }
+                    let rb = b.rect.offsetBy(dx: m, dy: m)
+                    let childUnder = isUnderline(b, key: edge.to)
+                    let ty = childUnder ? rb.maxY : rb.midY
+                    let tx = dir == .right ? rb.minX : rb.maxX
+                    let branchBox = CGRect(
+                        x: min(busX, rb.minX) - 8,
+                        y: min(ty, rb.minY) - 8,
+                        width: max(rb.maxX, busX) - min(busX, rb.minX) + 16,
+                        height: rb.height + 16
+                    )
+                    if let cullRect, !branchBox.intersects(cullRect) { continue }
+
+                    let emphasised = edge.to.map { highlight.contains($0) } ?? false
+                    var color = palette.branchColor(b.branchIndex)
+                    if heatmap, let id = edge.to, let level = mastery[id], level != .noCards { color = level.color }
+                    if emphasised { color = palette.rootFill }
+                    let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.8 : 0)
+
+                    var branchPath = Path()
+                    branchPath.move(to: CGPoint(x: busX, y: ty))
+                    branchPath.addLine(to: CGPoint(x: tx, y: ty))
+                    if childUnder {
+                        branchPath.addLine(to: CGPoint(x: dir == .right ? rb.maxX : rb.minX, y: rb.maxY))
+                    }
+                    ctx.stroke(
+                        branchPath,
+                        with: .color(color.opacity(0.86)),
+                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                    )
+                }
+                continue
             }
 
-            if isUnderline(b, key: edge.to) {
-                var line = Path()
-                line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
-                line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
-                ctx.stroke(line, with: .color(color.opacity(0.86)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+            // Standard organic curves / elbows for compact branches
+            for edge in edges {
+                guard let b = result.frames[edge.to] else { continue }
+                let rb = b.rect.offsetBy(dx: m, dy: m)
+                if let cullRect, !ra.union(rb).intersects(cullRect) { continue }
+
+                let parentHasStem = a.depth > 0 && b.direction != .indent
+                let childUnder = isUnderline(b, key: edge.to)
+                let (border, fork, target) = MindMapEdges.anchors(
+                    parent: ra,
+                    parentUnderline: parentUnder,
+                    parentHasStem: parentHasStem,
+                    child: rb,
+                    childUnderline: childUnder,
+                    direction: b.direction
+                )
+                let emphasised = edge.to.map { highlight.contains($0) } ?? false
+                var color = palette.branchColor(b.branchIndex)
+                if heatmap, let id = edge.to, let level = mastery[id], level != .noCards { color = level.color }
+                if emphasised { color = palette.rootFill }
+                let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.8 : 0)
+
+                if edgeStyle == .tapered, b.direction != .indent {
+                    if border != fork {
+                        var stemPath = Path()
+                        stemPath.move(to: border)
+                        stemPath.addLine(to: fork)
+                        ctx.stroke(stemPath, with: .color(color.opacity(0.9)), style: StrokeStyle(lineWidth: width * 1.3, lineCap: .round))
+                    }
+                    let w0 = MindMapEdges.lineWidth(childDepth: max(b.depth - 1, 1)) * 2.0
+                    let path = MindMapEdges.tapered(fork, target, direction: b.direction, w0: w0, w1: width * 0.75)
+                    ctx.fill(path, with: .color(color.opacity(0.9)))
+                } else {
+                    let path = MindMapEdges.path(border: border, fork: fork, target: target, direction: b.direction, style: edgeStyle)
+                    ctx.stroke(
+                        path,
+                        with: .color(color.opacity(0.86)),
+                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                    )
+                }
+
+                if childUnder {
+                    var line = Path()
+                    line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
+                    line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
+                    ctx.stroke(line, with: .color(color.opacity(0.86)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+                }
             }
         }
     }
@@ -1416,14 +1658,20 @@ struct MindMapCanvas: View {
         }
     }
 
-    private func drawRelations(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat) {
+    private func drawRelations(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect? = nil) {
         for rel in relations {
             guard let a = result.frames[rel.fromNodeID], let b = result.frames[rel.toNodeID] else { continue }
+            let ra = a.rect.offsetBy(dx: m, dy: m)
+            let rb = b.rect.offsetBy(dx: m, dy: m)
             let curve = MindMapEdges.relationCurve(
-                from: a.rect.offsetBy(dx: m, dy: m),
-                to: b.rect.offsetBy(dx: m, dy: m),
+                from: ra,
+                to: rb,
                 curvature: rel.curvature
             )
+            if let cullRect {
+                let bounds = ra.union(rb).union(CGRect(x: curve.control.x - 16, y: curve.control.y - 16, width: 32, height: 32))
+                if !bounds.intersects(cullRect) { continue }
+            }
             let c = rel.color.color
             var path = Path()
             path.move(to: curve.start)
@@ -1652,6 +1900,7 @@ struct MindMapView: View {
     @State private var editing: RowID?
     /// Direct inline note editing inside the Mind Map node (no modal sheet!).
     @State private var noteEditing: RowID?
+    @State private var initialEditSeed: String?
     @State private var liveWidths: [RowID: CGFloat] = [:]
 
     // Memoized layout & throttled viewport rect so scrolling/zooming 3000+ nodes never recomputes layout!
@@ -1755,6 +2004,7 @@ struct MindMapView: View {
                             revealedRecallNodes: store.revealedRecallNodes,
                             editing: editing,
                             noteEditing: noteEditing,
+                            initialEditSeed: initialEditSeed,
                             precomputedLayout: layout,
                             visibleCanvasRect: visibleUnscaled,
                             zoomScale: scale,
@@ -1768,6 +2018,7 @@ struct MindMapView: View {
                             },
                             onCommitEdit: commitEdit,
                             onCancelEdit: {
+                                initialEditSeed = nil
                                 editing = nil
                                 focused = true
                             },
@@ -1775,6 +2026,16 @@ struct MindMapView: View {
                             onCancelNoteEdit: {
                                 noteEditing = nil
                                 focused = true
+                            },
+                            onSwitchToNoteEdit: { id in
+                                DispatchQueue.main.async {
+                                    beginInlineNoteEditing(id)
+                                }
+                            },
+                            onSwitchToTitleEdit: { id in
+                                DispatchQueue.main.async {
+                                    beginEditing(id)
+                                }
                             },
                             onLiveResizeWidth: { id, width in
                                 if let width {
@@ -1882,9 +2143,14 @@ struct MindMapView: View {
                 }
                 .coordinateSpace(name: "mindMapViewport")
                 .onPreferenceChange(CanvasScrollOffsetKey.self) { newOrigin in
-                    // Throttle to 48pt steps so scrolling 120fps never spams SwiftUI view updates!
-                    if hypot(newOrigin.x - scrollOrigin.x, newOrigin.y - scrollOrigin.y) >= 48 {
-                        scrollOrigin = newOrigin
+                    // Quantize to 24pt grid so 120fps sub-pixel jitters don't spam SwiftUI updates
+                    // while final resting scroll offset is always accurate within 12pt!
+                    let quantized = CGPoint(
+                        x: (newOrigin.x / 24).rounded() * 24,
+                        y: (newOrigin.y / 24).rounded() * 24
+                    )
+                    if quantized != scrollOrigin {
+                        scrollOrigin = quantized
                     }
                 }
                 .scrollDisabled(isBoxSelecting)
@@ -1949,9 +2215,11 @@ struct MindMapView: View {
                             MindMapBottomBar(
                                 store: store,
                                 selected: selected,
+                                isEditingTitleInline: selected != nil && editing == selected,
                                 isEditingNoteInline: selected != nil && noteEditing == selected,
                                 isLinkingArrow: arrowSourceID != nil,
                                 isBoxSelecting: isBoxSelecting,
+                                onToggleInlineTitle: toggleInlineTitleEditing,
                                 onToggleInlineNote: toggleInlineNoteEditing,
                                 onStartArrowLink: { id in
                                     editing = nil
@@ -2041,10 +2309,11 @@ struct MindMapView: View {
                 }
                 .onChange(of: store.isSearchingMap) { _, active in
                     if active {
+                        focused = false
                         DispatchQueue.main.async {
                             isSearchFieldFocused = true
                         }
-                    } else {
+                    } else if editing == nil && noteEditing == nil {
                         focused = true
                     }
                 }
@@ -2100,54 +2369,19 @@ struct MindMapView: View {
                 }
             }
         }
-        .focusable()
+        // CRITICAL IME FIX: Disable outer `.focusable` while an inline native NSTextView/UITextView
+        // or search bar is active so SwiftUI never steals first responder or swallows CJK IME composition!
+        .focusable(editing == nil && noteEditing == nil && !store.isSearchingMap)
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { press in
             handleKey(press, layout: layout)
         }
-        .onAppear { focused = true }
-        #if os(iOS)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                if let activeID = editing ?? noteEditing {
-                    Button {
-                        store.toggleStyle(.bold, ids: [activeID])
-                    } label: {
-                        Image(systemName: "bold")
-                    }
-                    Button {
-                        store.toggleStyle(.italic, ids: [activeID])
-                    } label: {
-                        Image(systemName: "italic")
-                    }
-                    Button {
-                        if noteEditing == activeID {
-                            beginEditing(activeID)
-                        } else {
-                            beginInlineNoteEditing(activeID)
-                        }
-                    } label: {
-                        Label(
-                            noteEditing == activeID ? "编辑标题" : "编辑备注",
-                            systemImage: noteEditing == activeID ? "character.cursor.ibeam" : "note.text"
-                        )
-                    }
-                    Button {
-                        store.toggleBranchCard(activeID)
-                    } label: {
-                        Image(systemName: "rectangle.stack.badge.plus")
-                    }
-                    Spacer()
-                    Button("完成") {
-                        editing = nil
-                        noteEditing = nil
-                    }
-                    .fontWeight(.semibold)
-                }
+        .onAppear {
+            if editing == nil && noteEditing == nil {
+                focused = true
             }
         }
-        #endif
         .sheet(item: $editingRelation) { rel in
             RelationEditorSheet(
                 relation: rel,
@@ -2172,7 +2406,7 @@ struct MindMapView: View {
         }
     }
 
-    // MARK: Instant 0ms Spatial Hit-Testing + iOS Haptics + Inline Note Hit Detection
+    // MARK: Instant 0ms Spatial Hit-Testing + iOS Haptics + Direct Tap-to-Write IME Activation
 
     private func handleCanvasSpatialTap(at pt: CGPoint, in layout: MindMapLayout.Result) {
         let m = MindMapCanvas.margin
@@ -2220,21 +2454,21 @@ struct MindMapView: View {
                     return
                 }
 
+                let wasAlreadySelected = (selected == id)
                 let now = Date.timeIntervalSinceReferenceDate
-                let isDoubleTap = (lastTappedID == id && (now - lastTapTimestamp) < 0.38)
+                let isFastDoubleTap = (lastTappedID == id && (now - lastTapTimestamp) < 0.45)
                 lastTappedID = id
                 lastTapTimestamp = now
 
-                // First tap ALWAYS selects immediately + fires iOS haptic tick
-                if selected != id {
+                if !wasAlreadySelected {
                     selectNodeInstant(id)
                 } else {
                     Haptics.softTap(enabled: app.preferences.enableHaptics)
                 }
 
-                if isDoubleTap {
-                    // If the user double-tapped inside the lower inline note box of a node that has a note,
-                    // directly edit the note inline; otherwise directly edit the node title inline!
+                // Tapping an already-selected node (at ANY comfortable speed!) or double-tapping immediately
+                // summons the native system input method / software keyboard for seamless writing!
+                if wasAlreadySelected || isFastDoubleTap {
                     if let node = store.tree[id], node.hasNote, pt.y > rect.minY + min(rect.height * 0.52, 42) {
                         beginInlineNoteEditing(id)
                     } else {
@@ -2286,17 +2520,35 @@ struct MindMapView: View {
     }
 
     private func selectNodeInstant(_ id: RowID?) {
-        if editing != nil && editing != id { editing = nil }
-        if noteEditing != nil && noteEditing != id { noteEditing = nil }
+        if editing != nil && editing != id {
+            initialEditSeed = nil
+            editing = nil
+        }
+        if noteEditing != nil && noteEditing != id {
+            noteEditing = nil
+        }
         let changed = (selected != id)
         selected = id
-        focused = true
+        if editing == nil && noteEditing == nil && !store.isSearchingMap {
+            focused = true
+        }
         if let id {
             if changed {
                 Haptics.selection(enabled: app.preferences.enableHaptics)
             }
             store.focusedNodeID = id
             if store.viewMode == .split { store.focus(id) }
+        }
+    }
+
+    private func toggleInlineTitleEditing(_ id: RowID) {
+        Haptics.softTap(enabled: app.preferences.enableHaptics)
+        if editing == id {
+            initialEditSeed = nil
+            editing = nil
+            focused = true
+        } else {
+            beginEditing(id)
         }
     }
 
@@ -2314,9 +2566,11 @@ struct MindMapView: View {
         guard store.tree[id] != nil else { return }
         arrowSourceID = nil
         isBoxSelecting = false
+        initialEditSeed = nil
         editing = nil
         selected = id
         store.focusedNodeID = id
+        focused = false
         noteEditing = id
     }
 
@@ -2325,25 +2579,32 @@ struct MindMapView: View {
         if noteEditing == id {
             noteEditing = nil
         }
-        focused = true
+        if editing == nil && !store.isSearchingMap {
+            focused = true
+        }
     }
 
-    private func beginEditing(_ id: RowID?) {
+    private func beginEditing(_ id: RowID?, seed: String? = nil) {
         guard let id, store.tree[id] != nil else { return }
         arrowSourceID = nil
         isBoxSelecting = false
         noteEditing = nil
         selected = id
         store.focusedNodeID = id
+        initialEditSeed = seed
+        focused = false
         editing = id
     }
 
     private func commitEdit(_ id: RowID, _ newText: String, _ typedChars: Int) {
         store.setContent(id, newText, precountedTypedChars: typedChars)
+        initialEditSeed = nil
         if editing == id {
             editing = nil
         }
-        focused = true
+        if noteEditing == nil && !store.isSearchingMap {
+            focused = true
+        }
     }
 
     // MARK: Floating Overlays (Search Bar, Recall Banner, Mode Banner & Zoom Pill)
@@ -2609,7 +2870,12 @@ struct MindMapView: View {
 
     private func renderPNGData(layout: MindMapLayout.Result) -> Data? {
         let renderer = ImageRenderer(content: makeExportCanvas(layout: layout))
-        renderer.scale = 2
+        let naturalMax = max(
+            layout.bounds.width + MindMapCanvas.margin * 2,
+            layout.bounds.height + MindMapCanvas.margin * 2,
+            1
+        )
+        renderer.scale = min(2.0, max(0.35, 12_000.0 / naturalMax))
         #if os(macOS)
         return renderer.nsImage.flatMap { image -> Data? in
             guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
@@ -2794,6 +3060,15 @@ struct MindMapView: View {
             selected = nil
             return .handled
         default:
+            if let t = target,
+               !command,
+               !press.modifiers.contains(.control),
+               !press.modifiers.contains(.option),
+               !press.characters.isEmpty,
+               press.characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }) {
+                beginEditing(t, seed: press.characters)
+                return .handled
+            }
             break
         }
         return .ignored

@@ -222,6 +222,53 @@ final class AppModel {
         return try? db.reader.read { try OutlineRepository.allFolders($0).first(where: { $0.id == id }) }
     }
 
+    /// Top-level folders serving as clean card groups (`群组`) in the Cards workspace.
+    var topLevelFolderGroups: [Folder] {
+        folders(in: nil)
+    }
+
+    /// Standalone documents at the root directory (not nested inside any folder).
+    var standaloneRootDocuments: [Document] {
+        documents(in: nil)
+    }
+
+    /// Recursively collects all document IDs living inside `folderID` and any nested sub-folders.
+    func recursiveDocumentIDs(inFolder folderID: RowID) -> Set<RowID> {
+        var folderIDs: Set<RowID> = [folderID]
+        var changed = true
+        while changed {
+            changed = false
+            for f in library.folders {
+                if let pid = f.parentID, let fid = f.id, folderIDs.contains(pid), !folderIDs.contains(fid) {
+                    folderIDs.insert(fid)
+                    changed = true
+                }
+            }
+        }
+        return Set(
+            library.documents.compactMap { doc in
+                guard let fid = doc.folderID, folderIDs.contains(fid), let did = doc.id else { return nil }
+                return did
+            }
+        )
+    }
+
+    /// Aggregated `DeckCounts` across all documents inside `folderID` (including sub-folders).
+    func aggregatedCounts(inFolder folderID: RowID) -> DeckCounts {
+        let docIDs = recursiveDocumentIDs(inFolder: folderID)
+        var sum = DeckCounts()
+        for id in docIDs {
+            guard let c = library.counts[id] else { continue }
+            sum.total += c.total
+            sum.new += c.new
+            sum.newAvailable += c.newAvailable
+            sum.learning += c.learning
+            sum.review += c.review
+            sum.familiar += c.familiar
+        }
+        return sum
+    }
+
     // MARK: Actions
 
     func perform(_ action: () throws -> Void) {
@@ -234,6 +281,45 @@ final class AppModel {
 
     func info(_ message: String) {
         banner = Banner(message: message, isError: false)
+    }
+
+    /// Native Apple pull-to-refresh action for `文件`, `卡片`, and `学习统计`:
+    /// synchronizes with Baidu Netdisk (and iCloud if enabled) and refreshes due counts.
+    func pullToRefreshSync() async {
+        guard let db = database else { return }
+        var ranRemoteSync = false
+
+        if baiduPan.isConnected {
+            ranRemoteSync = true
+            await baiduPan.syncNow()
+            if case let .failed(msg) = baiduPan.status {
+                banner = Banner(message: "百度网盘同步失败：\(msg)", isError: true)
+            } else {
+                info("已与百度网盘完成同步")
+            }
+        }
+
+        if cloud.isEnabled {
+            ranRemoteSync = true
+            await cloud.syncNow()
+        }
+
+        reloadSettings()
+        let day = studyDay
+        if let fresh = try? await db.reader.read({ db in
+            LibrarySnapshot(
+                folders: try OutlineRepository.allFolders(db),
+                documents: try OutlineRepository.allDocuments(db),
+                counts: try ReviewRepository.deckCounts(db, now: .now, studyDay: day)
+            )
+        }) {
+            library = fresh
+            reminders.reschedule(dueCount: totalDue)
+        }
+
+        if !ranRemoteSync {
+            info("尚未绑定百度网盘，前往「设置 → 百度网盘同步」绑定后即可下拉同步")
+        }
     }
 
     /// Records genuinely typed/edited characters (automatically excluding large pasted blocks).

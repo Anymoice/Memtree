@@ -297,18 +297,23 @@ struct ReviewSessionView: View {
 
                 if !session.finished {
                     Menu {
-                        Button { session.showContext.toggle() } label: {
-                            Label(session.showContext ? "隐藏导图脉络" : "导图脉络定位", systemImage: "point.3.connected.trianglepath.dotted")
+                        if !session.isCurrentDocumentCardDeck {
+                            Button { session.showContext.toggle() } label: {
+                                Label(session.showContext ? "隐藏导图脉络" : "导图脉络定位", systemImage: "point.3.connected.trianglepath.dotted")
+                            }
                         }
                         Button { beginEdit() } label: {
-                            Label("编辑节点内容", systemImage: "pencil")
+                            Label("编辑卡片内容", systemImage: "pencil")
                         }
                         if let card = session.card {
                             Button {
                                 app.open(card.documentID, revealing: card.nodeID)
                                 close()
                             } label: {
-                                Label("在思维导图中打开", systemImage: "arrow.up.forward.app")
+                                Label(
+                                    session.isCurrentDocumentCardDeck ? "打开所属牌组" : "在思维导图中打开",
+                                    systemImage: session.isCurrentDocumentCardDeck ? "rectangle.stack" : "arrow.up.forward.app"
+                                )
                             }
                         }
                         Divider()
@@ -376,17 +381,19 @@ struct ReviewSessionView: View {
         VStack(spacing: 10) {
             if session.revealed {
                 HStack(spacing: 12) {
-                    Button { session.showContext.toggle() } label: {
-                        Label("导图定位", systemImage: "point.3.connected.trianglepath.dotted")
+                    if !session.isCurrentDocumentCardDeck {
+                        Button { session.showContext.toggle() } label: {
+                            Label("导图定位", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        .bareReviewShortcut("m", enabled: shortcutsActive)
+                        .help("查看局部思维导图脉络 (M)")
                     }
-                    .bareReviewShortcut("m", enabled: shortcutsActive)
-                    .help("查看局部思维导图脉络 (M)")
 
                     Button { beginEdit() } label: {
                         Label("编辑", systemImage: "pencil")
                     }
                     .bareReviewShortcut("e", enabled: shortcutsActive)
-                    .help("原地修改节点内容 (E)")
+                    .help("原地修改卡片内容 (E)")
 
                     Spacer()
 
@@ -715,19 +722,26 @@ struct CardFace: View {
     var visibleBranchLimit: Int? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("正文")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                front
-            }
-            if revealed {
-                Divider()
-                back.transition(.opacity.combined(with: .move(edge: .top)))
+        Group {
+            if projection.hasRichHTML {
+                RichAnkiCardContainer(projection: projection, revealed: revealed)
+                    .padding(20)
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("正文")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        front
+                    }
+                    if revealed {
+                        Divider()
+                        back.transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .padding(24)
             }
         }
-        .padding(24)
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
         .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
         .overlay(

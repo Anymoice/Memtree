@@ -2,14 +2,15 @@ import MindAnkiCore
 import SwiftUI
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
-/// Unified iOS 27 reference-style Settings page across iOS / iPadOS / macOS:
-/// - Every setting row carries its own monochrome outline SF Symbol (`SettingsRowLabel`)
+/// Unified Apple-native Settings page across iOS / iPadOS / macOS:
+/// - Uniform ChatGPT-style `22×22` monochrome SF Symbols (`SettingsRowLabel`)
 /// - Monochrome black/dark toggle switches (`Theme.monoToggleTint`)
 /// - Circular Liquid Glass `<` back buttons on iOS subpages
-/// - Removed redundant Mind Map defaults & verbose Import/Anki blurb; relocated Card settings to `卡片` tab
-/// - Added serverless Baidu Netdisk (`百度网盘`) bidirectional sync alongside iCloud sync
+/// - Serverless Baidu Netdisk (`百度网盘`) bidirectional sync alongside iCloud sync
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
@@ -47,7 +48,7 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 1. General & Maintenance (Iconized Rows Matching Reference Screenshot)
+// MARK: - 1. General & Maintenance (ChatGPT-Style Uniform Iconized Rows)
 
 private struct GeneralSettingsSection: View {
     @Environment(AppModel.self) private var app
@@ -76,6 +77,12 @@ private struct GeneralSettingsSection: View {
                 SettingsRowLabel(title: "导图画布点阵网格", systemImage: "circle.grid.3x3")
             }
 
+            #if os(iOS)
+            Toggle(isOn: $prefs.collapseTabBarOnScroll) {
+                SettingsRowLabel(title: "上滑时收起底部标签栏", systemImage: "dock.arrow.down.rectangle")
+            }
+            #endif
+
             NavigationLink {
                 ShortcutsGuideSubpage()
             } label: {
@@ -85,7 +92,7 @@ private struct GeneralSettingsSection: View {
             NavigationLink {
                 BackupAndMaintenanceSubpage()
             } label: {
-                SettingsRowLabel(title: "备份与快照保险箱", systemImage: "wrench.and.screwdriver")
+                SettingsRowLabel(title: "备份与快照保险箱", systemImage: "archivebox")
             }
         }
         .tint(Theme.monoToggleTint(colorScheme))
@@ -262,8 +269,8 @@ struct BaiduPanSyncSubpage: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var secretKeyInput = ""
     @State private var pastedCredential = ""
+    @State private var revealSecretKey = false
     @State private var confirmDisconnect = false
 
     var body: some View {
@@ -287,7 +294,7 @@ struct BaiduPanSyncSubpage: View {
                         Text(baidu.accountName.isEmpty ? "已授权用户" : baidu.accountName)
                             .foregroundStyle(.secondary)
                     } label: {
-                        SettingsRowLabel(title: "当前网盘账号", systemImage: "person.crop.circle.badge.checkmark")
+                        SettingsRowLabel(title: "当前网盘账号", systemImage: "person.crop.circle")
                     }
 
                     LabeledContent {
@@ -308,17 +315,25 @@ struct BaiduPanSyncSubpage: View {
             }
 
             if baidu.isConnected {
-                Section("同步操作") {
+                Section {
                     Button {
                         Task { await baidu.syncNow() }
                     } label: {
-                        Label("立即双向合并同步", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 3)
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.subheadline.weight(.semibold))
+                            Text("立即双向合并同步")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(Theme.monoOnInk(colorScheme))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(baidu.status.isBusy ? Color.secondary.opacity(0.35) : Theme.monoInk(colorScheme))
+                        )
                     }
-                    .nativeGlassButton(prominent: true)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
                     .disabled(baidu.status.isBusy)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
@@ -338,109 +353,281 @@ struct BaiduPanSyncSubpage: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(baidu.status.isBusy)
+                } header: {
+                    Text("同步操作（文件 / 卡片 / 统计页亦支持下拉同步）")
                 }
             }
 
             Section {
-                LabeledContent {
-                    TextField("必填（pan.baidu.com/union）", text: $baidu.appKey)
-                        .multilineTextAlignment(.trailing)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                } label: {
-                    SettingsRowLabel(title: "应用 AppKey", systemImage: "key")
-                }
-
-                LabeledContent {
-                    SecureField("选填（填后支持自动续期）", text: $secretKeyInput)
-                        .multilineTextAlignment(.trailing)
-                } label: {
-                    SettingsRowLabel(title: "SecretKey", systemImage: "lock")
-                }
-
-                LabeledContent {
-                    TextField("Memtree", text: $baidu.appDirName)
-                        .multilineTextAlignment(.trailing)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                } label: {
-                    SettingsRowLabel(title: "网盘应用目录名", systemImage: "folder.badge.gearshape")
-                }
-
-                Button {
-                    if let url = baidu.authorizationURL(secretKey: secretKeyInput) {
-                        openURL(url)
-                    } else {
-                        app.info("请先填写百度网盘开放平台 AppKey")
-                    }
-                } label: {
-                    SettingsRowLabel(title: "1. 在浏览器打开百度网盘授权页", systemImage: "safari")
-                }
-                .buttonStyle(.plain)
-                .disabled(baidu.appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
+                // Row 1: AppKey (Dedicated full-width input row)
                 VStack(alignment: .leading, spacing: 8) {
-                    SettingsRowLabel(title: "2. 粘贴授权回调链接、授权码或 Token", systemImage: "doc.on.clipboard")
-                    TextField("粘贴包含 access_token / code 的网址或令牌", text: $pastedCredential, axis: .vertical)
-                        .lineLimit(2...4)
+                    HStack {
+                        SettingsRowLabel(title: "应用 AppKey（必填）", systemImage: "key")
+                        Spacer()
+                        if !baidu.appKey.isEmpty {
+                            Button {
+                                baidu.appKey = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button("粘贴") {
+                            if let clip = readClipboardString() {
+                                baidu.appKey = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                    }
+
+                    TextField("请输入百度开放平台 AppKey", text: $baidu.appKey)
+                        .textFieldStyle(.plain)
+                        .font(.callout.monospaced())
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+                }
+                .padding(.vertical, 3)
+
+                // Row 2: SecretKey (Dedicated full-width revealable input row)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        SettingsRowLabel(title: "SecretKey（选填，支持自动续期）", systemImage: "lock")
+                        Spacer()
+                        Button {
+                            revealSecretKey.toggle()
+                        } label: {
+                            Image(systemName: revealSecretKey ? "eye.slash" : "eye")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+
+                        if !baidu.secretKey.isEmpty {
+                            Button {
+                                baidu.secretKey = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button("粘贴") {
+                            if let clip = readClipboardString() {
+                                baidu.secretKey = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                    }
+
+                    Group {
+                        if revealSecretKey {
+                            TextField("填写后可使用授权码并自动长期续期", text: $baidu.secretKey)
+                        } else {
+                            SecureField("填写后可使用授权码并自动长期续期", text: $baidu.secretKey)
+                        }
+                    }
+                    .textFieldStyle(.plain)
+                    .font(.callout.monospaced())
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
+                    #endif
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                }
+                .padding(.vertical, 3)
+
+                // Row 3: App Directory Name
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        SettingsRowLabel(title: "网盘应用目录名", systemImage: "folder")
+                        Spacer()
+                        Text(baidu.remoteFilePath)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    TextField("Memtree（需与开放平台所建应用名一致）", text: $baidu.appDirName)
+                        .textFieldStyle(.plain)
                         .font(.callout.monospaced())
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+                }
+                .padding(.vertical, 3)
+            } header: {
+                Text("第 1 步 · 填写开放平台应用信息")
+            } footer: {
+                Text("在百度网盘开放平台（pan.baidu.com/union）创建个人软件应用后，填入 AppKey 与一致的应用目录名（对应网盘 /我的应用数据/<目录名>/）。")
+            }
 
-                    Button {
-                        let input = pastedCredential
-                        let secret = secretKeyInput
-                        Task {
-                            await baidu.connect(pastedInput: input, secretKey: secret)
-                            if baidu.isConnected {
+            Section {
+                // Dedicated standalone row for opening OAuth URL
+                Button {
+                    if let url = baidu.authorizationURL() {
+                        openURL(url)
+                    } else {
+                        app.info("请先在上方填写百度网盘开放平台 AppKey")
+                    }
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: "1. 在浏览器打开百度网盘授权页", systemImage: "safari")
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(baidu.appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                // Dedicated standalone row for pasting callback URL / authorization code / token
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        SettingsRowLabel(title: "2. 粘贴授权回调链接、授权码或 Token", systemImage: "doc.on.clipboard")
+                        Spacer()
+                        if !pastedCredential.isEmpty {
+                            Button {
                                 pastedCredential = ""
-                                app.info("百度网盘已绑定：\(baidu.accountName)")
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button("一键粘贴") {
+                            if let clip = readClipboardString() {
+                                pastedCredential = clip.trimmingCharacters(in: .whitespacesAndNewlines)
                             }
                         }
-                    } label: {
-                        Text(baidu.isConnected ? "更新百度网盘授权" : "验证并绑定百度网盘")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 2)
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.borderless)
                     }
-                    .nativeGlassButton(prominent: true)
-                    .disabled(pastedCredential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baidu.status.isBusy)
+
+                    TextField("在此粘贴浏览器地址栏回调链接、授权码 (Code) 或 Access Token", text: $pastedCredential, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(2...5)
+                        .font(.callout.monospaced())
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.primary.opacity(0.05))
+                        )
+
+                    if case let .failed(errMessage) = baidu.status {
+                        Text(errMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(.vertical, 4)
 
-                if baidu.isConnected {
+                // Dedicated standalone row for verifying & binding (zero tap conflict with TextField!)
+                Button {
+                    let input = pastedCredential
+                    Task {
+                        await baidu.connect(pastedInput: input)
+                        if baidu.isConnected {
+                            pastedCredential = ""
+                            app.info("百度网盘已绑定：\(baidu.accountName)")
+                        }
+                    }
+                } label: {
+                    let canSubmit = !pastedCredential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !baidu.status.isBusy
+                    HStack(spacing: 8) {
+                        if baidu.status == .authorizing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text(baidu.isConnected ? "更新百度网盘授权" : "验证并绑定百度网盘")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(canSubmit ? Theme.monoOnInk(colorScheme) : Color.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(canSubmit ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(pastedCredential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baidu.status.isBusy)
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .listRowBackground(Color.clear)
+            } header: {
+                Text("第 2 步 · 浏览器授权并绑定账号")
+            } footer: {
+                Text("若已填写 SecretKey，复制授权成功页显示的「授权码」或地址栏链接均可；若未填 SecretKey，请复制授权成功后浏览器地址栏中的完整回调链接。所有凭证仅保存在本机钥匙串中。")
+            }
+
+            if baidu.isConnected {
+                Section {
                     Button(role: .destructive) {
                         confirmDisconnect = true
                     } label: {
-                        SettingsRowLabel(title: "解除百度网盘账号绑定", systemImage: "trash")
+                        SettingsRowLabel(
+                            title: "解除百度网盘账号绑定",
+                            systemImage: "rectangle.portrait.and.arrow.right",
+                            tint: .red
+                        )
                     }
                     .buttonStyle(.plain)
                 }
-            } header: {
-                Text("开放平台直连配置（纯本地无后端）")
-            } footer: {
-                Text("在百度网盘开放平台（pan.baidu.com/union）创建个人软件应用后，填入 AppKey 与一致的应用目录名（对应网盘 /我的应用数据/<目录名>/）。所有访问凭证仅加密保存在本机钥匙串中，不经过任何第三方服务器。")
             }
         }
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
         .navigationTitle("百度网盘同步")
-        .onAppear {
-            if secretKeyInput.isEmpty {
-                secretKeyInput = app.baiduPan.credentials.secretKey
-            }
-        }
         .confirmationDialog("解除百度网盘绑定？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("解除绑定（保留本地数据）", role: .destructive) {
                 app.baiduPan.disconnect()
             }
         }
+    }
+
+    private func readClipboardString() -> String? {
+        #if os(macOS)
+        return NSPasteboard.general.string(forType: .string)
+        #else
+        return UIPasteboard.general.string
+        #endif
     }
 }
 

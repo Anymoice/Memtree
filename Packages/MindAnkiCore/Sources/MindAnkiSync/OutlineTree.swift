@@ -185,6 +185,16 @@ public struct CardProjection: Sendable, Hashable {
     /// `true` when `branch` was cut at `maxBranchItems`.
     public var branchTruncated: Bool
     public var breadcrumb: [String]
+    /// Full rendered Anki HTML/CSS when imported from an external styled deck.
+    public var richFrontHTML: String?
+    public var richBackHTML: String?
+    public var richCSS: String?
+
+    public var hasRichHTML: Bool {
+        if let f = richFrontHTML, !f.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if let b = richBackHTML, !b.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return false
+    }
 
     public init(
         cardType: CardType,
@@ -194,7 +204,10 @@ public struct CardProjection: Sendable, Hashable {
         childItems: [String],
         branch: [BranchItem]? = nil,
         branchTruncated: Bool = false,
-        breadcrumb: [String]
+        breadcrumb: [String],
+        richFrontHTML: String? = nil,
+        richBackHTML: String? = nil,
+        richCSS: String? = nil
     ) {
         self.cardType = cardType
         self.clozeIndex = clozeIndex
@@ -204,11 +217,23 @@ public struct CardProjection: Sendable, Hashable {
         self.branch = branch ?? childItems.map { BranchItem(text: $0, depth: 0) }
         self.branchTruncated = branchTruncated
         self.breadcrumb = breadcrumb
+        self.richFrontHTML = richFrontHTML
+        self.richBackHTML = richBackHTML
+        self.richCSS = richCSS
     }
 
     public init?(card: Flashcard, tree: OutlineTree) {
         guard let node = tree[card.nodeID] else { return nil }
         let (branch, truncated) = Self.branch(of: card.nodeID, in: tree)
+        let frontRich: String?
+        let backRich: String?
+        if card.cardType == .cloze {
+            frontRich = node.richFrontHTML.map { ClozeRenderer.renderHTML(in: $0, activeIndex: card.clozeIndex, side: .front) }
+            backRich = node.richBackHTML.map { ClozeRenderer.renderHTML(in: $0, activeIndex: card.clozeIndex, side: .back) }
+        } else {
+            frontRich = node.richFrontHTML
+            backRich = node.richBackHTML
+        }
         self.init(
             cardType: card.cardType,
             clozeIndex: card.clozeIndex,
@@ -217,7 +242,10 @@ public struct CardProjection: Sendable, Hashable {
             childItems: tree.children(of: card.nodeID).compactMap { tree[$0].map { ClozeRenderer.plainText($0.content) } },
             branch: branch,
             branchTruncated: truncated,
-            breadcrumb: tree.breadcrumb(for: card.nodeID)
+            breadcrumb: tree.breadcrumb(for: card.nodeID),
+            richFrontHTML: frontRich,
+            richBackHTML: backRich,
+            richCSS: node.richCSS
         )
     }
 

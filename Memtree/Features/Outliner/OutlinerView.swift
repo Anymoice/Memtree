@@ -120,12 +120,13 @@ struct BreadcrumbBar: View {
     }
 }
 
-/// One outline row: indent guides, collapse chevron, bullet (hoist), editors, badges.
+/// One outline row: indent guides, 6-dot paragraph handle, collapse chevron, bullet (hoist), editors, badges.
 struct OutlineRowView: View {
     @Bindable var store: DocumentStore
     let row: OutlineTree.Row
     @State private var isHovering = false
     @State private var isDropTarget = false
+    @State private var showParagraphPopover = false
 
     private var id: RowID { row.id }
     private var node: OutlineNode? { store.tree[id] }
@@ -135,6 +136,7 @@ struct OutlineRowView: View {
         if let node {
             HStack(alignment: .top, spacing: 0) {
                 indentGuides
+                paragraphHandleButton(node)
                 chevron
                 bullet(node)
                 VStack(alignment: .leading, spacing: 2) {
@@ -158,7 +160,7 @@ struct OutlineRowView: View {
                             appearance: NodeAppearance(node: node),
                             focusRequest: store.focusRequest, callbacks: contentCallbacks
                         )
-                        .padding(.top, node.heading > 0 ? 2 : 0)
+                        .padding(.top, node.clampedHeading > 0 ? 2 : 0)
                         badges(node)
                     }
                     if node.hasNote || store.expandedNotes.contains(id) {
@@ -190,7 +192,7 @@ struct OutlineRowView: View {
     private var rowBackground: some View {
         let accent = store.mapTheme.palette.rootFill
         return RoundedRectangle(cornerRadius: 6)
-            .fill(store.focusedNodeID == id ? accent.opacity(0.08) : .clear)
+            .fill((store.focusedNodeID == id || showParagraphPopover) ? accent.opacity(0.08) : .clear)
             .overlay(alignment: .bottom) {
                 if isDropTarget { Rectangle().fill(accent).frame(height: 2) }
             }
@@ -205,6 +207,49 @@ struct OutlineRowView: View {
                     .padding(.leading, indentWidth / 2 + 6)
                     .padding(.trailing, indentWidth / 2 - 7)
             }
+        }
+    }
+
+    private var paragraphHandleOpacity: Double {
+        if showParagraphPopover || store.focusedNodeID == id || isHovering {
+            return 1.0
+        }
+        #if os(macOS)
+        return 0.0
+        #else
+        return 0.38
+        #endif
+    }
+
+    private func paragraphHandleButton(_ node: OutlineNode) -> some View {
+        Button {
+            store.focusedNodeID = id
+            showParagraphPopover.toggle()
+        } label: {
+            SixDotGripIcon()
+                .foregroundStyle(showParagraphPopover ? Color.primary : Color.secondary)
+                .frame(width: 18, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(
+                            (showParagraphPopover || isHovering)
+                                ? Color.primary.opacity(0.10)
+                                : Color.clear
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 1)
+        .opacity(paragraphHandleOpacity)
+        .help("文字标题与大纲级别")
+        .popover(isPresented: $showParagraphPopover, arrowEdge: .leading) {
+            OutlineParagraphPopover(
+                store: store,
+                nodeID: id,
+                onDismiss: { showParagraphPopover = false }
+            )
+            .presentationCompactAdaptation(.popover)
         }
     }
 
@@ -463,3 +508,296 @@ struct NodeContextMenu: View {
         if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 }
+
+// MARK: - Outliner 6-Dot Paragraph Handle & Floating Heading / Hierarchy Popover
+
+/// Crisp 2×3 vertical six-dot grip icon (`⋮⋮`) shown beside each outline row.
+private struct SixDotGripIcon: View {
+    var body: some View {
+        VStack(spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 2.5) {
+                    Circle().frame(width: 3, height: 3)
+                    Circle().frame(width: 3, height: 3)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Compact floating paragraph popover (`T` / `H1`–`H4`, outline indent/outdent/reorder/code,
+/// `段落布局` menu, and one-tap clear formatting).
+private struct OutlineParagraphPopover: View {
+    @Bindable var store: DocumentStore
+    let nodeID: RowID
+    let onDismiss: () -> Void
+
+    private var node: OutlineNode? { store.tree[nodeID] }
+
+    private var canOutdent: Bool {
+        guard store.tree[nodeID] != nil else { return false }
+        return store.tree.parent(of: nodeID) != store.hoisted
+    }
+
+    private var canIndent: Bool {
+        let sibs = store.tree.siblings(of: nodeID)
+        guard let idx = sibs.firstIndex(of: nodeID) else { return false }
+        return idx > 0
+    }
+
+    var body: some View {
+        let currentHeading = node?.clampedHeading ?? 0
+        let activeStyles = node?.textStyle ?? []
+        let hasNoteOpen = (node?.hasNote == true) || store.expandedNotes.contains(nodeID)
+
+        VStack(alignment: .leading, spacing: 8) {
+            // Row 1: Text & Heading Level (T / H1 / H2 / H3 / H4)
+            HStack(spacing: 4) {
+                ForEach(Array(NodeHeading.range), id: \.self) { level in
+                    let isSelected = currentHeading == level
+                    Button {
+                        store.setHeading(level, ids: [nodeID])
+                    } label: {
+                        headingGlyph(level: level)
+                            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.78))
+                            .frame(width: 36, height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isSelected ? Color.primary.opacity(0.13) : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(NodeHeading.title(level))
+                }
+            }
+
+            // Row 2: Outline hierarchy level (Outdent / Indent / Move Up / Move Down) & Note toggle
+            HStack(spacing: 4) {
+                popoverIconButton(
+                    systemImage: "decrease.indent",
+                    help: "提升大纲级别（反缩进 Shift+Tab）",
+                    isActive: false,
+                    isDisabled: !canOutdent
+                ) {
+                    store.outdent(nodeID)
+                }
+
+                popoverIconButton(
+                    systemImage: "increase.indent",
+                    help: "降低大纲级别（缩进为子级 Tab）",
+                    isActive: false,
+                    isDisabled: !canIndent
+                ) {
+                    store.indent(nodeID)
+                }
+
+                popoverIconButton(
+                    systemImage: "arrow.up",
+                    help: "同级上移",
+                    isActive: false
+                ) {
+                    store.move(nodeID, .up)
+                }
+
+                popoverIconButton(
+                    systemImage: "arrow.down",
+                    help: "同级下移",
+                    isActive: false
+                ) {
+                    store.move(nodeID, .down)
+                }
+
+                popoverIconButton(
+                    systemImage: "note.text",
+                    help: "展开或编辑补充备注",
+                    isActive: hasNoteOpen
+                ) {
+                    store.toggleNote(nodeID)
+                }
+            }
+
+            Divider()
+                .padding(.horizontal, 2)
+
+            // Row 3: Paragraph layout menu | Clear style button
+            HStack(spacing: 8) {
+                Menu {
+                    Section("大纲与备注") {
+                        Button {
+                            store.toggleNote(nodeID)
+                            onDismiss()
+                        } label: {
+                            Label(
+                                hasNoteOpen ? "收起或编辑备注" : "添加补充备注",
+                                systemImage: "note.text"
+                            )
+                        }
+                        Button {
+                            store.toggleDone(ids: [nodeID])
+                        } label: {
+                            Label(
+                                node?.isDone == true ? "取消完成标记" : "标记为已完成",
+                                systemImage: node?.isDone == true ? "checkmark.circle.fill" : "checkmark.circle"
+                            )
+                        }
+                        Button {
+                            store.hoist(nodeID)
+                            onDismiss()
+                        } label: {
+                            Label("聚焦进入此分支", systemImage: "arrow.down.right.circle")
+                        }
+                    }
+
+                    Section("文字强调") {
+                        let styleItems: [(String, NodeTextStyle, String)] = [
+                            ("加粗", .bold, "bold"),
+                            ("斜体", .italic, "italic"),
+                            ("下划线", .underline, "underline"),
+                            ("删除线", .strikethrough, "strikethrough"),
+                        ]
+                        ForEach(styleItems, id: \.0) { title, style, icon in
+                            Button {
+                                store.toggleStyle(style, ids: [nodeID])
+                            } label: {
+                                Label(title, systemImage: activeStyles.contains(style) ? "checkmark" : icon)
+                            }
+                        }
+                    }
+
+                    Menu {
+                        Button(node?.textColor == nil ? "✓ 默认文字色" : "默认文字色") {
+                            store.setTextColor(nil, ids: [nodeID])
+                        }
+                        Divider()
+                        ForEach(NodeColor.allCases, id: \.self) { c in
+                            Button {
+                                store.setTextColor(c, ids: [nodeID])
+                            } label: {
+                                Label {
+                                    Text(node?.textColor == c ? "✓ \(c.title)" : c.title)
+                                } icon: {
+                                    c.swatchImage
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("文字颜色", systemImage: "paintbrush")
+                    }
+
+                    Menu {
+                        Button(node?.highlight == nil ? "✓ 无背景高亮" : "无背景高亮") {
+                            store.setHighlight(nil, ids: [nodeID])
+                        }
+                        Divider()
+                        ForEach(NodeColor.allCases, id: \.self) { c in
+                            Button {
+                                store.setHighlight(c, ids: [nodeID])
+                            } label: {
+                                Label {
+                                    Text(node?.highlight == c ? "✓ \(c.title)" : c.title)
+                                } icon: {
+                                    c.swatchImage
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("荧光高亮", systemImage: "highlighter")
+                    }
+
+                    Menu {
+                        NodeNumberingMenu(store: store, targetID: nodeID)
+                    } label: {
+                        Label("序号标注", systemImage: "list.number")
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.justify.left")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("段落布局")
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 1, height: 16)
+
+                Button {
+                    store.clearFormatting(ids: [nodeID])
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(systemName: "text.justify")
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(.primary)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(.red)
+                            .offset(x: 3, y: 2)
+                    }
+                    .frame(width: 32, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("清除标题与文字样式")
+            }
+        }
+        .padding(10)
+        .frame(width: 216)
+    }
+
+    @ViewBuilder
+    private func headingGlyph(level: Int) -> some View {
+        if level == 0 {
+            Text("T")
+                .font(.system(size: 15, weight: .medium, design: .serif))
+        } else {
+            HStack(alignment: .lastTextBaseline, spacing: 0.5) {
+                Text("H")
+                    .font(.system(size: 14.5, weight: .medium, design: .serif))
+                Text("\(level)")
+                    .font(.system(size: 11.5, weight: .medium, design: .serif))
+            }
+        }
+    }
+
+    private func popoverIconButton(
+        systemImage: String,
+        help: String,
+        isActive: Bool,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(
+                    isDisabled
+                        ? Color.secondary.opacity(0.35)
+                        : (isActive ? Color.primary : Color.primary.opacity(0.8))
+                )
+                .frame(width: 36, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isActive ? Color.primary.opacity(0.13) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(help)
+    }
+}
+
