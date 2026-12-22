@@ -527,7 +527,7 @@ private struct BackupAndMaintenanceSubpage: View {
                 Text("快照完整保存文件夹、导图节点树、XMind 标注、闪卡排期与复习流水；回滚前会自动保存一份保护快照，确保零数据丢失。")
             }
 
-            Section("Anki 全库备份与维护") {
+            Section {
                 Button {
                     app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
                 } label: {
@@ -560,6 +560,8 @@ private struct BackupAndMaintenanceSubpage: View {
                 }
                 .buttonStyle(.plain)
                 #endif
+            } header: {
+                Text("Anki 全库备份与维护")
             } footer: {
                 Text("所有导图节点、闪卡与复习历史 100% 存储在设备本地 SQLite 数据库（Schema v\(MindAnkiCoreInfo.schemaVersion)）中。")
             }
