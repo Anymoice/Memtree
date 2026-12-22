@@ -492,7 +492,7 @@ private struct AboutAndUpdateSection: View {
 
                     #if os(macOS)
                     if updater.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       updater.detectedLocalGHCLIToken != nil {
+                       !updater.detectedLocalGHCLIToken.isEmpty {
                         Label("已自动识别本机 GitHub CLI 登录凭证，无需手动填写", systemImage: "checkmark.seal.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
@@ -508,7 +508,7 @@ private struct AboutAndUpdateSection: View {
                 HStack {
                     SettingsRowLabel(title: "GitHub 访问令牌（私有仓库选填）", systemImage: "key.horizontal")
                     Spacer()
-                    if updater.hasConfiguredToken {
+                    if updater.hasEffectiveToken {
                         Text(updater.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "CLI 自动授权" : "已配置")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -574,7 +574,7 @@ private struct AboutAndUpdateSection: View {
             }
         case .downloadedIPA(let release, let ipaURL):
             VStack(alignment: .leading, spacing: 10) {
-                SettingsRowLabel(title: "已下载 Memtree \(release.version) (iOS IPA)", systemImage: "checkmark.circle.fill")
+                SettingsRowLabel(title: "已下载 Memtree \(release.version.description) (iOS IPA)", systemImage: "checkmark.circle.fill")
                 HStack(spacing: 10) {
                     ShareLink(item: ipaURL) {
                         Label("通过系统分享安装（AltStore / SideStore / 文件）", systemImage: "square.and.arrow.up")
@@ -603,7 +603,8 @@ private struct AboutAndUpdateSection: View {
     private func statusBadge(_ updater: UpdateChecker) -> some View {
         switch updater.state {
         case .upToDate(let release):
-            Text(release.map { "已是最新 (\($0.version))" } ?? "已是最新版本")
+            let statusLabel: String = release.map { "已是最新 (\($0.version.description))" } ?? "已是最新版本"
+            Text(verbatim: statusLabel)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         case .failed:
@@ -627,7 +628,7 @@ private struct AboutAndUpdateSection: View {
     private func availableView(_ release: ReleaseInfo, updater: UpdateChecker) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                SettingsRowLabel(title: "发现新版本 \(release.version)", systemImage: "arrow.down.app")
+                SettingsRowLabel(title: "发现新版本 \(release.version.description)", systemImage: "arrow.down.app")
                 Spacer()
             }
             if !release.notes.isEmpty {

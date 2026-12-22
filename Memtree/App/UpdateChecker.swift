@@ -100,6 +100,10 @@ struct ReleaseInfo: Equatable, Sendable {
         self.iosPackageAPIURL = iosPackageAPIURL
     }
 
+    var hasMacArchive: Bool { macArchiveURL != nil || macArchiveAPIURL != nil }
+    var hasMacDiskImage: Bool { macDiskImageURL != nil || macDiskImageAPIURL != nil }
+    var hasIOSPackage: Bool { iosPackageURL != nil || iosPackageAPIURL != nil }
+
     fileprivate struct Payload: Decodable {
         struct Asset: Decodable {
             var name: String
