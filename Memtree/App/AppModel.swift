@@ -260,7 +260,6 @@ final class AppModel {
         for id in docIDs {
             guard let c = library.counts[id] else { continue }
             sum.total += c.total
-            sum.new += c.new
             sum.newAvailable += c.newAvailable
             sum.learning += c.learning
             sum.review += c.review
