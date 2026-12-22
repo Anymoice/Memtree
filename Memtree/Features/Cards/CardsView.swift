@@ -22,12 +22,6 @@ struct CardsView: View {
 
     var body: some View {
         List {
-            Section {
-                AppleCapsuleSearchBar(text: $filter.text, prompt: "搜索卡片内容或 #标签")
-                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
             todayHeroSection
             collectionsSection
             if filter.state == .flagged {
@@ -37,12 +31,14 @@ struct CardsView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         #else
         .listStyle(.inset)
         #endif
         .navigationTitle("卡片")
+        .searchable(text: $filter.text, prompt: "搜索卡片内容或 #标签")
         .toolbar { toolbar }
+        .nativeSelectionFeedback(trigger: filter.grade, enabled: app.preferences.enableHaptics)
+        .nativeSelectionFeedback(trigger: filter.state, enabled: app.preferences.enableHaptics)
         .sheet(isPresented: $showCardSettings) {
             CardsSettingsSheet()
                 .environment(app)
@@ -136,8 +132,12 @@ struct CardsView: View {
                     app.startReview(.daily(documentID: filter.documentID))
                 } label: {
                     Label(t.dueTotal > 0 ? "开始今日复习" : "今日计划已完成", systemImage: t.dueTotal > 0 ? "play.fill" : "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 }
-                .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 14, verticalPadding: 13, expandHorizontally: true))
+                .nativeGlassButton(prominent: true)
+                .controlSize(.large)
                 .disabled(t.dueTotal == 0)
             }
             .padding(.vertical, 6)
@@ -224,9 +224,10 @@ struct CardsView: View {
             Toggle("专项学习计入排期", isOn: $cramUpdatesSchedule)
         } label: {
             Label("专项学习", systemImage: "bolt.circle")
+                .font(.footnote.weight(.semibold))
         }
-        .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 6, horizontalPadding: 12))
-        .tint(.primary)
+        .nativeGlassButton()
+        .controlSize(.small)
     }
 
     // MARK: - Section 2: Smart Collections (全部 / 收藏 / 分类旗标 / 熟悉)
@@ -388,37 +389,18 @@ struct CardsView: View {
         }
     }
 
-    /// Three-option Apple segmented bar: 困难 · 一般 · 简单.
-    /// Tapping an unselected segment filters to it; tapping the active segment returns to all grades.
+    /// Genuine Apple segmented Picker (`全部 · 困难 · 一般 · 简单`) with Liquid Glass morphing on iOS 26/27 & macOS 26/27.
     private var gradeTabsBar: some View {
-        HStack(spacing: 8) {
+        Picker("难度分类", selection: $filter.grade.animation(.easeOut(duration: 0.15))) {
+            Text("全部 (\(summary.total))")
+                .tag(CardGrade?.none)
             ForEach(CardGrade.allCases, id: \.self) { grade in
-                let isSelected = filter.grade == grade
-                let count = summary.count(for: grade)
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        filter.grade = (filter.grade == grade) ? nil : grade
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(grade.title)
-                            .fontWeight(isSelected ? .semibold : .medium)
-                        Text("\(count)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(isSelected ? .white.opacity(0.9) : .secondary)
-                    }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .foregroundStyle(isSelected ? .white : .primary)
-                    .background(
-                        isSelected ? grade.tint : Color.secondary.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    )
-                }
-                .buttonStyle(.plain)
+                Text("\(grade.title) (\(summary.count(for: grade)))")
+                    .tag(CardGrade?.some(grade))
             }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .padding(.vertical, 2)
     }
 
@@ -453,7 +435,7 @@ struct CardsView: View {
                 .font(.subheadline.weight(.medium))
             Text(summary.total == 0
                  ? "在「思维导图」中选中任意节点，轻点底部工具栏「制卡」即可将节点及其分支生成卡片。"
-                 : "轻点上方已选中的难度或分类即可清除筛选。")
+                 : "切换上方分段选项或筛选条件即可查看其他卡片。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -462,7 +444,7 @@ struct CardsView: View {
         .padding(.vertical, 24)
     }
 
-    // MARK: - Toolbar (Filter + Cards & Review Settings)
+    // MARK: - Native System Toolbar (Filter + Cards & Review Settings)
 
     private var isFilterDefault: Bool {
         filter.state == .all && filter.grade == nil && filter.documentID == nil && filter.flag == nil
@@ -470,34 +452,18 @@ struct CardsView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        #if os(iOS)
-        ToolbarItem(placement: .topBarTrailing) {
-            GlassToolbarCapsule {
-                filterMenu(inGlassCapsule: true)
-                Button {
-                    showCardSettings = true
-                } label: {
-                    GlassToolbarIcon(systemImage: "slider.horizontal.3", weight: .medium, size: 16.5)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        #else
         ToolbarItemGroup(placement: .primaryAction) {
-            filterMenu(inGlassCapsule: false)
+            filterMenu
             Button {
                 showCardSettings = true
             } label: {
                 Label("卡片与复习设置", systemImage: "slider.horizontal.3")
-                    .foregroundStyle(.primary)
             }
-            .tint(.primary)
             .help("卡片与复习设置")
         }
-        #endif
     }
 
-    private func filterMenu(inGlassCapsule: Bool) -> some View {
+    private var filterMenu: some View {
         Menu {
             Picker("按导图文档", selection: $filter.documentID) {
                 Text("全部文档").tag(RowID?.none)
@@ -522,17 +488,13 @@ struct CardsView: View {
                 }
             }
         } label: {
-            let symbol = isFilterDefault
-                ? "line.3.horizontal.decrease.circle"
-                : "line.3.horizontal.decrease.circle.fill"
-            if inGlassCapsule {
-                GlassToolbarIcon(systemImage: symbol, weight: .medium, size: 17)
-            } else {
-                Label("筛选", systemImage: symbol)
-                    .foregroundStyle(.primary)
-            }
+            Label(
+                "筛选",
+                systemImage: isFilterDefault
+                    ? "line.3.horizontal.decrease.circle"
+                    : "line.3.horizontal.decrease.circle.fill"
+            )
         }
-        .tint(.primary)
     }
 }
 
@@ -762,9 +724,6 @@ struct CardsSettingsSheet: View {
                         }
                         .formStyle(.grouped)
                         .navigationTitle("分类旗标名称")
-                        #if os(iOS)
-                        .modifier(SettingsSubpageChrome())
-                        #endif
                     } label: {
                         SettingsRowLabel(title: "自定义分类旗标名称", systemImage: "flag")
                     }
@@ -775,9 +734,6 @@ struct CardsSettingsSheet: View {
                         }
                         .formStyle(.grouped)
                         .navigationTitle("FSRS-5 记忆算法")
-                        #if os(iOS)
-                        .modifier(SettingsSubpageChrome())
-                        #endif
                     } label: {
                         SettingsRowLabel(title: "FSRS-5 记忆算法参数", systemImage: "brain")
                     }
@@ -817,7 +773,6 @@ struct CardsSettingsSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(.primary)
                 }
             }
         }
@@ -866,11 +821,9 @@ struct CardsAndReviewSection: View {
             Toggle(isOn: $prefs.showIntervalPreview) {
                 SettingsRowLabel(title: "评分按钮显示下次复习时间", systemImage: "clock")
             }
-            #if os(iOS)
             Toggle(isOn: $prefs.enableHaptics) {
                 SettingsRowLabel(title: "触觉震动反馈", systemImage: "iphone.radiowaves.left.and.right")
             }
-            #endif
         } header: {
             Text("卡片与复习")
         } footer: {
@@ -986,10 +939,10 @@ struct FSRSAdvancedSection: View {
                     rolloverHour = 4
                     syncStepFields()
                 }
-                .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 7, horizontalPadding: 14))
+                .nativeGlassButton()
                 Spacer()
                 Button("保存算法设置") { apply() }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 12, verticalPadding: 8, horizontalPadding: 16))
+                    .nativeGlassButton(prominent: true)
                     .disabled(!isDirty)
             }
             .padding(.vertical, 4)
@@ -1075,27 +1028,5 @@ enum StepFormatter {
             if s >= 60, s.truncatingRemainder(dividingBy: 60) == 0 { return "\(Int(s / 60))m" }
             return "\(Int(s))s"
         }.joined(separator: " ")
-    }
-}
-
-/// Applies the iOS 27 circular Liquid Glass `<` back button to pushed Settings subpages (`photo-1.png` style).
-struct SettingsSubpageChrome: ViewModifier {
-    @Environment(\.dismiss) private var dismiss
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    GlassCircleButton(systemImage: "chevron.left", size: 36) {
-                        dismiss()
-                    }
-                }
-            }
-        #else
-        content
-        #endif
     }
 }

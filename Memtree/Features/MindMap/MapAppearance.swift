@@ -554,141 +554,106 @@ private enum ThemeSwatchCache {
     static var images: [MapTheme: Image] = [:]
 }
 
-// MARK: - Visual Theme & Structure Inspector Popover (iOS & macOS)
+// MARK: - Genuine Apple `.inspector` Panel for Map Theme, Structure & Connectors
 
-/// Visual colour-card theme picker + structure + connector + expand-level popover
-/// used identically on macOS and iOS/iPadOS.
-struct MapAppearancePopover: View {
+/// Native SwiftUI Inspector panel (`Form` + segmented `Picker` + visual `ThemeSwatchCard` grid)
+/// presented via `.inspector(isPresented:)` on macOS, iPadOS, and iPhone.
+struct MapAppearanceInspector: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.colorScheme) private var colorScheme
     let store: DocumentStore
 
     private let themeColumns = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
     ]
 
+    private var structureBinding: Binding<MapStructure> {
+        Binding(
+            get: { store.mapStructure },
+            set: { newValue in
+                store.setMapStructure(newValue)
+                app.preferences.defaultMapStructure = newValue
+            }
+        )
+    }
+
+    private var edgeBinding: Binding<MapEdgeStyle> {
+        Binding(
+            get: { store.mapEdge },
+            set: { newValue in
+                store.setMapEdge(newValue)
+                app.preferences.defaultMapEdge = newValue
+            }
+        )
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // 1. Visual colour-swatch theme cards
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("配色主题")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: themeColumns, spacing: 8) {
-                        ForEach(MapTheme.allCases, id: \.self) { theme in
-                            ThemeSwatchCard(
-                                theme: theme,
-                                isSelected: store.mapTheme == theme
-                            ) {
-                                store.setMapTheme(theme)
-                                app.preferences.defaultMapTheme = theme
-                            }
+        Form {
+            Section("配色主题") {
+                LazyVGrid(columns: themeColumns, spacing: 10) {
+                    ForEach(MapTheme.allCases, id: \.self) { theme in
+                        ThemeSwatchCard(
+                            theme: theme,
+                            isSelected: store.mapTheme == theme
+                        ) {
+                            store.setMapTheme(theme)
+                            app.preferences.defaultMapTheme = theme
                         }
                     }
                 }
+                .padding(.vertical, 4)
+            }
 
-                Divider()
-
-                // 2. Map structure
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("导图结构")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
-                        ForEach(MapStructure.allCases, id: \.self) { s in
-                            let active = store.mapStructure == s
-                            Button {
-                                store.setMapStructure(s)
-                                app.preferences.defaultMapStructure = s
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: s.systemImage)
-                                        .font(.caption2.weight(.semibold))
-                                    Text(s.shortTitle)
-                                        .font(.caption.weight(active ? .bold : .medium))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundStyle(active ? Theme.monoOnInk(colorScheme) : Color.primary)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(active ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.06))
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
+            Section("导图布局与连线") {
+                Picker("导图结构", selection: structureBinding) {
+                    ForEach(MapStructure.allCases, id: \.self) { s in
+                        Label(s.title, systemImage: s.systemImage).tag(s)
                     }
                 }
 
-                // 3. Branch connector style
                 VStack(alignment: .leading, spacing: 8) {
                     Text("分支连线")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
+                        .font(.subheadline)
+                    Picker("分支连线", selection: edgeBinding) {
                         ForEach(MapEdgeStyle.allCases, id: \.self) { e in
-                            let active = store.mapEdge == e
-                            Button {
-                                store.setMapEdge(e)
-                                app.preferences.defaultMapEdge = e
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: e.systemImage)
-                                        .font(.caption.weight(.semibold))
-                                    Text(e.shortTitle)
-                                        .font(.caption2.weight(active ? .bold : .medium))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundStyle(active ? Theme.monoOnInk(colorScheme) : Color.primary)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(active ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.06))
-                                )
-                            }
-                            .buttonStyle(.plain)
+                            Text(e.shortTitle).tag(e)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-
-                Divider()
-
-                // 4. Quick expand level controls
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("展开层级")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        ForEach(1...4, id: \.self) { level in
-                            Button("\(level)层") {
-                                store.expand(toLevel: level)
-                            }
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .buttonStyle(.plain)
-                        }
-                        Button("全展") {
-                            store.setAllCollapsed(false)
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .buttonStyle(.plain)
-                    }
-                }
+                .padding(.vertical, 2)
             }
-            .padding(14)
+
+            Section("展开层级") {
+                HStack(spacing: 6) {
+                    ForEach(1...4, id: \.self) { level in
+                        Button("\(level)层") {
+                            store.expand(toLevel: level)
+                        }
+                        .controlSize(.small)
+                        .nativeGlassButton()
+                        .frame(maxWidth: .infinity)
+                    }
+                    Button("全展") {
+                        store.setAllCollapsed(false)
+                    }
+                    .controlSize(.small)
+                    .nativeGlassButton()
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.vertical, 2)
+            }
         }
-        .frame(width: 296, height: 420)
+        .formStyle(.grouped)
+        .navigationTitle("导图样式")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
+
+typealias MapAppearancePopover = MapAppearanceInspector
 
 /// Miniature visual preview of a `MapTheme`: shows actual canvas colour, root pill,
 /// branch lines + tinted node pills, and theme title.

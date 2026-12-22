@@ -116,22 +116,64 @@ struct UpdaterTests {
         #expect(!(v("1.0.0") < v("1.0.0")))
     }
 
-    @Test func decodesGitHubRelease() throws {
+    @Test func decodesGitHubReleaseAndPrivateAssetAPIURLs() throws {
         let json = """
-        {"tag_name":"v0.5.0","name":"Memtree 0.5.0","body":"- 新功能","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.5.0",
+        {"tag_name":"v0.7.0","name":"Memtree 0.7.0","body":"- 原生系统控件","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.7.0",
          "published_at":"2026-12-22T01:00:00Z","draft":false,"prerelease":false,
          "assets":[
-          {"name":"Memtree-0.5.0-macOS.zip","browser_download_url":"https://example.com/m.zip"},
-          {"name":"Memtree-0.5.0-macOS.dmg","browser_download_url":"https://example.com/m.dmg"},
-          {"name":"Memtree-0.5.0-iOS.ipa","browser_download_url":"https://example.com/i.ipa"}]}
+          {"name":"Memtree-0.7.0-macOS.zip","url":"https://api.github.com/repos/Anymoice/Memtree/releases/assets/101","browser_download_url":"https://example.com/m.zip"},
+          {"name":"Memtree-0.7.0-macOS.dmg","url":"https://api.github.com/repos/Anymoice/Memtree/releases/assets/102","browser_download_url":"https://example.com/m.dmg"},
+          {"name":"Memtree-0.7.0-iOS.ipa","url":"https://api.github.com/repos/Anymoice/Memtree/releases/assets/103","browser_download_url":"https://example.com/i.ipa"}]}
         """
         let release = try ReleaseInfo.decode(Data(json.utf8))
-        #expect(release.version == AppVersion("0.5.0")!)
-        #expect(release.title == "Memtree 0.5.0")
+        #expect(release.version == AppVersion("0.7.0")!)
+        #expect(release.tagName == "v0.7.0")
+        #expect(release.title == "Memtree 0.7.0")
         #expect(release.macArchiveURL?.absoluteString == "https://example.com/m.zip")
+        #expect(release.macArchiveAPIURL?.absoluteString == "https://api.github.com/repos/Anymoice/Memtree/releases/assets/101")
         #expect(release.macDiskImageURL?.absoluteString == "https://example.com/m.dmg")
+        #expect(release.macDiskImageAPIURL?.absoluteString == "https://api.github.com/repos/Anymoice/Memtree/releases/assets/102")
         #expect(release.iosPackageURL?.absoluteString == "https://example.com/i.ipa")
+        #expect(release.iosPackageAPIURL?.absoluteString == "https://api.github.com/repos/Anymoice/Memtree/releases/assets/103")
+        #expect(release.hasMacArchive && release.hasMacDiskImage && release.hasIOSPackage)
         #expect(release.publishedAt != nil)
+    }
+
+    @Test func decodesReleaseListSkippingDraftsAndPickingHighestVersion() throws {
+        let listJSON = """
+        [
+          {"tag_name":"v0.8.0","name":"Draft","body":"","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.8.0","draft":true,"prerelease":false,"assets":[]},
+          {"tag_name":"v0.6.0","name":"Memtree 0.6.0","body":"old","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.6.0","draft":false,"prerelease":false,"assets":[]},
+          {"tag_name":"v0.7.0","name":"Memtree 0.7.0","body":"latest","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.7.0","draft":false,"prerelease":false,
+           "assets":[{"name":"Memtree-0.7.0-macOS.zip","url":"https://api.github.com/repos/Anymoice/Memtree/releases/assets/1","browser_download_url":"https://example.com/0.7.0.zip"}]}
+        ]
+        """
+        let best = try ReleaseInfo.decodeList(Data(listJSON.utf8))
+        #expect(best?.version == AppVersion("0.7.0")!)
+        #expect(best?.hasMacArchive == true)
+    }
+
+    @Test func decodesGitHubReleasesAtomFeedWithoutRateLimit() throws {
+        let atomXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>tag:github.com,2008:Repository/1/v0.7.0</id>
+            <updated>2026-12-22T04:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Anymoice/Memtree/releases/tag/v0.7.0"/>
+            <title>Memtree 0.7.0</title>
+            <content type="html">&lt;p&gt;100% Apple 原生控件升级&lt;/p&gt;</content>
+          </entry>
+        </feed>
+        """
+        let parsed = ReleaseInfo.decodeAtomFeed(Data(atomXML.utf8))
+        let release = try #require(parsed)
+        #expect(release.version == AppVersion("0.7.0")!)
+        #expect(release.tagName == "v0.7.0")
+        #expect(release.macArchiveURL?.absoluteString.hasSuffix("/releases/download/v0.7.0/Memtree-0.7.0-macOS.zip") == true)
+        #expect(release.macDiskImageURL?.absoluteString.hasSuffix("/releases/download/v0.7.0/Memtree-0.7.0-macOS.dmg") == true)
+        #expect(release.iosPackageURL?.absoluteString.hasSuffix("/releases/download/v0.7.0/Memtree-0.7.0-iOS.ipa") == true)
+        #expect(release.notes.contains("100% Apple 原生控件升级"))
     }
 }
 

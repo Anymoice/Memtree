@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Security
 #if os(macOS)
 import AppKit
 #endif
@@ -11,6 +12,10 @@ struct AppVersion: Comparable, Hashable, CustomStringConvertible, Sendable {
 
     init?(_ string: String) {
         var s = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip leading tag path prefix if parsed from an Atom/HTML tag URL (`.../releases/tag/v0.7.0`)
+        if let slash = s.lastIndex(of: "/") {
+            s = String(s[s.index(after: slash)...])
+        }
         if s.hasPrefix("v") || s.hasPrefix("V") { s.removeFirst() }
         let parts = s.split(separator: "-", maxSplits: 1)
         guard let core = parts.first, !core.isEmpty else { return nil }
@@ -50,58 +55,170 @@ struct AppVersion: Comparable, Hashable, CustomStringConvertible, Sendable {
 }
 
 /// A GitHub release as seen by the updater.
+/// Stores both `browser_download_url` (for public web downloads) and `apiAssetURL`
+/// (`https://api.github.com/repos/.../releases/assets/{id}` with `Accept: application/octet-stream`,
+/// required by GitHub whenever downloading release assets from a private repository).
 struct ReleaseInfo: Equatable, Sendable {
     var version: AppVersion
+    var tagName: String
     var title: String
     var notes: String
     var pageURL: URL
     var publishedAt: Date?
     var macArchiveURL: URL?
+    var macArchiveAPIURL: URL?
     var macDiskImageURL: URL?
+    var macDiskImageAPIURL: URL?
     var iosPackageURL: URL?
+    var iosPackageAPIURL: URL?
 
-    /// Decodes the `GET /repos/{owner}/{repo}/releases/latest` payload.
-    static func decode(_ data: Data) throws -> ReleaseInfo {
-        struct Payload: Decodable {
-            struct Asset: Decodable {
-                var name: String
-                var browser_download_url: URL
-            }
-            var tag_name: String
-            var name: String?
-            var body: String?
-            var html_url: URL
-            var published_at: Date?
-            var draft: Bool?
-            var prerelease: Bool?
-            var assets: [Asset]
+    init(
+        version: AppVersion,
+        tagName: String? = nil,
+        title: String,
+        notes: String,
+        pageURL: URL,
+        publishedAt: Date? = nil,
+        macArchiveURL: URL? = nil,
+        macArchiveAPIURL: URL? = nil,
+        macDiskImageURL: URL? = nil,
+        macDiskImageAPIURL: URL? = nil,
+        iosPackageURL: URL? = nil,
+        iosPackageAPIURL: URL? = nil
+    ) {
+        self.version = version
+        self.tagName = tagName ?? "v\(version.description)"
+        self.title = title
+        self.notes = notes
+        self.pageURL = pageURL
+        self.publishedAt = publishedAt
+        self.macArchiveURL = macArchiveURL
+        self.macArchiveAPIURL = macArchiveAPIURL
+        self.macDiskImageURL = macDiskImageURL
+        self.macDiskImageAPIURL = macDiskImageAPIURL
+        self.iosPackageURL = iosPackageURL
+        self.iosPackageAPIURL = iosPackageAPIURL
+    }
+
+    fileprivate struct Payload: Decodable {
+        struct Asset: Decodable {
+            var name: String
+            var url: URL?
+            var browser_download_url: URL
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let payload = try decoder.decode(Payload.self, from: data)
+        var tag_name: String
+        var name: String?
+        var body: String?
+        var html_url: URL
+        var published_at: Date?
+        var draft: Bool?
+        var prerelease: Bool?
+        var assets: [Asset]
+    }
+
+    private static func makeRelease(from payload: Payload) throws -> ReleaseInfo {
         guard let version = AppVersion(payload.tag_name) else {
             throw UpdateError.unparsableVersion(payload.tag_name)
         }
-        func asset(_ suffix: String) -> URL? {
-            payload.assets.first { $0.name.lowercased().hasSuffix(suffix.lowercased()) }?.browser_download_url
+        func match(_ suffix: String) -> Payload.Asset? {
+            payload.assets.first { $0.name.lowercased().hasSuffix(suffix.lowercased()) }
         }
+        let macZip = match("-macOS.zip")
+        let macDmg = match(".dmg")
+        let iosIpa = match(".ipa")
         return ReleaseInfo(
             version: version,
+            tagName: payload.tag_name,
             title: payload.name?.isEmpty == false ? payload.name! : payload.tag_name,
             notes: payload.body ?? "",
             pageURL: payload.html_url,
             publishedAt: payload.published_at,
-            macArchiveURL: asset("-macOS.zip"),
-            macDiskImageURL: asset(".dmg"),
-            iosPackageURL: asset(".ipa")
+            macArchiveURL: macZip?.browser_download_url,
+            macArchiveAPIURL: macZip?.url,
+            macDiskImageURL: macDmg?.browser_download_url,
+            macDiskImageAPIURL: macDmg?.url,
+            iosPackageURL: iosIpa?.browser_download_url,
+            iosPackageAPIURL: iosIpa?.url
+        )
+    }
+
+    private static var jsonDecoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    /// Decodes `GET /repos/{owner}/{repo}/releases/latest`.
+    static func decode(_ data: Data) throws -> ReleaseInfo {
+        let payload = try jsonDecoder.decode(Payload.self, from: data)
+        return try makeRelease(from: payload)
+    }
+
+    /// Decodes `GET /repos/{owner}/{repo}/releases?per_page=10`, returning the highest non-draft version.
+    static func decodeList(_ data: Data) throws -> ReleaseInfo {
+        let list = try jsonDecoder.decode([Payload].self, from: data)
+        let candidates = list
+            .filter { $0.draft != true }
+            .compactMap { try? makeRelease(from: $0) }
+            .sorted { $0.version > $1.version }
+        guard let best = candidates.first else {
+            throw UpdateError.noPublishedRelease
+        }
+        return best
+    }
+
+    /// Parses GitHub's public `releases.atom` feed as a rate-limit-immune fallback when
+    /// `api.github.com` returns HTTP 403 rate-limit on shared public networks.
+    static func decodeAtomFeed(_ data: Data, repository: String = UpdateChecker.repository) throws -> ReleaseInfo {
+        guard let xml = String(data: data, encoding: .utf8) else {
+            throw UpdateError.noPublishedRelease
+        }
+        // Match `<entry>` blocks containing `/releases/tag/<TAG>`
+        let pattern = #"/releases/tag/([^"<\s?]+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            throw UpdateError.noPublishedRelease
+        }
+        let nsRange = NSRange(xml.startIndex..<xml.endIndex, in: xml)
+        let matches = regex.matches(in: xml, range: nsRange)
+        var best: (version: AppVersion, tag: String)?
+        for m in matches {
+            guard m.numberOfRanges > 1,
+                  let r = Range(m.range(at: 1), in: xml) else { continue }
+            let rawTag = String(xml[r]).removingPercentEncoding ?? String(xml[r])
+            guard let v = AppVersion(rawTag) else { continue }
+            if best == nil || v > best!.version {
+                best = (v, rawTag)
+            }
+        }
+        guard let found = best else {
+            throw UpdateError.noPublishedRelease
+        }
+        let ver = found.version.description
+        let tag = found.tag
+        let baseDownload = "https://github.com/\(repository)/releases/download/\(tag)"
+        return ReleaseInfo(
+            version: found.version,
+            tagName: tag,
+            title: "Memtree \(ver)",
+            notes: "",
+            pageURL: URL(string: "https://github.com/\(repository)/releases/tag/\(tag)")!,
+            publishedAt: nil,
+            macArchiveURL: URL(string: "\(baseDownload)/Memtree-\(ver)-macOS.zip"),
+            macDiskImageURL: URL(string: "\(baseDownload)/Memtree-\(ver)-macOS.dmg"),
+            iosPackageURL: URL(string: "\(baseDownload)/Memtree-\(ver)-iOS.ipa")
         )
     }
 }
 
 enum UpdateError: LocalizedError, Equatable {
     case unparsableVersion(String)
+    case noPublishedRelease
+    case privateOrNotFound
+    case unauthorizedToken
+    case rateLimited
     case http(Int)
     case noMacArchive
+    case noIOSPackage
     case appNotFoundInArchive
     case bundleMismatch(String)
     case notWritable(String)
@@ -109,34 +226,59 @@ enum UpdateError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unparsableVersion(let tag): "无法解析版本号 \(tag)"
-        case .http(let code): code == 404 ? "还没有发布任何版本" : "GitHub 返回 HTTP \(code)"
-        case .noMacArchive: "该版本没有 macOS 安装包"
-        case .appNotFoundInArchive: "安装包中找不到 Memtree.app"
-        case .bundleMismatch(let id): "安装包的 Bundle ID 不匹配（\(id)）"
-        case .notWritable(let path): "没有权限替换 \(path)，请手动下载 DMG 安装"
-        case .processFailed(let message): message
+        case .unparsableVersion(let tag):
+            "无法解析版本号 \(tag)"
+        case .noPublishedRelease:
+            "仓库尚未发布任何正式或预览版本"
+        case .privateOrNotFound:
+            "无法访问发布列表（HTTP 404）：当前 GitHub 仓库可能为私有仓库，请在下方填入只读 GitHub Token，或将仓库设为公开。"
+        case .unauthorizedToken:
+            "GitHub 访问令牌无效或已过期（HTTP 401），请更新或清除令牌后重试。"
+        case .rateLimited:
+            "GitHub API 匿名请求次数已达当前网络上限（HTTP 403），可稍后重试或填入 GitHub Token 解除限制。"
+        case .http(let code):
+            "检查更新失败（GitHub HTTP \(code)）"
+        case .noMacArchive:
+            "该版本未包含 macOS 更新包"
+        case .noIOSPackage:
+            "该版本未包含 iOS 安装包 (.ipa)"
+        case .appNotFoundInArchive:
+            "更新压缩包中找不到 Memtree.app"
+        case .bundleMismatch(let id):
+            "更新包的 Bundle ID 不匹配（\(id)）"
+        case .notWritable(let path):
+            "当前目录（\(path)）无写入权限，请先将 Memtree 拖入「应用程序」文件夹，或直接下载 DMG 安装。"
+        case .processFailed(let message):
+            message
         }
     }
 }
 
-/// Checks GitHub Releases for a newer build. On macOS it can download, replace
-/// the running app bundle and relaunch; on iOS it links to the release / AltStore source.
+/// Checks GitHub Releases for a newer build across both Public and Private repositories.
+/// - Supports optional Keychain-stored GitHub Personal Access Token (plus automatic `gh` CLI token discovery on macOS).
+/// - Uses multi-endpoint fallback (`/releases/latest` → `/releases?per_page=10` → `releases.atom`).
+/// - On macOS: downloads `.zip` via authenticated `application/octet-stream` API asset URL (or public URL),
+///   replaces the `.app` bundle in place and relaunches (or downloads & opens `.dmg` if App-Translocated).
+/// - On iOS: downloads `.ipa` in-app with live progress so private/public `.ipa` files can be handed straight
+///   to AltStore / SideStore / Files via the native system Share Sheet.
 @MainActor
 @Observable
 final class UpdateChecker {
     enum State: Equatable {
         case idle
         case checking
-        case upToDate
+        case upToDate(ReleaseInfo?)
         case available(ReleaseInfo)
         case downloading(Double)
+        case downloadedIPA(ReleaseInfo, URL)
         case installing
         case failed(String)
     }
 
     static let repository = "Anymoice/Memtree"
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
+    static let releasesListAPI = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=10")!
+    static let releasesAtomURL = URL(string: "https://github.com/\(repository)/releases.atom")!
     static let releasesPage = URL(string: "https://github.com/\(repository)/releases")!
     /// AltStore / SideStore source published with every release.
     static let altStoreSource = URL(string: "https://github.com/\(repository)/releases/latest/download/altstore-source.json")!
@@ -152,10 +294,42 @@ final class UpdateChecker {
         static let skipped = "update.skippedVersion"
     }
 
+    private static let keychainService = "com.anymoice.memtree.updater"
+    private static let keychainAccount = "github_pat"
+
     private(set) var state: State = .idle
     private(set) var lastCheck: Date?
+    /// Latest release fetched during `.upToDate` or `.available`, useful for manual re-download.
+    private(set) var latestFetchedRelease: ReleaseInfo?
+
     var automaticallyChecks: Bool {
         didSet { defaults.set(automaticallyChecks, forKey: Keys.automatic) }
+    }
+
+    /// Optional user-configured GitHub Personal Access Token (Fine-grained `Contents: Read-only`)
+    /// stored securely in Keychain so private GitHub repositories can check & download updates on iOS & macOS.
+    var githubToken: String {
+        didSet {
+            let trimmed = githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != githubToken {
+                githubToken = trimmed
+                return
+            }
+            Self.saveStoredToken(trimmed)
+        }
+    }
+
+    /// Indicates whether a local `gh` CLI token was auto-detected on macOS when `githubToken` is empty.
+    private(set) var detectedLocalGHCLIToken: String = ""
+
+    var hasEffectiveToken: Bool {
+        !effectiveToken.isEmpty
+    }
+
+    private var effectiveToken: String {
+        let manual = githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !manual.isEmpty { return manual }
+        return detectedLocalGHCLIToken
     }
 
     private let defaults: UserDefaults
@@ -172,17 +346,25 @@ final class UpdateChecker {
         currentBuild = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         automaticallyChecks = defaults.object(forKey: Keys.automatic) as? Bool ?? true
         lastCheck = defaults.object(forKey: Keys.lastCheck) as? Date
+        githubToken = Self.loadStoredToken()
+        #if os(macOS)
+        detectedLocalGHCLIToken = Self.discoverMacGHCLIToken() ?? ""
+        #endif
     }
 
     var availableRelease: ReleaseInfo? {
-        if case .available(let r) = state { return r }
-        return nil
+        switch state {
+        case .available(let r), .downloadedIPA(let r, _):
+            return r
+        default:
+            return nil
+        }
     }
 
-    /// Daily background check (only if enabled). Never shows errors.
+    /// Daily background check (only if enabled). Never shows intrusive errors.
     func checkAutomaticallyIfDue(now: Date = .now) {
         guard automaticallyChecks else { return }
-        if let lastCheck, now.timeIntervalSince(lastCheck) < 20 * 3600 { return }
+        if let lastCheck, now.timeIntervalSince(lastCheck) < 12 * 3600 { return }
         Task { await check(userInitiated: false) }
     }
 
@@ -190,49 +372,207 @@ final class UpdateChecker {
         if case .checking = state { return }
         if case .downloading = state { return }
         state = .checking
+
+        #if os(macOS)
+        if githubToken.isEmpty && detectedLocalGHCLIToken.isEmpty {
+            detectedLocalGHCLIToken = await Task.detached(priority: .utility) {
+                Self.discoverMacGHCLIToken() ?? ""
+            }.value
+        }
+        #endif
+
+        let token = effectiveToken
+
         do {
-            var request = URLRequest(url: Self.latestReleaseAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.setValue("Memtree/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw UpdateError.http(http.statusCode) }
-            let release = try ReleaseInfo.decode(data)
+            let release = try await fetchLatestRelease(token: token)
+            latestFetchedRelease = release
             lastCheck = .now
             defaults.set(lastCheck, forKey: Keys.lastCheck)
             if release.version > currentVersion,
                userInitiated || defaults.string(forKey: Keys.skipped) != release.version.description {
                 state = .available(release)
             } else {
-                state = .upToDate
+                state = .upToDate(release)
             }
         } catch {
-            state = userInitiated ? .failed(error.localizedDescription) : .idle
+            state = userInitiated ? .failed(Self.describe(error)) : .idle
         }
     }
 
     func skip(_ release: ReleaseInfo) {
         defaults.set(release.version.description, forKey: Keys.skipped)
-        state = .upToDate
+        state = .upToDate(release)
     }
 
-    #if os(macOS)
-    // MARK: macOS self-update
+    // MARK: - Multi-Endpoint Fetch Strategy
 
-    /// Downloads the macOS archive, swaps the app bundle in place and relaunches.
-    func installUpdate(_ release: ReleaseInfo) async {
-        guard let archive = release.macArchiveURL else {
-            state = .failed(UpdateError.noMacArchive.localizedDescription)
-            return
+    private func fetchLatestRelease(token: String) async throws -> ReleaseInfo {
+        // 1. Primary: GitHub REST API `/releases/latest`
+        do {
+            let (data, status) = try await fetchAPI(Self.latestReleaseAPI, token: token)
+            if status == 200 {
+                return try ReleaseInfo.decode(data)
+            }
+            if status == 401 {
+                throw UpdateError.unauthorizedToken
+            }
+            // 2. Fallback A: `/releases?per_page=10` (handles pre-release-only repos or `/latest` 404)
+            if status == 404 {
+                let (listData, listStatus) = try await fetchAPI(Self.releasesListAPI, token: token)
+                if listStatus == 200 {
+                    return try ReleaseInfo.decodeList(listData)
+                }
+                if listStatus == 401 {
+                    throw UpdateError.unauthorizedToken
+                }
+                if token.isEmpty {
+                    // Could still be a public repo with Atom feed accessible, try Atom before reporting privateOrNotFound
+                    if let atomRelease = try? await fetchPublicAtomFeed() {
+                        return atomRelease
+                    }
+                    throw UpdateError.privateOrNotFound
+                }
+                throw UpdateError.noPublishedRelease
+            }
+            // 3. Fallback B: Public `releases.atom` when unauthenticated `api.github.com` hits 403 IP rate-limit
+            if status == 403 || status == 429 {
+                if let atomRelease = try? await fetchPublicAtomFeed() {
+                    return atomRelease
+                }
+                throw UpdateError.rateLimited
+            }
+            throw UpdateError.http(status)
+        } catch let err as UpdateError {
+            throw err
+        } catch {
+            // Network hindrance to `api.github.com` — try `github.com/.../releases.atom` when unauthenticated
+            if token.isEmpty, let atomRelease = try? await fetchPublicAtomFeed() {
+                return atomRelease
+            }
+            throw error
         }
-        let target = Bundle.main.bundleURL
-        let parent = target.deletingLastPathComponent()
-        guard FileManager.default.isWritableFile(atPath: parent.path) else {
-            state = .failed(UpdateError.notWritable(parent.path).localizedDescription)
+    }
+
+    private func fetchAPI(_ url: URL, token: String) async throws -> (Data, Int) {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("Memtree/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        if !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+        return (data, code)
+    }
+
+    private func fetchPublicAtomFeed() async throws -> ReleaseInfo {
+        var request = URLRequest(url: Self.releasesAtomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("application/atom+xml, application/xml, text/xml", forHTTPHeaderField: "Accept")
+        request.setValue("Memtree/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw UpdateError.privateOrNotFound
+        }
+        return try ReleaseInfo.decodeAtomFeed(data)
+    }
+
+    // MARK: - Authenticated & Public Binary Asset Downloader (macOS & iOS)
+
+    private func downloadAsset(apiURL: URL?, browserURL: URL?, filename: String) async throws -> URL {
+        let token = effectiveToken
+        // When a token is available (essential for private GitHub repos!), prefer the REST API asset endpoint
+        // with `Accept: application/octet-stream`; URLSession automatically strips Authorization on the 302 hop to S3.
+        let useAPI = !token.isEmpty && apiURL != nil
+        guard let targetURL = (useAPI ? apiURL : browserURL) ?? apiURL else {
+            throw UpdateError.http(404)
+        }
+
+        let delegate = DownloadProgress { [weak self] fraction in
+            Task { @MainActor in
+                guard let self, case .downloading = self.state else { return }
+                self.state = .downloading(fraction)
+            }
+        }
+        var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+        request.setValue("Memtree/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        if useAPI {
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        } else if !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (temp, response) = try await session.download(for: request, delegate: delegate)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if http.statusCode == 401 { throw UpdateError.unauthorizedToken }
+            if http.statusCode == 404 && token.isEmpty { throw UpdateError.privateOrNotFound }
+            throw UpdateError.http(http.statusCode)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("update-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(filename)
+        try FileManager.default.moveItem(at: temp, to: dest)
+        return dest
+    }
+
+    // MARK: - iOS In-App .ipa Download (Supports Private & Public Repos + System Share Sheet)
+
+    func downloadIOSPackage(_ release: ReleaseInfo) async {
+        guard release.iosPackageAPIURL != nil || release.iosPackageURL != nil else {
+            state = .failed(UpdateError.noIOSPackage.localizedDescription)
             return
         }
         state = .downloading(0)
         do {
-            let zip = try await download(archive)
+            let filename = "Memtree-\(release.version.description)-iOS.ipa"
+            let ipaURL = try await downloadAsset(
+                apiURL: release.iosPackageAPIURL,
+                browserURL: release.iosPackageURL,
+                filename: filename
+            )
+            state = .downloadedIPA(release, ipaURL)
+        } catch {
+            state = .failed(Self.describe(error))
+        }
+    }
+
+    #if os(macOS)
+    // MARK: - macOS In-Place Self-Update & DMG Fallback
+
+    /// Whether the running `.app` is mounted inside Gatekeeper AppTranslocation or a read-only DMG volume.
+    var canReplaceRunningAppInPlace: Bool {
+        let target = Bundle.main.bundleURL
+        if target.path.contains("/AppTranslocation/") { return false }
+        let parent = target.deletingLastPathComponent()
+        return FileManager.default.isWritableFile(atPath: parent.path)
+    }
+
+    /// Downloads the macOS archive, swaps the app bundle in place and relaunches.
+    /// If the app is currently running from a read-only DMG or AppTranslocation, automatically
+    /// downloads the `.dmg` installer and reveals/opens it in Finder!
+    func installUpdate(_ release: ReleaseInfo) async {
+        if !canReplaceRunningAppInPlace {
+            await downloadAndOpenMacDMG(release)
+            return
+        }
+        guard release.macArchiveAPIURL != nil || release.macArchiveURL != nil else {
+            if release.macDiskImageAPIURL != nil || release.macDiskImageURL != nil {
+                await downloadAndOpenMacDMG(release)
+                return
+            }
+            state = .failed(UpdateError.noMacArchive.localizedDescription)
+            return
+        }
+        let target = Bundle.main.bundleURL
+        state = .downloading(0)
+        do {
+            let zip = try await downloadAsset(
+                apiURL: release.macArchiveAPIURL,
+                browserURL: release.macArchiveURL,
+                filename: "Memtree-\(release.version.description)-macOS.zip"
+            )
             state = .installing
             let bundleID = Bundle.main.bundleIdentifier
             let newApp = try await Task.detached(priority: .userInitiated) {
@@ -240,26 +580,34 @@ final class UpdateChecker {
             }.value
             try Self.relaunch(replacing: target, with: newApp)
         } catch {
-            state = .failed(error.localizedDescription)
+            state = .failed(Self.describe(error))
         }
     }
 
-    private func download(_ url: URL) async throws -> URL {
-        let delegate = DownloadProgress { [weak self] fraction in
-            Task { @MainActor in
-                guard let self, case .downloading = self.state else { return }
-                self.state = .downloading(fraction)
-            }
+    func downloadAndOpenMacDMG(_ release: ReleaseInfo) async {
+        guard release.macDiskImageAPIURL != nil || release.macDiskImageURL != nil else {
+            state = .failed(UpdateError.noMacArchive.localizedDescription)
+            return
         }
-        var request = URLRequest(url: url, timeoutInterval: 120)
-        request.setValue("Memtree/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (temp, response) = try await session.download(for: request, delegate: delegate)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw UpdateError.http(http.statusCode) }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("update-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let zip = dir.appendingPathComponent("Memtree.zip")
-        try FileManager.default.moveItem(at: temp, to: zip)
-        return zip
+        state = .downloading(0)
+        do {
+            let filename = "Memtree-\(release.version.description)-macOS.dmg"
+            let tempDMG = try await downloadAsset(
+                apiURL: release.macDiskImageAPIURL,
+                browserURL: release.macDiskImageURL,
+                filename: filename
+            )
+            let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? tempDMG.deletingLastPathComponent()
+            let finalDMG = downloadsDir.appendingPathComponent(filename)
+            try? FileManager.default.removeItem(at: finalDMG)
+            try FileManager.default.moveItem(at: tempDMG, to: finalDMG)
+            try? Self.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", finalDMG.path])
+            NSWorkspace.shared.open(finalDMG)
+            state = .available(release)
+        } catch {
+            state = .failed(Self.describe(error))
+        }
     }
 
     nonisolated private static func unpack(_ zip: URL, expectedBundleID: String?) throws -> URL {
@@ -269,7 +617,6 @@ final class UpdateChecker {
         guard let app = items.first(where: { $0.pathExtension == "app" }) else { throw UpdateError.appNotFoundInArchive }
         let id = Bundle(url: app)?.bundleIdentifier ?? "?"
         if let expectedBundleID, id != expectedBundleID { throw UpdateError.bundleMismatch(id) }
-        // Defensive: the archive may have been fetched by a quarantining agent.
         try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", app.path])
         return app
     }
@@ -314,10 +661,116 @@ final class UpdateChecker {
         try process.run()
         NSApp.terminate(nil)
     }
+
+    /// Zero-config helper on macOS: if the developer/user already logged into GitHub CLI (`gh auth login`)
+    /// on their Mac, automatically reuses `gh auth token` when no manual PAT was entered in Settings.
+    nonisolated private static func discoverMacGHCLIToken() -> String? {
+        if let envToken = ProcessInfo.processInfo.environment["GH_TOKEN"] ?? ProcessInfo.processInfo.environment["GITHUB_TOKEN"],
+           !envToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return envToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+        for bin in candidates where FileManager.default.isExecutableFile(atPath: bin) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: bin)
+            proc.arguments = ["auth", "token", "--hostname", "github.com"]
+            let out = Pipe()
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                if proc.terminationStatus == 0,
+                   let str = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !str.isEmpty {
+                    return str
+                }
+            } catch {
+                continue
+            }
+        }
+        // Also check `~/.config/gh/hosts.yml` plaintext oauth_token fallback
+        let hostsURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/gh/hosts.yml")
+        if let yaml = try? String(contentsOf: hostsURL, encoding: .utf8) {
+            for line in yaml.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("oauth_token:") {
+                    let val = trimmed.dropFirst("oauth_token:".count)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                    if !val.isEmpty { return val }
+                }
+            }
+        }
+        return nil
+    }
     #endif
+
+    // MARK: - Keychain Persistence for GitHub Token
+
+    private static var fallbackTokenFileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return dir
+            .appendingPathComponent("Memtree", isDirectory: true)
+            .appendingPathComponent("Updater", isDirectory: true)
+            .appendingPathComponent("github_pat.txt")
+    }
+
+    private static func saveStoredToken(_ token: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+        ]
+        SecItemDelete(query as CFDictionary)
+        if token.isEmpty {
+            try? FileManager.default.removeItem(at: fallbackTokenFileURL)
+            return
+        }
+        guard let data = token.data(using: .utf8) else { return }
+        var add = query
+        add[kSecValueData as String] = data
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status != errSecSuccess {
+            let url = fallbackTokenFileURL
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: [.atomic, .completeFileProtection])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } else {
+            try? FileManager.default.removeItem(at: fallbackTokenFileURL)
+        }
+    }
+
+    private static func loadStoredToken() -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data,
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        if let data = try? Data(contentsOf: fallbackTokenFileURL),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return ""
+    }
+
+    nonisolated private static func describe(_ error: any Error) -> String {
+        if let localized = (error as? any LocalizedError)?.errorDescription { return localized }
+        return error.localizedDescription
+    }
 }
 
-#if os(macOS)
 /// Reports a download task's progress (observed via `didCreateTask`, which the
 /// async `download(for:delegate:)` API supports without taking over file handling).
 private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -339,4 +792,3 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
 
     deinit { observation?.invalidate() }
 }
-#endif

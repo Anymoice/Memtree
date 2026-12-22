@@ -150,7 +150,7 @@ struct OutlineRowView: View {
                         if let prefix = store.tree.numberPrefix(for: id), !prefix.isEmpty {
                             Text(prefix)
                                 .font(.callout.weight(.bold).monospacedDigit())
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(store.mapTheme.palette.rootFill)
                                 .padding(.top, 2)
                         }
                         OutlineTextEditor(
@@ -188,10 +188,11 @@ struct OutlineRowView: View {
     }
 
     private var rowBackground: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(store.focusedNodeID == id ? Color.accentColor.opacity(0.06) : .clear)
+        let accent = store.mapTheme.palette.rootFill
+        return RoundedRectangle(cornerRadius: 6)
+            .fill(store.focusedNodeID == id ? accent.opacity(0.08) : .clear)
             .overlay(alignment: .bottom) {
-                if isDropTarget { Rectangle().fill(Color.accentColor).frame(height: 2) }
+                if isDropTarget { Rectangle().fill(accent).frame(height: 2) }
             }
     }
 
@@ -277,7 +278,7 @@ struct OutlineRowView: View {
         let cards = store.cards(for: id)
         if !cards.isEmpty {
             let level = store.mastery[id] ?? MasteryLevel.noCards
-            let tint: Color = store.heatmap ? level.color : .accentColor
+            let tint: Color = store.heatmap ? level.color : store.mapTheme.palette.rootFill
             HStack(spacing: 4) {
                 if node.qaCardMode != .none {
                     Pill(text: node.isBranchCard ? "分支卡" : "问答卡", systemImage: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle", tint: tint)

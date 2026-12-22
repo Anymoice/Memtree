@@ -307,7 +307,7 @@ private struct NodeStyleAndWidthPopover: View {
                     Label(node?.isDone == true ? "取消完成" : "标记完成", systemImage: node?.isDone == true ? "checkmark.circle.fill" : "checkmark.circle")
                         .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.bordered)
+                .nativeGlassButton()
                 .controlSize(.small)
 
                 Spacer()
@@ -319,7 +319,7 @@ private struct NodeStyleAndWidthPopover: View {
                     Label("清除样式", systemImage: "eraser")
                         .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.bordered)
+                .nativeGlassButton()
                 .controlSize(.small)
             }
         }
@@ -734,7 +734,7 @@ struct MindMapBottomBar: View {
             .padding(.vertical, 6)
         }
         .fixedSize(horizontal: !compact, vertical: true)
-        .appleGlassBar(cornerRadius: 26, overDarkCanvas: isDarkCanvas)
+        .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
         .frame(maxWidth: compact ? .infinity : nil)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)

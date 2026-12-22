@@ -802,7 +802,7 @@ struct MindMapCanvas: View {
                                 }
                             }
                             .contextMenu { contextMenu(id) }
-                            .modifier(NodeDropTargetOnly(id: id, scale: s, onDrop: onDrop))
+                            .modifier(NodeDropTargetOnly(id: id, scale: s, tint: palette.rootFill, onDrop: onDrop))
                             .position(x: r.midX * s, y: r.midY * s)
                     }
                 }
@@ -921,7 +921,7 @@ struct MindMapCanvas: View {
         .frame(width: r.width, height: r.height)
         .overlay {
             RoundedRectangle(cornerRadius: style.cornerRadius + 3, style: .continuous)
-                .strokeBorder(Color.accentColor, lineWidth: 2.2)
+                .strokeBorder(palette.rootFill, lineWidth: 2.2)
                 .padding(-3)
         }
         .overlay(alignment: .trailing) {
@@ -931,6 +931,7 @@ struct MindMapCanvas: View {
                     currentWidth: r.width,
                     hasCustomWidth: node?.customWidth != nil,
                     zoomScale: s,
+                    tint: palette.rootFill,
                     onLiveWidth: { onLiveResizeWidth?(id, $0) },
                     onCommitWidth: { onCommitResizeWidth?(id, $0) }
                 )
@@ -946,7 +947,7 @@ struct MindMapCanvas: View {
         .contextMenu {
             if let menu = contextMenu { menu(id) }
         }
-        .modifier(NodeDragDrop(id: id, label: label(id), onDrop: (isEditingTitle || isEditingNote) ? nil : onDrop))
+        .modifier(NodeDragDrop(id: id, label: label(id), tint: palette.rootFill, onDrop: (isEditingTitle || isEditingNote) ? nil : onDrop))
         .scaleEffect(s, anchor: .center)
         .position(x: r.midX * s, y: r.midY * s)
     }
@@ -1013,7 +1014,7 @@ struct MindMapCanvas: View {
             let emphasised = edge.to.map { highlight.contains($0) } ?? false
             var color = palette.branchColor(b.branchIndex)
             if heatmap, let id = edge.to, let level = mastery[id], level != .noCards { color = level.color }
-            if emphasised { color = .accentColor }
+            if emphasised { color = palette.rootFill }
             let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.8 : 0)
 
             if edgeStyle == .tapered, b.direction != .indent {
@@ -1085,7 +1086,7 @@ struct MindMapCanvas: View {
 
             if isHighlighted && id != selected {
                 let ring = Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: style.cornerRadius + 3)
-                ctx.stroke(ring, with: .color(Color.accentColor.opacity(0.7)), lineWidth: 2)
+                ctx.stroke(ring, with: .color(palette.rootFill.opacity(0.75)), lineWidth: 2)
             }
 
             // 2. Highlighted text background if set
@@ -1113,7 +1114,7 @@ struct MindMapCanvas: View {
 
             // Sequence Number Prefix
             if let prefix = style.numberPrefix, !prefix.isEmpty {
-                let prefixColor = isRoot ? palette.rootText.opacity(0.9) : Color.accentColor
+                let prefixColor = isRoot ? palette.rootText.opacity(0.9) : palette.rootFill
                 let resolvedPrefix = ctx.resolve(
                     Text(prefix)
                         .font(.system(size: style.fontSize * 0.92, weight: .bold, design: .rounded).monospacedDigit())
@@ -1226,7 +1227,7 @@ struct MindMapCanvas: View {
     }
 
     private func drawCardBadge(_ ctx: GraphicsContext, node: OutlineNode, level: MasteryLevel, nodeRect r: CGRect) {
-        let tint: Color = (heatmap && level != .noCards) ? level.color : .accentColor
+        let tint: Color = (heatmap && level != .noCards) ? level.color : palette.rootFill
         if node.qaCardMode != .none {
             let pillRect = CGRect(x: r.maxX - 9, y: r.minY - 8, width: 19, height: 15)
             let pill = Path(roundedRect: pillRect, cornerRadius: 7.5)
@@ -1378,6 +1379,7 @@ private struct NodeWidthResizeHandle: View {
     let currentWidth: CGFloat
     let hasCustomWidth: Bool
     let zoomScale: CGFloat
+    let tint: Color
     let onLiveWidth: (CGFloat?) -> Void
     let onCommitWidth: (Int?) -> Void
 
@@ -1385,7 +1387,7 @@ private struct NodeWidthResizeHandle: View {
 
     var body: some View {
         Capsule()
-            .fill(hasCustomWidth ? Color.accentColor : Color.accentColor.opacity(0.8))
+            .fill(hasCustomWidth ? tint : tint.opacity(0.8))
             .frame(width: 5.5, height: 22)
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
             .shadow(color: .black.opacity(0.16), radius: 2)
@@ -1422,6 +1424,7 @@ private struct NodeWidthResizeHandle: View {
 private struct NodeDropTargetOnly: ViewModifier {
     let id: RowID
     let scale: CGFloat
+    let tint: Color
     let onDrop: ((RowID, RowID?) -> Void)?
     @State private var targeted = false
 
@@ -1431,7 +1434,7 @@ private struct NodeDropTargetOnly: ViewModifier {
                 .overlay {
                     if targeted {
                         RoundedRectangle(cornerRadius: 10 * scale)
-                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                            .strokeBorder(tint, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
                     }
                 }
                 .dropDestination(for: DraggedNode.self) { items, _ in
@@ -1448,6 +1451,7 @@ private struct NodeDropTargetOnly: ViewModifier {
 private struct NodeDragDrop: ViewModifier {
     let id: RowID?
     let label: String
+    let tint: Color
     let onDrop: ((RowID, RowID?) -> Void)?
     @State private var targeted = false
 
@@ -1457,7 +1461,7 @@ private struct NodeDragDrop: ViewModifier {
                 .overlay {
                     if targeted {
                         RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                            .strokeBorder(tint, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
                             .padding(-5)
                     }
                 }
@@ -1689,10 +1693,10 @@ struct MindMapView: View {
 
                             if let rect = marqueeRect {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.14))
+                                    .fill(store.mapTheme.palette.rootFill.opacity(0.14))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
+                                            .strokeBorder(store.mapTheme.palette.rootFill, style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
                                     )
                                     .frame(width: rect.width * scale, height: rect.height * scale)
                                     .position(x: rect.midX * scale, y: rect.midY * scale)
@@ -1731,58 +1735,64 @@ struct MindMapView: View {
                 )
                 .overlay(alignment: .top) {
                     if arrowSourceID != nil || isBoxSelecting {
-                        activeModeBanner(isDarkCanvas: isDarkCanvas)
-                            .padding(.top, 54)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                        NativeGlassContainer(spacing: 8) {
+                            activeModeBanner(isDarkCanvas: isDarkCanvas)
+                        }
+                        .padding(.top, 12)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    floatingZoomPill(viewportSize: geo.size, naturalSize: natural, isDarkCanvas: isDarkCanvas)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 68)
+                    NativeGlassContainer(spacing: 6) {
+                        floatingZoomPill(viewportSize: geo.size, naturalSize: natural, isDarkCanvas: isDarkCanvas)
+                    }
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 68)
                 }
                 .overlay(alignment: .bottom) {
-                    VStack(spacing: 8) {
-                        if store.heatmap {
-                            legend(isDarkCanvas: isDarkCanvas)
-                        }
-                        MindMapBottomBar(
-                            store: store,
-                            selected: selected,
-                            isEditingNoteInline: selected != nil && noteEditing == selected,
-                            isLinkingArrow: arrowSourceID != nil,
-                            isBoxSelecting: isBoxSelecting,
-                            onToggleInlineNote: toggleInlineNoteEditing,
-                            onStartArrowLink: { id in
-                                editing = nil
-                                noteEditing = nil
-                                isBoxSelecting = false
-                                arrowSourceID = id
-                            },
-                            onCancelModes: {
-                                arrowSourceID = nil
-                                isBoxSelecting = false
-                                marqueeStart = nil
-                                marqueeCurrent = nil
-                            },
-                            onToggleBoxSelect: {
-                                editing = nil
-                                noteEditing = nil
-                                arrowSourceID = nil
-                                isBoxSelecting.toggle()
-                                marqueeStart = nil
-                                marqueeCurrent = nil
-                            },
-                            onGroupCurrentBranch: createBranchGroup,
-                            onDelete: { id in
-                                let parent = store.tree.parent(of: id)
-                                editing = nil
-                                noteEditing = nil
-                                store.delete(id)
-                                selected = parent
-                                store.focusedNodeID = parent
+                    NativeGlassContainer(spacing: 8) {
+                        VStack(spacing: 8) {
+                            if store.heatmap {
+                                legend(isDarkCanvas: isDarkCanvas)
                             }
-                        )
+                            MindMapBottomBar(
+                                store: store,
+                                selected: selected,
+                                isEditingNoteInline: selected != nil && noteEditing == selected,
+                                isLinkingArrow: arrowSourceID != nil,
+                                isBoxSelecting: isBoxSelecting,
+                                onToggleInlineNote: toggleInlineNoteEditing,
+                                onStartArrowLink: { id in
+                                    editing = nil
+                                    noteEditing = nil
+                                    isBoxSelecting = false
+                                    arrowSourceID = id
+                                },
+                                onCancelModes: {
+                                    arrowSourceID = nil
+                                    isBoxSelecting = false
+                                    marqueeStart = nil
+                                    marqueeCurrent = nil
+                                },
+                                onToggleBoxSelect: {
+                                    editing = nil
+                                    noteEditing = nil
+                                    arrowSourceID = nil
+                                    isBoxSelecting.toggle()
+                                    marqueeStart = nil
+                                    marqueeCurrent = nil
+                                },
+                                onGroupCurrentBranch: createBranchGroup,
+                                onDelete: { id in
+                                    let parent = store.tree.parent(of: id)
+                                    editing = nil
+                                    noteEditing = nil
+                                    store.delete(id)
+                                    selected = parent
+                                    store.focusedNodeID = parent
+                                }
+                            )
+                        }
                     }
                 }
                 .onChange(of: LayoutMemoKey(
@@ -1843,6 +1853,9 @@ struct MindMapView: View {
                 .onChange(of: store.exportPNGToken) { _, _ in
                     exportPNG(layout: layout)
                 }
+                .onChange(of: store.sharePNGToken) { _, _ in
+                    sharePNG(layout: layout)
+                }
                 .onAppear {
                     DispatchQueue.main.async {
                         proxy.scrollTo("root", anchor: store.mapStructure == .balanced ? .center : .leading)
@@ -1857,6 +1870,47 @@ struct MindMapView: View {
             handleKey(press, layout: layout)
         }
         .onAppear { focused = true }
+        #if os(iOS)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if let activeID = editing ?? noteEditing {
+                    Button {
+                        store.toggleStyle(.bold, ids: [activeID])
+                    } label: {
+                        Image(systemName: "bold")
+                    }
+                    Button {
+                        store.toggleStyle(.italic, ids: [activeID])
+                    } label: {
+                        Image(systemName: "italic")
+                    }
+                    Button {
+                        if noteEditing == activeID {
+                            beginEditing(activeID)
+                        } else {
+                            beginInlineNoteEditing(activeID)
+                        }
+                    } label: {
+                        Label(
+                            noteEditing == activeID ? "编辑标题" : "编辑备注",
+                            systemImage: noteEditing == activeID ? "character.cursor.ibeam" : "note.text"
+                        )
+                    }
+                    Button {
+                        store.toggleBranchCard(activeID)
+                    } label: {
+                        Image(systemName: "rectangle.stack.badge.plus")
+                    }
+                    Spacer()
+                    Button("完成") {
+                        editing = nil
+                        noteEditing = nil
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        #endif
         .sheet(item: $editingRelation) { rel in
             RelationEditorSheet(
                 relation: rel,
@@ -2017,7 +2071,7 @@ struct MindMapView: View {
         HStack(spacing: 10) {
             Image(systemName: arrowSourceID != nil ? "point.topleft.down.curvedto.point.bottomright.up" : "selection.pin.in.out")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(arrowSourceID != nil ? .orange : Color.accentColor)
+                .foregroundStyle(arrowSourceID != nil ? .orange : store.mapTheme.palette.rootFill)
             Text(arrowSourceID != nil ? "请点击目标节点创建箭头引用" : "在画布上拖拽框选多个节点打组")
                 .font(.caption.weight(.semibold))
             Button("取消") {
@@ -2031,7 +2085,7 @@ struct MindMapView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
-        .appleGlassBar(cornerRadius: 18, overDarkCanvas: isDarkCanvas)
+        .nativeGlassSurface(in: Capsule(), interactive: false, overDarkCanvas: isDarkCanvas)
     }
 
     private func floatingZoomPill(viewportSize: CGSize, naturalSize: CGSize, isDarkCanvas: Bool) -> some View {
@@ -2072,7 +2126,7 @@ struct MindMapView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
-        .appleGlassBar(cornerRadius: 16, overDarkCanvas: isDarkCanvas)
+        .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
     }
 
     private var rootTitle: String {
@@ -2138,9 +2192,9 @@ struct MindMapView: View {
         editingGroup = group
     }
 
-    // MARK: Export
+    // MARK: Export & Native Share
 
-    private func exportPNG(layout: MindMapLayout.Result) {
+    private func renderPNGData(layout: MindMapLayout.Result) -> Data? {
         let exportCanvas = MindMapCanvas(
             tree: store.tree,
             root: store.hoisted,
@@ -2159,16 +2213,45 @@ struct MindMapView: View {
         let renderer = ImageRenderer(content: exportCanvas)
         renderer.scale = 2
         #if os(macOS)
-        let data = renderer.nsImage.flatMap { image -> Data? in
+        return renderer.nsImage.flatMap { image -> Data? in
             guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
             return rep.representation(using: .png, properties: [:])
         }
         #else
-        let data = renderer.uiImage?.pngData()
+        return renderer.uiImage?.pngData()
         #endif
-        guard let data else { return }
+    }
+
+    private func exportPNG(layout: MindMapLayout.Result) {
+        guard let data = renderPNGData(layout: layout) else { return }
         exportDocument = PNGDocument(data: data)
         isExporting = true
+    }
+
+    private func sharePNG(layout: MindMapLayout.Result) {
+        guard let data = renderPNGData(layout: layout) else { return }
+        let safeName = TransferController.sanitize(rootTitle)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).png")
+        do {
+            try data.write(to: url, options: .atomic)
+            store.sharedPNGURL = url
+            #if os(iOS)
+            if let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+               var top = scene.keyWindow?.rootViewController {
+                while let presented = top.presentedViewController { top = presented }
+                let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                if let pop = activity.popoverPresentationController {
+                    pop.sourceView = top.view
+                    pop.sourceRect = CGRect(x: top.view.bounds.midX, y: 60, width: 1, height: 1)
+                }
+                top.present(activity, animated: true)
+            }
+            #elseif os(macOS)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            #endif
+        } catch {
+            store.reportError(error)
+        }
     }
 
     private func legend(isDarkCanvas: Bool) -> some View {
@@ -2182,7 +2265,7 @@ struct MindMapView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .appleGlassBar(cornerRadius: 16, overDarkCanvas: isDarkCanvas)
+        .nativeGlassSurface(in: Capsule(), interactive: false, overDarkCanvas: isDarkCanvas)
     }
 
     // MARK: Keyboard Navigation

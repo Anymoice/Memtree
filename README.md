@@ -33,10 +33,8 @@
 
 ### 更新
 
-- **macOS**：设置 →「同步与更新」→「检查更新」，发现新版本后点「下载并安装」，应用会自动替换并重启（默认每天自动检查一次，可关闭）。
-- **iOS**：在 AltStore / SideStore 中添加源
-  `https://github.com/Anymoice/Memtree/releases/latest/download/altstore-source.json`，
-  之后新版本会出现在 AltStore 的更新列表里；App 内「检查更新」也会提示新版本并跳转。
+- **macOS**：设置 →「检查软件更新」，发现新版本后点「下载并安装」，应用会自动替换并重启（若位于只读目录则自动下载打开 `.dmg`；若仓库为私有，可自动复用本机 `gh` 登录凭证或在设置中填入只读 GitHub 访问令牌）。
+- **iOS**：设置 →「检查软件更新」可直接**在应用内下载最新 `.ipa` 安装包**（兼容公开与私有仓库），下载完成后通过系统原生分享面板交由 AltStore / SideStore 签名覆盖安装；若仓库为公开，也可在 AltStore / SideStore 中添加源 `https://github.com/Anymoice/Memtree/releases/latest/download/altstore-source.json`。
 
 ### 云同步（iCloud 与百度网盘）
 

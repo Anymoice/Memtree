@@ -38,12 +38,11 @@ extension AppModel {
     }
 }
 
-/// Shared "+" menu for creating a mind map, folder, importing mind maps, or importing Anki decks.
+/// Shared native Apple "+" toolbar menu for creating a mind map, folder, importing mind maps, or importing Anki decks.
 struct NewAndImportMenu: View {
     @Environment(AppModel.self) private var app
     let folderID: RowID?
     @Binding var prompt: NamePrompt?
-    var inGlassCapsule = false
 
     var body: some View {
         Menu {
@@ -69,15 +68,8 @@ struct NewAndImportMenu: View {
                 Label("导入 Anki 牌组", systemImage: "square.and.arrow.down")
             }
         } label: {
-            if inGlassCapsule {
-                GlassToolbarIcon(systemImage: "plus", weight: .medium, size: 17)
-            } else {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-            }
+            Label("新建与导入", systemImage: "plus")
         }
-        .tint(.primary)
     }
 }
 
@@ -122,22 +114,48 @@ struct FolderContextMenuItems: View {
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
-        Button("新建思维导图") { prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "") }
-        Button("新建子文件夹") { prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "") }
+        Button {
+            prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "")
+        } label: {
+            Label("新建思维导图", systemImage: "doc.badge.plus")
+        }
+        Button {
+            prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "")
+        } label: {
+            Label("新建子文件夹", systemImage: "folder.badge.plus")
+        }
         Menu {
             FolderColorMenuContent(folder: folder)
         } label: {
             Label("文件夹颜色", systemImage: "paintpalette")
         }
         Divider()
-        Button("导入思维导图") { app.transfer.beginMindMapImport(intoFolder: folder.id) }
-        Button("导入 Anki 牌组") { app.transfer.beginImport(into: folder.id) }
-        Button("导出为 Anki 牌组…") {
+        Button {
+            app.transfer.beginMindMapImport(intoFolder: folder.id)
+        } label: {
+            Label("导入思维导图", systemImage: "sparkles.rectangle.stack")
+        }
+        Button {
+            app.transfer.beginImport(into: folder.id)
+        } label: {
+            Label("导入 Anki 牌组", systemImage: "square.and.arrow.down")
+        }
+        Button {
             app.transfer.beginExport(documentIDs: app.library.documents.filter { $0.folderID == folder.id }.compactMap(\.id))
+        } label: {
+            Label("导出为 Anki 牌组…", systemImage: "square.and.arrow.up")
         }
         Divider()
-        Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
-        Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
+        Button {
+            prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name)
+        } label: {
+            Label("重命名", systemImage: "pencil")
+        }
+        Button(role: .destructive) {
+            deleteTarget = .folder(folder)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
     }
 }
 
@@ -148,17 +166,35 @@ struct DocumentContextMenuItems: View {
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
-        Button("复习此文档卡片") { app.startReview(.daily(documentID: doc.id)) }
-        Button("导出为 Anki 牌组…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
-        Menu("移动到") {
+        Button {
+            app.startReview(.daily(documentID: doc.id))
+        } label: {
+            Label("复习此文档卡片", systemImage: "play")
+        }
+        Button {
+            app.transfer.beginExport(documentIDs: [doc.id!])
+        } label: {
+            Label("导出为 Anki 牌组…", systemImage: "square.and.arrow.up")
+        }
+        Menu {
             Button("根目录") { app.perform { try app.outline.moveDocument(doc.id!, toFolder: nil) } }
             ForEach(app.library.folders) { f in
                 Button(f.name) { app.perform { try app.outline.moveDocument(doc.id!, toFolder: f.id) } }
             }
+        } label: {
+            Label("移动到", systemImage: "folder")
         }
         Divider()
-        Button("重命名") { prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title) }
-        Button("删除", role: .destructive) { deleteTarget = .document(doc) }
+        Button {
+            prompt = NamePrompt(kind: .renameDocument(doc.id!), text: doc.title)
+        } label: {
+            Label("重命名", systemImage: "pencil")
+        }
+        Button(role: .destructive) {
+            deleteTarget = .document(doc)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
     }
 }
 
@@ -329,12 +365,12 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
     }
 }
 
-/// Folder & document browser used as the root of the `文件` tab on iPhone and macOS.
-/// Styled after native iOS 27 UI: monochrome top-right Liquid Glass `[ +   ⋯ ]` capsule,
-/// full-rounded `AppleCapsuleSearchBar`, circular Liquid Glass `<` back button, and custom folder colours.
+/// 100% genuine Apple-native `文件` browser:
+/// - System `.searchable` search bar (renders as native Liquid Glass capsule on iOS 26/27 & macOS 26/27)
+/// - System `NavigationStack` back button & edge swipe-back gesture
+/// - System `ToolbarItemGroup` grouping `+` and `⋯` into a genuine Liquid Glass toolbar capsule
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     var folderID: RowID? = nil
     var folderTitle: String? = nil
     @State private var query = ""
@@ -362,13 +398,6 @@ struct LibraryView: View {
 
     var body: some View {
         List {
-            Section {
-                AppleCapsuleSearchBar(text: $query, prompt: "搜索文件节点或 #标签")
-                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Section("搜索结果（\(hits.count)）") {
                     if hits.isEmpty {
@@ -389,21 +418,6 @@ struct LibraryView: View {
                     }
                 }
             } else {
-                #if os(macOS)
-                if folderID != nil {
-                    Section {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Label("返回上一级文件夹", systemImage: "chevron.backward")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-                #endif
-
                 let folders = app.folders(in: folderID)
                 let docs = sortedDocuments
                 if !folders.isEmpty {
@@ -443,50 +457,26 @@ struct LibraryView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
-        .navigationBarBackButtonHidden(folderID != nil)
-        .toolbar(.visible, for: .navigationBar)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         #else
         .listStyle(.inset)
         #endif
         .navigationTitle(folderTitle ?? "文件")
+        .searchable(text: $query, prompt: "搜索文件节点或 #标签")
         .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
         .toolbar {
-            #if os(iOS)
-            if folderID != nil {
-                ToolbarItem(placement: .topBarLeading) {
-                    GlassCircleButton(systemImage: "chevron.left", size: 36) {
-                        dismiss()
-                    }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                GlassToolbarCapsule {
-                    NewAndImportMenu(folderID: folderID, prompt: $prompt, inGlassCapsule: true)
-                    moreActionsMenu(inGlassCapsule: true)
-                }
-            }
-            #else
             ToolbarItemGroup(placement: .primaryAction) {
                 NewAndImportMenu(folderID: folderID, prompt: $prompt)
-                moreActionsMenu(inGlassCapsule: false)
+                moreActionsMenu
             }
-            #endif
         }
         .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
     }
 
-    private func moreActionsMenu(inGlassCapsule: Bool) -> some View {
+    private var moreActionsMenu: some View {
         Menu {
-            Section("文件排序") {
+            Picker("文件排序", selection: $sortOrder) {
                 ForEach(LibrarySortOrder.allCases) { order in
-                    Button {
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            sortOrder = order
-                        }
-                    } label: {
-                        Label(order.title, systemImage: sortOrder == order ? "checkmark" : order.systemImage)
-                    }
+                    Label(order.title, systemImage: order.systemImage).tag(order)
                 }
             }
             Divider()
@@ -497,15 +487,8 @@ struct LibraryView: View {
             }
             .disabled(app.library.documents.isEmpty)
         } label: {
-            if inGlassCapsule {
-                GlassToolbarIcon(systemImage: "ellipsis.circle", weight: .regular, size: 17.5)
-            } else {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 15.5, weight: .medium))
-                    .foregroundStyle(.primary)
-            }
+            Label("更多", systemImage: "ellipsis.circle")
         }
-        .tint(.primary)
     }
 
     @ViewBuilder
@@ -542,7 +525,6 @@ struct LibraryView: View {
             }
             #endif
 
-            // Inline 1-tap folder colour swatch button on both iOS and macOS
             Menu {
                 FolderColorMenuContent(folder: folder)
             } label: {

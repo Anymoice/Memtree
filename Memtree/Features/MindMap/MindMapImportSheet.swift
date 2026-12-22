@@ -95,7 +95,8 @@ struct MindMapImportSheet: View {
                                 Label("粘贴剪贴板", systemImage: "doc.on.clipboard")
                                     .font(.caption.weight(.semibold))
                             }
-                            .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 4, horizontalPadding: 10))
+                            .nativeGlassButton()
+                            .controlSize(.small)
                         }
 
                         TextEditor(text: $rawText)
@@ -275,8 +276,12 @@ struct ApkgImportPromptSheet: View {
                         transfer.proceedToPickImportFile()
                     } label: {
                         Label("选择 .apkg 牌组文件…", systemImage: "folder")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
                     }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 14, verticalPadding: 12, expandHorizontally: true))
+                    .nativeGlassButton(prominent: true)
+                    .controlSize(.large)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
                 }
@@ -289,7 +294,6 @@ struct ApkgImportPromptSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                        .foregroundStyle(.primary)
                 }
             }
         }
@@ -344,8 +348,12 @@ struct ApkgExportPromptSheet: View {
                         transfer.executePendingExport()
                     } label: {
                         Label("导出 .apkg 文件…", systemImage: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
                     }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 14, verticalPadding: 12, expandHorizontally: true))
+                    .nativeGlassButton(prominent: true)
+                    .controlSize(.large)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
                 }

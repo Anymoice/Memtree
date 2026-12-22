@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Apple Human Interface Guidelines & iOS 27 Monochrome Liquid Glass design tokens.
+/// Native Apple Human Interface Guidelines & Liquid Glass design tokens.
 enum Theme {
     static let corner: CGFloat = 16
     static let cardCorner: CGFloat = 22
@@ -37,321 +37,175 @@ enum Theme {
         #endif
     }
 
-    /// Monochrome functional button ink (`#111113` in Light mode, `#F5F5F7` in Dark mode).
+    /// Monochrome functional ink (`#141416` in Light mode, `#F2F2F7` in Dark mode).
     static func monoInk(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.96, green: 0.96, blue: 0.97)
-            : Color(red: 0.07, green: 0.07, blue: 0.08)
+            ? Color(red: 0.95, green: 0.95, blue: 0.97)
+            : Color(red: 0.08, green: 0.08, blue: 0.09)
     }
 
     /// High-contrast foreground over `monoInk`.
     static func monoOnInk(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.07, green: 0.07, blue: 0.08)
+            ? Color(red: 0.08, green: 0.08, blue: 0.09)
             : .white
     }
 
-    /// Monochrome toggle track tint matching reference iOS 27 Settings (`#141416` light / `#545458` dark so white knob stays crisp).
+    /// Monochrome toggle track tint (`#141416` light / `#58585E` dark so the native white/glass thumb stays crisp).
     static func monoToggleTint(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(white: 0.36)
+            ? Color(white: 0.38)
+            : Color(white: 0.08)
+    }
+
+    /// Prominent native button tint that guarantees white system button labels remain high-contrast in both Light & Dark modes.
+    static func prominentButtonTint(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(white: 0.26)
             : Color(white: 0.08)
     }
 }
 
-/// High-contrast adaptive Liquid Glass floating surface for iOS & macOS:
-/// - In Light mode (including over bright mind-map canvases): frosted optical glass with
-///   both an inner specular white highlight and a crisp outer hairline border + dual-depth shadow,
-///   preventing floating bars from ever blending into light backgrounds.
-/// - In Dark mode: deep refractive dark glass with luminous specular rim lighting.
-struct LiquidGlassModifier: ViewModifier {
-    var cornerRadius: CGFloat = 24
-    /// Optional explicit surface darkness override (e.g. when floating over a dark or light mind-map theme).
-    var overDarkCanvas: Bool? = nil
-    /// When `true`, uses higher translucency (`ultraThinMaterial`) for iOS 27 tab/navigation capsules
-    /// so underlying content refracts softly through the glass.
-    var opticalRefraction = false
+// MARK: - Genuine Apple Liquid Glass Containers & Modifiers (with iOS 17 / macOS 14 Fallback)
+
+/// Groups multiple Liquid Glass controls into Apple's genuine `GlassEffectContainer` on iOS 26+ / macOS 26+
+/// so sibling glass controls share one optical sampling layer and morph seamlessly, falling back cleanly on older OSes.
+struct NativeGlassContainer<Content: View>: View {
+    var spacing: CGFloat? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if let spacing {
+                GlassEffectContainer(spacing: spacing) {
+                    content()
+                }
+            } else {
+                GlassEffectContainer {
+                    content()
+                }
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+private struct NativeGlassSurfaceModifier<S: Shape>: ViewModifier {
+    var shape: S
+    var interactive: Bool
+    var overDarkCanvas: Bool?
     @Environment(\.colorScheme) private var systemScheme
 
-    private var isDark: Bool {
-        overDarkCanvas ?? (systemScheme == .dark)
+    private var effectiveScheme: ColorScheme {
+        if let overDarkCanvas {
+            return overDarkCanvas ? .dark : .light
+        }
+        return systemScheme
     }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
-        content
-            .environment(\.colorScheme, isDark ? .dark : .light)
-            .background {
-                ZStack {
-                    if isDark {
-                        shape.fill(.ultraThinMaterial)
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.14, green: 0.15, blue: 0.18, opacity: opticalRefraction ? 0.68 : 0.78),
-                                    Color(red: 0.08, green: 0.09, blue: 0.11, opacity: opticalRefraction ? 0.76 : 0.85),
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    } else if opticalRefraction {
-                        shape.fill(.ultraThinMaterial)
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.62),
-                                    Color(red: 0.96, green: 0.96, blue: 0.98, opacity: 0.44),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                    } else {
-                        shape.fill(.regularMaterial)
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.86),
-                                    Color(red: 0.95, green: 0.96, blue: 0.98, opacity: 0.78),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                    }
-                }
-            }
-            .overlay {
-                // Inner specular highlight rim
-                shape
-                    .inset(by: 0.75)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: isDark
-                                ? [Color.white.opacity(0.32), Color.white.opacity(0.06)]
-                                : [Color.white.opacity(0.96), Color.white.opacity(0.38)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.95
+        let base = content.environment(\.colorScheme, effectiveScheme)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            #if os(iOS)
+            base.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            #else
+            base.glassEffect(.regular, in: shape)
+            #endif
+        } else {
+            base
+                .background(.regularMaterial, in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        effectiveScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                        lineWidth: 0.7
                     )
+                }
+                .shadow(color: .black.opacity(effectiveScheme == .dark ? 0.35 : 0.10), radius: 14, y: 5)
+        }
+    }
+}
+
+private struct NativeGlassButtonModifier: ViewModifier {
+    var prominent: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if prominent {
+                content
+                    .buttonStyle(.glassProminent)
+                    .tint(Theme.prominentButtonTint(colorScheme))
+            } else {
+                content
+                    .buttonStyle(.glass)
             }
-            .overlay {
-                // Crisp outer definition keyline
-                shape.strokeBorder(
-                    isDark ? Color.white.opacity(0.15) : Color.black.opacity(0.10),
-                    lineWidth: 0.7
-                )
+        } else {
+            if prominent {
+                content
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.prominentButtonTint(colorScheme))
+            } else {
+                content
+                    .buttonStyle(.bordered)
             }
-            .shadow(color: .black.opacity(isDark ? 0.40 : 0.10), radius: 16, y: 6)
-            .shadow(color: .black.opacity(isDark ? 0.20 : 0.04), radius: 2.5, y: 1)
+        }
     }
 }
 
 extension View {
-    func appleGlassBar(cornerRadius: CGFloat = 24, overDarkCanvas: Bool? = nil, opticalRefraction: Bool = false) -> some View {
-        modifier(LiquidGlassModifier(cornerRadius: cornerRadius, overDarkCanvas: overDarkCanvas, opticalRefraction: opticalRefraction))
+    /// Applies Apple's genuine `.glassEffect` on iOS 26+ / macOS 26+, or native `.regularMaterial` on iOS 17–18 / macOS 14–15.
+    func nativeGlassSurface<S: Shape>(
+        in shape: S = Capsule(),
+        interactive: Bool = false,
+        overDarkCanvas: Bool? = nil
+    ) -> some View {
+        modifier(NativeGlassSurfaceModifier(shape: shape, interactive: interactive, overDarkCanvas: overDarkCanvas))
     }
-}
 
-// MARK: - Monochrome Functional Chrome Controls (iOS 27 Reference Style)
-
-/// Primary monochrome CTA button (pure black pill in Light mode, pure white pill in Dark mode).
-struct MonochromePrimaryButtonStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.isEnabled) private var isEnabled
-    var cornerRadius: CGFloat = 15
-    var verticalPadding: CGFloat = 12
-    var horizontalPadding: CGFloat = 18
-    var expandHorizontally = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(Theme.monoOnInk(colorScheme))
-            .frame(maxWidth: expandHorizontally ? .infinity : nil)
-            .padding(.vertical, verticalPadding)
-            .padding(.horizontal, horizontalPadding)
-            .background(
-                Theme.monoInk(colorScheme).opacity(isEnabled ? (configuration.isPressed ? 0.80 : 1.0) : 0.25),
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.75), value: configuration.isPressed)
+    /// Convenience rounded-rectangle wrapper used for floating banners, zoom pills, and progress overlays.
+    func appleGlassBar(cornerRadius: CGFloat = 24, overDarkCanvas: Bool? = nil, interactive: Bool = false) -> some View {
+        nativeGlassSurface(
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            interactive: interactive,
+            overDarkCanvas: overDarkCanvas
+        )
     }
-}
 
-/// Secondary monochrome capsule button (matches soft gray pill buttons with pure black/white label).
-struct MonochromeCapsuleButtonStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.isEnabled) private var isEnabled
-    var verticalPadding: CGFloat = 6
-    var horizontalPadding: CGFloat = 13
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color.primary.opacity(isEnabled ? 1.0 : 0.38))
-            .padding(.vertical, verticalPadding)
-            .padding(.horizontal, horizontalPadding)
-            .background(
-                Capsule()
-                    .fill(
-                        colorScheme == .dark
-                            ? Color.white.opacity(configuration.isPressed ? 0.20 : 0.12)
-                            : Color.black.opacity(configuration.isPressed ? 0.11 : 0.06)
-                    )
-            )
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .animation(.spring(response: 0.20, dampingFraction: 0.75), value: configuration.isPressed)
+    /// Applies Apple's genuine `.buttonStyle(.glass)` / `.buttonStyle(.glassProminent)` on iOS 26+ / macOS 26+,
+    /// falling back to native `.bordered` / `.borderedProminent` on iOS 17–18 / macOS 14–15.
+    func nativeGlassButton(prominent: Bool = false) -> some View {
+        modifier(NativeGlassButtonModifier(prominent: prominent))
     }
-}
 
-/// Floating circular Liquid Glass button (`38×38`) for `<` back or single-action toolbar buttons,
-/// with pure monochrome icon and SF Symbol bounce animation on tap.
-struct GlassCircleButton: View {
-    let systemImage: String
-    var size: CGFloat = 38
-    var overDarkCanvas: Bool? = nil
-    let action: () -> Void
-
-    @State private var tapBounce = 0
-
-    var body: some View {
-        Button {
-            tapBounce += 1
-            action()
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: 15.5, weight: .semibold))
-                .foregroundStyle(Color.primary)
-                .symbolEffect(.bounce, value: tapBounce)
-                .frame(width: size, height: size)
-                .contentShape(Circle())
+    /// Extends scrollable/split content seamlessly behind floating Liquid Glass sidebars on iOS 26+ / macOS 26+.
+    @ViewBuilder
+    func nativeBackgroundExtension() -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.backgroundExtensionEffect()
+        } else {
+            self
         }
-        .buttonStyle(.plain)
-        .appleGlassBar(cornerRadius: size / 2, overDarkCanvas: overDarkCanvas, opticalRefraction: true)
     }
 }
 
-/// Floating Liquid Glass toolbar pill grouping 1–3 monochrome functional buttons (`[ +   ⋯ ]`),
-/// matching the top-right native iOS 27 toolbar capsule.
-struct GlassToolbarCapsule<Content: View>: View {
-    var height: CGFloat = 36
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        HStack(spacing: 4) {
-            content
-        }
-        .foregroundStyle(Color.primary)
-        .tint(.primary)
-        .padding(.horizontal, 6)
-        .frame(height: height)
-        .appleGlassBar(cornerRadius: height / 2, opticalRefraction: true)
-    }
-}
-
-/// Standard monochrome icon target inside `GlassToolbarCapsule`.
-struct GlassToolbarIcon: View {
-    let systemImage: String
-    var weight: Font.Weight = .medium
-    var size: CGFloat = 16.5
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: size, weight: weight))
-            .foregroundStyle(Color.primary)
-            .frame(width: 32, height: 32)
-            .contentShape(Rectangle())
-    }
-}
-
-/// Native Apple iOS 27 capsule search bar (`🔍 搜索…`) with monochrome tint, instant clear button,
-/// and smooth animated `"取消"` button when focused.
-struct AppleCapsuleSearchBar: View {
-    @Binding var text: String
-    var prompt: String
-    @FocusState private var isFocused: Bool
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                TextField(prompt, text: $text)
-                    .font(.body)
-                    .tint(.primary)
-                    .focused($isFocused)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.search)
-                    #endif
-                    .autocorrectionDisabled()
-
-                if !text.isEmpty {
-                    Button {
-                        text = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15.5))
-                            .foregroundStyle(.secondary.opacity(0.8))
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .padding(.horizontal, 13)
-            .frame(height: 40)
-            .background(
-                Capsule()
-                    .fill(
-                        colorScheme == .dark
-                            ? Color.white.opacity(0.10)
-                            : Color.black.opacity(0.055)
-                    )
-            )
-
-            if isFocused || !text.isEmpty {
-                Button("取消") {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        text = ""
-                        isFocused = false
-                    }
-                }
-                .font(.body)
-                .foregroundStyle(.primary)
-                .buttonStyle(.plain)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.25, dampingFraction: 0.86), value: isFocused)
-        .animation(.easeOut(duration: 0.15), value: text.isEmpty)
-    }
-}
-
-/// Monochrome outline row icon column used across the redesigned Settings page (`photo-1.png` style).
+/// Native `Label` with monochrome SF Symbol icon used in Apple grouped `Form` / `List` settings rows.
 struct SettingsRowLabel: View {
     let title: String
     let systemImage: String
 
     var body: some View {
-        HStack(spacing: 13) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(.primary)
-                .frame(width: 24, alignment: .center)
+        Label {
             Text(title)
-                .font(.body)
+                .foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: systemImage)
                 .foregroundStyle(.primary)
         }
     }
 }
+
+// MARK: - Domain Colour & Swatch Extensions
 
 extension Folder {
     var displayColor: Color {
@@ -584,7 +438,7 @@ extension Rating {
 struct Pill: View {
     var text: String
     var systemImage: String?
-    var tint: Color = .accentColor
+    var tint: Color = .primary
 
     var body: some View {
         HStack(spacing: 3) {
@@ -599,18 +453,20 @@ struct Pill: View {
     }
 }
 
-/// Due-count capsule for lists.
+/// Monochrome due-count capsule for lists (black pill with white digits in Light mode, white pill with black digits in Dark mode).
 struct CountBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
     var count: Int
-    var tint: Color = .accentColor
+    var tint: Color? = nil
+
     var body: some View {
         if count > 0 {
             Text("\(count)")
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .foregroundStyle(.white)
-                .background(tint, in: Capsule())
+                .foregroundStyle(tint == nil ? Theme.monoOnInk(colorScheme) : .white)
+                .background(tint ?? Theme.monoInk(colorScheme), in: Capsule())
         }
     }
 }

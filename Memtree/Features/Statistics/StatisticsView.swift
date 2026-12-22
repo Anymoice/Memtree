@@ -141,28 +141,17 @@ struct StatisticsView: View {
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
         }
-        #if os(iOS)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
-        #endif
         .background(Theme.groupedBackground)
         .navigationTitle("学习统计")
         .toolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .topBarTrailing) {
-                GlassToolbarCapsule {
-                    rangeFilterMenu(inGlassCapsule: true)
-                }
-            }
-            #else
             ToolbarItem(placement: .primaryAction) {
-                rangeFilterMenu(inGlassCapsule: false)
+                rangeFilterMenu
             }
-            #endif
         }
         .task(id: Reload(library: app.library, range: range, documentID: documentID)) { load() }
     }
 
-    private func rangeFilterMenu(inGlassCapsule: Bool) -> some View {
+    private var rangeFilterMenu: some View {
         Menu {
             Picker("范围", selection: $range) {
                 Text("7 天").tag(7)
@@ -174,14 +163,8 @@ struct StatisticsView: View {
                 ForEach(app.library.documents) { doc in Text(doc.title).tag(RowID?.some(doc.id!)) }
             }
         } label: {
-            if inGlassCapsule {
-                GlassToolbarIcon(systemImage: "calendar", weight: .medium, size: 16.5)
-            } else {
-                Label("范围", systemImage: "calendar")
-                    .foregroundStyle(.primary)
-            }
+            Label("统计范围", systemImage: "calendar")
         }
-        .tint(.primary)
     }
 
     private struct Reload: Equatable {

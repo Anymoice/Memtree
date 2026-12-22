@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version (e.g. 0.1.1) — creates tag v<version>"
+        description: "Version (e.g. 0.7.0) — creates tag v<version>"
         required: true
 
 permissions:
@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   build:
-    name: Build installers
-    runs-on: macos-15
+    name: Build installers (Xcode 27 Native SDK)
+    runs-on: xcode-27
     env:
       VERSION: ${{ github.event.inputs.version || github.ref_name }}
     steps:
@@ -25,7 +25,7 @@ jobs:
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "TAG=v$V" >> "$GITHUB_ENV"
           echo "BUILD=${{ github.run_number }}" >> "$GITHUB_ENV"
-      - run: brew install xcodegen
+      - run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: xcodegen generate
 
       - name: Build macOS (ad-hoc signed, universal)

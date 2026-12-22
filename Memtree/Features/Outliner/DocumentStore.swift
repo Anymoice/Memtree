@@ -66,8 +66,10 @@ final class DocumentStore {
     var focusRequest: FocusRequest?
     /// Nodes whose note editor is expanded.
     var expandedNotes: Set<RowID> = []
-    /// One-shot triggers for canvas commands from floating header buttons.
+    /// One-shot triggers for canvas commands from native toolbar menus.
     var exportPNGToken: UUID?
+    var sharePNGToken: UUID?
+    var sharedPNGURL: URL?
     var centerRootToken: UUID?
     var fitViewportToken: UUID?
     var zoomByToken: CGFloat = 1

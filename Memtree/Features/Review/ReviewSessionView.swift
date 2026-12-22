@@ -40,11 +40,9 @@ struct ReviewSessionView: View {
         .background(Theme.groupedBackground)
         .animation(.spring(duration: 0.28), value: session.revealed)
         .animation(.spring(duration: 0.28), value: session.showContext)
-        #if os(iOS)
         .sensoryFeedback(trigger: session.gradeTick) { _, _ in
             app.preferences.enableHaptics ? session.lastGrade?.sensoryFeedback : nil
         }
-        #endif
         .sheet(isPresented: $session.isEditing) { editSheet }
         #if os(macOS)
         .frame(minWidth: 660, minHeight: 560)
@@ -56,9 +54,15 @@ struct ReviewSessionView: View {
     private var topBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                GlassCircleButton(systemImage: "xmark", size: 34) {
+                Button {
                     close()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 22, height: 22)
                 }
+                .nativeGlassButton()
+                .buttonBorderShape(.circle)
                 .keyboardShortcut(.cancelAction)
                 .help("结束复习 (Esc)")
 
@@ -253,8 +257,12 @@ struct ReviewSessionView: View {
             } else {
                 Button { session.reveal() } label: {
                     Text("显示答案")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
-                .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 15, verticalPadding: 14, expandHorizontally: true))
+                .nativeGlassButton(prominent: true)
+                .controlSize(.large)
                 .keyboardShortcut(.space, modifiers: [])
                 .help("显示答案 (Space)")
             }
@@ -327,9 +335,17 @@ struct ReviewSessionView: View {
                     stat("标为熟悉", "\(session.familiarMarkedCount)")
                 }
             }
-            Button("完成") { close() }
-                .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 14, verticalPadding: 11, horizontalPadding: 36))
-                .keyboardShortcut(.defaultAction)
+            Button {
+                close()
+            } label: {
+                Text("完成")
+                    .font(.headline)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 3)
+            }
+            .nativeGlassButton(prominent: true)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -549,7 +565,7 @@ struct BranchLine: View {
                         .font(.system(size: item.depth == 0 ? 13 : 11))
                 } else {
                     Circle()
-                        .fill(item.depth == 0 ? Color.accentColor : Color.secondary.opacity(0.6))
+                        .fill(item.depth == 0 ? Color.primary : Color.secondary.opacity(0.6))
                         .frame(width: item.depth == 0 ? 6 : 5, height: item.depth == 0 ? 6 : 5)
                 }
             }

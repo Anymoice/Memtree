@@ -4,22 +4,24 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Cross-platform tactile feedback helper (fires crisp UIKit haptics on iOS/iPadOS, no-op on macOS).
+/// Native cross-platform sensory & tactile feedback helpers (iOS, iPadOS, and macOS Force Touch trackpads).
 @MainActor
 enum Haptics {
-    /// Tactile tick when selecting a mind-map node or switching Liquid Glass tabs on iOS.
+    /// Immediate tactile tick for low-latency spatial canvas hit-testing where gesture handlers run synchronously.
     static func selection(enabled: Bool = true) {
-        #if os(iOS)
         guard enabled else { return }
+        #if os(iOS)
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
         generator.impactOccurred(intensity: 0.72)
+        #elseif os(macOS)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
         #endif
     }
 
     static func softTap(enabled: Bool = true) {
-        #if os(iOS)
         guard enabled else { return }
+        #if os(iOS)
         let generator = UISelectionFeedbackGenerator()
         generator.prepare()
         generator.selectionChanged()
@@ -27,9 +29,8 @@ enum Haptics {
     }
 }
 
-#if os(iOS)
 extension CardGrade {
-    /// Haptic used by `.sensoryFeedback` when a 3-tier review button is tapped.
+    /// Native SwiftUI `SensoryFeedback` used by declarative `.sensoryFeedback` on review actions across platforms.
     var sensoryFeedback: SensoryFeedback {
         switch self {
         case .hard: .warning
@@ -38,4 +39,12 @@ extension CardGrade {
         }
     }
 }
-#endif
+
+extension View {
+    /// Declarative Apple-native `.sensoryFeedback(.selection, trigger:)` gated by user preference across iOS & macOS.
+    func nativeSelectionFeedback<T: Equatable>(trigger: T, enabled: Bool = true) -> some View {
+        sensoryFeedback(trigger: trigger) { _, _ in
+            enabled ? .selection : nil
+        }
+    }
+}

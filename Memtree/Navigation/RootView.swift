@@ -48,173 +48,98 @@ struct RootView: View {
     }
 }
 
-// MARK: - iOS & iPadOS Floating Liquid Glass 4-Tab Shell
+// MARK: - iOS & iPadOS 100% Genuine Apple Native TabView Shell
 
 #if os(iOS)
 struct IOSTabShellView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    /// Hidden automatically on iPhone when a document canvas is pushed so the mind-map
-    /// floating editing dock occupies the bottom space cleanly.
-    @State private var isCompactDocumentOpen = false
 
     var body: some View {
-        @Bindable var app = app
-        ZStack(alignment: .bottom) {
-            TabView(selection: $app.tab) {
-                Group {
-                    if horizontalSizeClass == .regular {
-                        MindMapSplitWorkspace()
-                    } else {
-                        MindMapCompactWorkspace(isDocumentOpen: $isCompactDocumentOpen)
-                    }
-                }
-                .toolbar(.hidden, for: .tabBar)
-                .tag(AppSection.mindMap)
+        Group {
+            if #available(iOS 26.0, *) {
+                modernTabView
+                    .tabBarMinimizeBehavior(.onScrollDown)
+            } else if #available(iOS 18.0, *) {
+                modernTabView
+            } else {
+                legacyTabView
+            }
+        }
+        .nativeSelectionFeedback(trigger: app.tab, enabled: app.preferences.enableHaptics)
+    }
 
+    @available(iOS 18.0, *)
+    private var modernTabView: some View {
+        @Bindable var app = app
+        return TabView(selection: $app.tab) {
+            Tab(AppSection.mindMap.labelText, systemImage: AppSection.mindMap.systemImage, value: AppSection.mindMap) {
+                filesWorkspace
+            }
+
+            Tab(AppSection.cards.labelText, systemImage: AppSection.cards.systemImage, value: AppSection.cards) {
                 NavigationStack {
                     CardsView()
                 }
-                .toolbar(.hidden, for: .tabBar)
-                .tag(AppSection.cards)
+            }
+            .badge(app.totalDue)
 
+            Tab(AppSection.statistics.labelText, systemImage: AppSection.statistics.systemImage, value: AppSection.statistics) {
                 NavigationStack {
                     StatisticsView()
                 }
-                .toolbar(.hidden, for: .tabBar)
-                .tag(AppSection.statistics)
+            }
 
+            Tab(AppSection.settings.labelText, systemImage: AppSection.settings.systemImage, value: AppSection.settings) {
                 NavigationStack {
                     SettingsView(embeddedInTab: true)
                 }
-                .toolbar(.hidden, for: .tabBar)
-                .tag(AppSection.settings)
-            }
-
-            if !(app.tab == .mindMap && horizontalSizeClass != .regular && isCompactDocumentOpen) {
-                IOSLiquidGlassTabBar(
-                    selection: $app.tab,
-                    dueBadge: app.totalDue,
-                    hapticsEnabled: app.preferences.enableHaptics
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(30)
             }
         }
-        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isCompactDocumentOpen)
-        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: app.tab)
     }
-}
 
-/// Floating iOS 27 Liquid Glass Tab Bar matching the reference UI:
-/// - Full-width optical glass capsule refracting scrolling content underneath
-/// - Pure monochrome black/white icons & labels (`Color.primary`)
-/// - Soft smoky frosted active tab pill (`black 0.075` light / `white 0.16` dark)
-/// - Snappy SF Symbol layered bounce + spring scale hop whenever a tab icon is tapped
-private struct IOSLiquidGlassTabBar: View {
-    @Binding var selection: AppSection
-    let dueBadge: Int
-    let hapticsEnabled: Bool
+    private var legacyTabView: some View {
+        @Bindable var app = app
+        return TabView(selection: $app.tab) {
+            filesWorkspace
+                .tabItem { Label(AppSection.mindMap.title, systemImage: AppSection.mindMap.systemImage) }
+                .tag(AppSection.mindMap)
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var glassTabNamespace
-    @State private var tapCounters: [AppSection: Int] = [:]
-    @State private var pulsingSection: AppSection?
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(AppSection.allCases) { section in
-                let isSelected = selection == section
-                let bounceValue = tapCounters[section, default: 0]
-                let isPulsing = pulsingSection == section
-
-                Button {
-                    triggerTapAnimation(for: section)
-                    if selection != section {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                            selection = section
-                        }
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: section.systemImage)
-                                .symbolVariant(isSelected ? .fill : .none)
-                                .font(.system(size: 19, weight: isSelected ? .bold : .semibold))
-                                .symbolEffect(.bounce.up.byLayer, value: bounceValue)
-                                .scaleEffect(isPulsing ? 1.18 : 1.0)
-                                .offset(y: isPulsing ? -2.0 : 0)
-                                .animation(.interpolatingSpring(stiffness: 430, damping: 15), value: isPulsing)
-                                .frame(height: 22)
-
-                            if section == .cards && dueBadge > 0 {
-                                Text(dueBadge > 99 ? "99+" : "\(dueBadge)")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(Capsule().fill(Color(red: 0.94, green: 0.27, blue: 0.24)))
-                                    .offset(x: 12, y: -4)
-                            }
-                        }
-
-                        Text(section.title)
-                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(
-                                    colorScheme == .dark
-                                        ? Color.white.opacity(0.16)
-                                        : Color.black.opacity(0.075)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            colorScheme == .dark
-                                                ? Color.white.opacity(0.18)
-                                                : Color.white.opacity(0.55),
-                                            lineWidth: 0.7
-                                        )
-                                )
-                                .matchedGeometryEffect(id: "activeIOSLiquidTab", in: glassTabNamespace)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
+            NavigationStack {
+                CardsView()
             }
+            .tabItem { Label(AppSection.cards.title, systemImage: AppSection.cards.systemImage) }
+            .badge(app.totalDue)
+            .tag(AppSection.cards)
+
+            NavigationStack {
+                StatisticsView()
+            }
+            .tabItem { Label(AppSection.statistics.title, systemImage: AppSection.statistics.systemImage) }
+            .tag(AppSection.statistics)
+
+            NavigationStack {
+                SettingsView(embeddedInTab: true)
+            }
+            .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.systemImage) }
+            .tag(AppSection.settings)
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 4)
-        .frame(maxWidth: 500)
-        .appleGlassBar(cornerRadius: 31, opticalRefraction: true)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
     }
 
-    private func triggerTapAnimation(for section: AppSection) {
-        Haptics.softTap(enabled: hapticsEnabled)
-        tapCounters[section, default: 0] += 1
-        pulsingSection = section
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(165))
-            if pulsingSection == section {
-                pulsingSection = nil
-            }
+    @ViewBuilder
+    private var filesWorkspace: some View {
+        if horizontalSizeClass == .regular {
+            MindMapSplitWorkspace()
+        } else {
+            MindMapCompactWorkspace()
         }
     }
 }
 
-/// Compact (iPhone) `文件` tab: folders & documents pushing cleanly into `DocumentView`.
+/// Compact (iPhone) `文件` tab: folders & documents pushing cleanly into `DocumentView`
+/// with genuine Apple `NavigationStack` back button, interactive edge swipe-back, and native tab-bar hiding.
 struct MindMapCompactWorkspace: View {
     @Environment(AppModel.self) private var app
-    @Binding var isDocumentOpen: Bool
     @State private var path: [MindMapRoute] = []
 
     var body: some View {
@@ -225,30 +150,11 @@ struct MindMapCompactWorkspace: View {
                     case let .folder(id, title):
                         LibraryView(folderID: id, folderTitle: title)
                     case let .document(docID):
-                        DocumentView(
-                            store: app.store(for: docID),
-                            showsBackButton: true,
-                            onBack: {
-                                if !path.isEmpty {
-                                    path.removeLast()
-                                }
-                            }
-                        )
-                        .id(docID)
-                        .navigationBarBackButtonHidden(true)
-                        .toolbar(.hidden, for: .navigationBar)
-                        .toolbar(.hidden, for: .tabBar)
+                        DocumentView(store: app.store(for: docID))
+                            .id(docID)
+                            .toolbar(.hidden, for: .tabBar)
                     }
                 }
-        }
-        .onChange(of: path, initial: true) { _, newPath in
-            let hasDoc = newPath.contains {
-                if case .document = $0 { return true }
-                return false
-            }
-            if isDocumentOpen != hasDoc {
-                isDocumentOpen = hasDoc
-            }
         }
         .onChange(of: app.openDocumentToken) { _, _ in
             guard let docID = app.selectedDocumentID else { return }
@@ -282,7 +188,7 @@ struct MindMapCompactWorkspace: View {
 }
 #endif
 
-// MARK: - macOS Left-Sidebar 4-Tab Shell
+// MARK: - macOS Native Floating Liquid Glass Left-Sidebar Shell
 
 #if os(macOS)
 struct MacSidebarShellView: View {
@@ -293,7 +199,6 @@ struct MacSidebarShellView: View {
     @State private var hits: [SearchHit] = []
     @State private var prompt: NamePrompt?
     @State private var deleteTarget: LibraryDeleteTarget?
-    @State private var macTabBounce: [AppSection: Int] = [:]
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -301,14 +206,8 @@ struct MacSidebarShellView: View {
                 Section("导航") {
                     ForEach(AppSection.allCases) { section in
                         NavigationLink(value: MacSidebarItem.tab(section)) {
-                            Label {
-                                Text(section.title)
-                            } icon: {
-                                Image(systemName: section.systemImage)
-                                    .foregroundStyle(.primary)
-                                    .symbolEffect(.bounce, value: macTabBounce[section, default: 0])
-                            }
-                            .badge(section == .cards ? app.totalDue : 0)
+                            Label(section.title, systemImage: section.systemImage)
+                                .badge(section == .cards ? app.totalDue : 0)
                         }
                     }
                 }
@@ -350,13 +249,13 @@ struct MacSidebarShellView: View {
         } detail: {
             detailContent
         }
+        .nativeSelectionFeedback(trigger: sidebarSelection, enabled: app.preferences.enableHaptics)
         .onAppear {
             sidebarSelection = .tab(app.tab)
         }
         .onChange(of: sidebarSelection) { _, newValue in
             switch newValue {
             case .tab(let section):
-                macTabBounce[section, default: 0] += 1
                 if app.tab != section { app.tab = section }
             case .document(let docID):
                 if app.tab != .mindMap { app.tab = .mindMap }
@@ -399,14 +298,15 @@ struct MacSidebarShellView: View {
         case .tab(.settings):
             NavigationStack { SettingsView(embeddedInTab: true) }
         case .document(let docID):
-            DocumentView(
-                store: app.store(for: docID),
-                showsBackButton: true,
-                onBack: {
-                    sidebarSelection = .tab(.mindMap)
-                }
-            )
-            .id(docID)
+            NavigationStack {
+                DocumentView(
+                    store: app.store(for: docID),
+                    onBackToFiles: {
+                        sidebarSelection = .tab(.mindMap)
+                    }
+                )
+                .id(docID)
+            }
         case .tab(.mindMap), nil:
             NavigationStack {
                 LibraryView(folderID: nil, folderTitle: nil)
@@ -476,7 +376,7 @@ private struct MacFolderRow: View {
 }
 #endif
 
-// MARK: - iPad Regular-width Files Split Workspace
+// MARK: - iPad Regular-Width Native Split Workspace
 
 struct MindMapSplitWorkspace: View {
     @Environment(AppModel.self) private var app
@@ -522,35 +422,24 @@ struct MindMapSplitWorkspace: View {
                 }
             }
             .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
-            #if os(iOS)
-            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
-            #endif
         } detail: {
             if let id = app.selectedDocumentID {
-                DocumentView(
-                    store: app.store(for: id),
-                    onToggleSidebar: {
-                        withAnimation {
-                            columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
-                        }
-                    }
-                )
-                .id(id)
-                #if os(iOS)
-                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 68) }
-                #endif
+                NavigationStack {
+                    DocumentView(store: app.store(for: id))
+                        .id(id)
+                }
             } else {
                 ContentUnavailableView {
                     Label("选择或新建一份文件", systemImage: "folder")
                 } description: {
-                    Text("轻点左上角侧边栏「+」即可新建思维导图、导入思维导图或导入 Anki 牌组。")
+                    Text("轻点侧边栏右上角「+」即可新建思维导图、导入思维导图或导入 Anki 牌组。")
                 }
             }
         }
     }
 }
 
-// MARK: - Global presenters
+// MARK: - Global Presenters
 
 struct SessionPresenter: ViewModifier {
     @Environment(AppModel.self) private var app

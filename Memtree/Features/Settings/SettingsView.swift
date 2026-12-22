@@ -40,7 +40,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         .navigationTitle("设置")
         #endif
     }
@@ -216,8 +215,12 @@ struct BaiduPanSyncSubpage: View {
                         Task { await baidu.syncNow() }
                     } label: {
                         Label("立即双向合并同步", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 3)
                     }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 13, verticalPadding: 11, expandHorizontally: true))
+                    .nativeGlassButton(prominent: true)
+                    .controlSize(.large)
                     .disabled(baidu.status.isBusy)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
@@ -304,8 +307,11 @@ struct BaiduPanSyncSubpage: View {
                         }
                     } label: {
                         Text(baidu.isConnected ? "更新百度网盘授权" : "验证并绑定百度网盘")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 2)
                     }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 12, verticalPadding: 10, expandHorizontally: true))
+                    .nativeGlassButton(prominent: true)
                     .disabled(pastedCredential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baidu.status.isBusy)
                 }
                 .padding(.vertical, 4)
@@ -327,9 +333,6 @@ struct BaiduPanSyncSubpage: View {
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
         .navigationTitle("百度网盘同步")
-        #if os(iOS)
-        .modifier(SettingsSubpageChrome())
-        #endif
         .onAppear {
             if secretKeyInput.isEmpty {
                 secretKeyInput = app.baiduPan.credentials.secretKey
@@ -390,9 +393,6 @@ private struct BackupAndMaintenanceSubpage: View {
         }
         .formStyle(.grouped)
         .navigationTitle("备份与维护")
-        #if os(iOS)
-        .modifier(SettingsSubpageChrome())
-        #endif
         .confirmationDialog("在「示例」文件夹中重新添加示例导图文档？", isPresented: $confirmSample, titleVisibility: .visible) {
             Button("添加") {
                 app.perform {
@@ -438,18 +438,16 @@ private struct ShortcutsGuideSubpage: View {
         }
         .formStyle(.grouped)
         .navigationTitle("键盘快捷键")
-        #if os(iOS)
-        .modifier(SettingsSubpageChrome())
-        #endif
     }
 }
 
-// MARK: - 3. App Info & Software Update Card (Bottom Reference Style)
+// MARK: - 3. App Info & Software Update Card (Supports Both Private & Public GitHub Releases)
 
 private struct AboutAndUpdateSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var colorScheme
+    @State private var showTokenConfig = false
 
     var body: some View {
         @Bindable var updater = app.updater
@@ -483,9 +481,44 @@ private struct AboutAndUpdateSection: View {
 
             updateActionRow(updater)
 
+            DisclosureGroup(isExpanded: $showTokenConfig) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SecureField("ghp_... 或 github_pat_...（只读 Contents 权限即可）", text: $updater.githubToken)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+
+                    #if os(macOS)
+                    if updater.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       updater.detectedLocalGHCLIToken != nil {
+                        Label("已自动识别本机 GitHub CLI 登录凭证，无需手动填写", systemImage: "checkmark.seal.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                    #endif
+
+                    Text("当 GitHub 仓库设为私有（Private）时，未授权请求无法读取 Releases 列表或下载安装包。填入只读令牌后仅保存在本机钥匙串中；若仓库为公开则无需填写。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            } label: {
+                HStack {
+                    SettingsRowLabel(title: "GitHub 访问令牌（私有仓库选填）", systemImage: "key.horizontal")
+                    Spacer()
+                    if updater.hasConfiguredToken {
+                        Text(updater.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "CLI 自动授权" : "已配置")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             Link(destination: URL(string: "https://github.com/Anymoice/Memtree")!) {
                 HStack {
-                    SettingsRowLabel(title: "开源项目主页", systemImage: "chevron.left.forwardslash.chevron.right")
+                    SettingsRowLabel(title: "项目仓库主页", systemImage: "chevron.left.forwardslash.chevron.right")
                     Spacer()
                     Text("Anymoice/Memtree")
                         .font(.subheadline)
@@ -506,16 +539,25 @@ private struct AboutAndUpdateSection: View {
     private func updateActionRow(_ updater: UpdateChecker) -> some View {
         switch updater.state {
         case .idle, .upToDate, .failed:
-            Button {
-                Task { await updater.check() }
-            } label: {
-                HStack {
-                    SettingsRowLabel(title: "检查软件更新", systemImage: "arrow.down.circle")
-                    Spacer()
-                    statusText(updater)
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    Task { await updater.check() }
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: "检查软件更新", systemImage: "arrow.down.circle")
+                        Spacer()
+                        statusBadge(updater)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if case .failed(let message) = updater.state {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .buttonStyle(.plain)
         case .checking:
             HStack {
                 SettingsRowLabel(title: "正在检查更新…", systemImage: "arrow.down.circle")
@@ -526,10 +568,28 @@ private struct AboutAndUpdateSection: View {
             availableView(release, updater: updater)
         case .downloading(let fraction):
             VStack(alignment: .leading, spacing: 6) {
-                SettingsRowLabel(title: "正在下载新版本…", systemImage: "arrow.down.circle.fill")
+                SettingsRowLabel(title: "正在下载新版本安装包…", systemImage: "arrow.down.circle.fill")
                 ProgressView(value: fraction)
                     .tint(.primary)
             }
+        case .downloadedIPA(let release, let ipaURL):
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsRowLabel(title: "已下载 Memtree \(release.version) (iOS IPA)", systemImage: "checkmark.circle.fill")
+                HStack(spacing: 10) {
+                    ShareLink(item: ipaURL) {
+                        Label("通过系统分享安装（AltStore / SideStore / 文件）", systemImage: "square.and.arrow.up")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .nativeGlassButton(prominent: true)
+
+                    Button("重新检查") {
+                        Task { await updater.check() }
+                    }
+                    .nativeGlassButton()
+                    .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 4)
         case .installing:
             HStack {
                 SettingsRowLabel(title: "正在安装，即将自动重启…", systemImage: "gearshape.2")
@@ -540,17 +600,16 @@ private struct AboutAndUpdateSection: View {
     }
 
     @ViewBuilder
-    private func statusText(_ updater: UpdateChecker) -> some View {
+    private func statusBadge(_ updater: UpdateChecker) -> some View {
         switch updater.state {
-        case .upToDate:
-            Text("已是最新版本")
+        case .upToDate(let release):
+            Text(release.map { "已是最新 (\($0.version))" } ?? "已是最新版本")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-        case .failed(let message):
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .lineLimit(1)
+        case .failed:
+            Text("重试")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
         default:
             if let last = updater.lastCheck {
                 Text(last.formatted(.relative(presentation: .named)))
@@ -582,19 +641,42 @@ private struct AboutAndUpdateSection: View {
             }
             HStack(spacing: 10) {
                 #if os(macOS)
-                Button("下载并安装") { Task { await updater.installUpdate(release) } }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 11, verticalPadding: 8, horizontalPadding: 14))
-                    .disabled(release.macArchiveURL == nil)
-                #else
-                Button("AltStore 更新") { openURL(UpdateChecker.altStoreAddSourceURL) }
-                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 11, verticalPadding: 8, horizontalPadding: 14))
-                if let ipa = release.iosPackageURL {
-                    Button("下载 IPA") { openURL(ipa) }
-                        .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 8, horizontalPadding: 13))
+                Button("下载并安装") {
+                    Task {
+                        if release.hasMacArchive {
+                            await updater.installUpdate(release)
+                        } else {
+                            await updater.downloadAndOpenMacDMG(release)
+                        }
+                    }
                 }
+                .nativeGlassButton(prominent: true)
+                .disabled(!release.hasMacArchive && !release.hasMacDiskImage)
+
+                if release.hasMacDiskImage {
+                    Button("下载 DMG") {
+                        Task { await updater.downloadAndOpenMacDMG(release) }
+                    }
+                    .nativeGlassButton()
+                }
+                #else
+                if release.hasIOSPackage {
+                    Button("下载 IPA 更新包") {
+                        Task { await updater.downloadIOSPackage(release) }
+                    }
+                    .nativeGlassButton(prominent: true)
+                }
+                Button("AltStore 源") {
+                    openURL(UpdateChecker.altStoreAddSourceURL)
+                }
+                .nativeGlassButton()
                 #endif
-                Button("发布说明") { openURL(release.pageURL) }
-                    .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 8, horizontalPadding: 13))
+
+                Button("发布说明") {
+                    openURL(release.pageURL)
+                }
+                .nativeGlassButton()
+
                 Spacer()
                 Button("跳过") { updater.skip(release) }
                     .font(.footnote)
