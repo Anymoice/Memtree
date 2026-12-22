@@ -14,7 +14,7 @@ permissions:
 jobs:
   build:
     name: Build installers (macOS 26 / Liquid Glass SDK)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     env:
       VERSION: ${{ github.event.inputs.version || github.ref_name }}
     steps:
