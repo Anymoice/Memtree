@@ -52,7 +52,8 @@ jobs:
           mkdir -p dmgroot
           cp -R "$APP" dmgroot/
           ln -s /Applications dmgroot/Applications
-          hdiutil create -volname "Memtree $VERSION" -srcfolder dmgroot -ov -format UDZO "dist/Memtree-$VERSION-macOS.dmg"
+          hdiutil create -volname "Memtree $VERSION" -srcfolder dmgroot -fs HFS+ -size 200m -ov -format UDZO "dist/Memtree-$VERSION-macOS.dmg"
+          rm -rf dmgroot build/mac
 
       - name: Build iOS (unsigned, for AltStore / SideStore / Sideloadly)
         run: |
