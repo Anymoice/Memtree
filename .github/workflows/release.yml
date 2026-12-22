@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   build:
-    name: Build installers (Xcode 27 Native SDK)
-    runs-on: xcode-27
+    name: Build installers (macOS 26 / Liquid Glass SDK)
+    runs-on: macos-26
     env:
       VERSION: ${{ github.event.inputs.version || github.ref_name }}
     steps:
