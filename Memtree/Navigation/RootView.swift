@@ -106,9 +106,11 @@ struct IOSTabShellView: View {
     }
 }
 
-/// Floating capsule Liquid Glass Tab Bar aligned with modern iOS glass UI design:
-/// hovers above the bottom safe area with real optical blur refraction, specular rim,
-/// spring-animated sliding active pill, and floating due-card badge.
+/// Floating iOS 27 Liquid Glass Tab Bar matching the reference UI:
+/// - Full-width optical glass capsule refracting scrolling content underneath
+/// - Pure monochrome black/white icons & labels (`Color.primary`)
+/// - Soft smoky frosted active tab pill (`black 0.075` light / `white 0.16` dark)
+/// - Snappy SF Symbol layered bounce + spring scale hop whenever a tab icon is tapped
 private struct IOSLiquidGlassTabBar: View {
     @Binding var selection: AppSection
     let dueBadge: Int
@@ -116,14 +118,19 @@ private struct IOSLiquidGlassTabBar: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var glassTabNamespace
+    @State private var tapCounters: [AppSection: Int] = [:]
+    @State private var pulsingSection: AppSection?
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(AppSection.allCases) { section in
                 let isSelected = selection == section
+                let bounceValue = tapCounters[section, default: 0]
+                let isPulsing = pulsingSection == section
+
                 Button {
+                    triggerTapAnimation(for: section)
                     if selection != section {
-                        Haptics.softTap(enabled: hapticsEnabled)
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
                             selection = section
                         }
@@ -133,17 +140,21 @@ private struct IOSLiquidGlassTabBar: View {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: section.systemImage)
                                 .symbolVariant(isSelected ? .fill : .none)
-                                .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
-                                .frame(height: 21)
+                                .font(.system(size: 19, weight: isSelected ? .bold : .semibold))
+                                .symbolEffect(.bounce.up.byLayer, value: bounceValue)
+                                .scaleEffect(isPulsing ? 1.18 : 1.0)
+                                .offset(y: isPulsing ? -2.0 : 0)
+                                .animation(.interpolatingSpring(stiffness: 430, damping: 15), value: isPulsing)
+                                .frame(height: 22)
 
                             if section == .cards && dueBadge > 0 {
                                 Text(dueBadge > 99 ? "99+" : "\(dueBadge)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 4.5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.red))
-                                    .offset(x: 11, y: -4)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(Color(red: 0.94, green: 0.27, blue: 0.24)))
+                                    .offset(x: 12, y: -4)
                             }
                         }
 
@@ -151,24 +162,24 @@ private struct IOSLiquidGlassTabBar: View {
                             .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.68))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 52)
+                    .frame(height: 54)
                     .background {
                         if isSelected {
                             Capsule()
                                 .fill(
                                     colorScheme == .dark
-                                        ? Color.white.opacity(0.15)
-                                        : Color.accentColor.opacity(0.14)
+                                        ? Color.white.opacity(0.16)
+                                        : Color.black.opacity(0.075)
                                 )
                                 .overlay(
                                     Capsule()
                                         .strokeBorder(
                                             colorScheme == .dark
-                                                ? Color.white.opacity(0.22)
-                                                : Color.accentColor.opacity(0.28),
-                                            lineWidth: 0.8
+                                                ? Color.white.opacity(0.18)
+                                                : Color.white.opacity(0.55),
+                                            lineWidth: 0.7
                                         )
                                 )
                                 .matchedGeometryEffect(id: "activeIOSLiquidTab", in: glassTabNamespace)
@@ -179,12 +190,24 @@ private struct IOSLiquidGlassTabBar: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .frame(maxWidth: 420)
-        .appleGlassBar(cornerRadius: 31)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 4)
+        .frame(maxWidth: 500)
+        .appleGlassBar(cornerRadius: 31, opticalRefraction: true)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+    }
+
+    private func triggerTapAnimation(for section: AppSection) {
+        Haptics.softTap(enabled: hapticsEnabled)
+        tapCounters[section, default: 0] += 1
+        pulsingSection = section
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(165))
+            if pulsingSection == section {
+                pulsingSection = nil
+            }
+        }
     }
 }
 
@@ -270,6 +293,7 @@ struct MacSidebarShellView: View {
     @State private var hits: [SearchHit] = []
     @State private var prompt: NamePrompt?
     @State private var deleteTarget: LibraryDeleteTarget?
+    @State private var macTabBounce: [AppSection: Int] = [:]
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -277,8 +301,14 @@ struct MacSidebarShellView: View {
                 Section("导航") {
                     ForEach(AppSection.allCases) { section in
                         NavigationLink(value: MacSidebarItem.tab(section)) {
-                            Label(section.title, systemImage: section.systemImage)
-                                .badge(section == .cards ? app.totalDue : 0)
+                            Label {
+                                Text(section.title)
+                            } icon: {
+                                Image(systemName: section.systemImage)
+                                    .foregroundStyle(.primary)
+                                    .symbolEffect(.bounce, value: macTabBounce[section, default: 0])
+                            }
+                            .badge(section == .cards ? app.totalDue : 0)
                         }
                     }
                 }
@@ -326,6 +356,7 @@ struct MacSidebarShellView: View {
         .onChange(of: sidebarSelection) { _, newValue in
             switch newValue {
             case .tab(let section):
+                macTabBounce[section, default: 0] += 1
                 if app.tab != section { app.tab = section }
             case .document(let docID):
                 if app.tab != .mindMap { app.tab = .mindMap }
@@ -567,6 +598,14 @@ struct TransferPresenter: ViewModifier {
             }
             .sheet(isPresented: $transfer.isShowingMindMapImportSheet) {
                 MindMapImportSheet()
+                    .environment(app)
+            }
+            .sheet(isPresented: $transfer.isShowingApkgImportPrompt) {
+                ApkgImportPromptSheet()
+                    .environment(app)
+            }
+            .sheet(isPresented: $transfer.isShowingApkgExportPrompt) {
+                ApkgExportPromptSheet()
                     .environment(app)
             }
             .overlay {

@@ -154,4 +154,47 @@ struct SettingsHelperTests {
         #expect(TransferController.sanitize("数据结构/树:二叉树") == "数据结构-树-二叉树")
         #expect(TransferController.sanitize("  ") == "Memtree")
     }
+
+    @Test @MainActor
+    func baiduPanParsesOAuthCallbackURLsAndGeneratesAuthorizeLinks() {
+        let suiteName = "test.baidupan.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let pan = BaiduPanSyncController(defaults: defaults)
+        pan.appKey = "demoAppKey123"
+        pan.appDirName = "/MemtreeTest/"
+        #expect(pan.remoteFilePath == "/apps/MemtreeTest/memtree-sync-v1.json")
+
+        let implicitURL = pan.authorizationURL(secretKey: "")
+        #expect(implicitURL?.absoluteString.contains("response_type=token") == true)
+        let codeURL = pan.authorizationURL(secretKey: "demoSecret")
+        #expect(codeURL?.absoluteString.contains("response_type=code") == true)
+
+        let parsedFragment = BaiduPanSyncController.parseInput(
+            "https://openapi.baidu.com/oauth/2.0/login_success#access_token=121.abc.def&expires_in=2592000&scope=basic+netdisk"
+        )
+        #expect(parsedFragment.accessToken == "121.abc.def")
+        #expect(parsedFragment.expiresIn == 2_592_000)
+
+        let parsedCode = BaiduPanSyncController.parseInput(
+            "https://openapi.baidu.com/oauth/2.0/login_success?code=9f8e7d6c5b"
+        )
+        #expect(parsedCode.code == "9f8e7d6c5b")
+    }
+
+    @Test @MainActor
+    func transferControllerPresentsContextualPromptsBeforeImportAndExport() throws {
+        let model = AppModel.preview()
+        let doc = try #require(model.createDocument(title: "导出提示测试"))
+
+        model.transfer.beginImport(into: nil)
+        #expect(model.transfer.isShowingApkgImportPrompt == true)
+        model.transfer.isShowingApkgImportPrompt = false
+
+        model.transfer.beginExport(documentIDs: [doc.id!])
+        #expect(model.transfer.isShowingApkgExportPrompt == true)
+        #expect(model.transfer.pendingExportSummaryTitle.contains("导出提示测试"))
+        model.transfer.isShowingApkgExportPrompt = false
+    }
 }

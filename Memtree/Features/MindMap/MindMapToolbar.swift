@@ -438,6 +438,14 @@ struct MindMapBottomBar: View {
         store.mapTheme.palette.isDark
     }
 
+    private var activeInk: Color {
+        isDarkCanvas ? Color.white : Color(red: 0.08, green: 0.08, blue: 0.09)
+    }
+
+    private var activeOnInk: Color {
+        isDarkCanvas ? Color(red: 0.08, green: 0.08, blue: 0.09) : Color.white
+    }
+
     private var wellBackground: Color {
         isDarkCanvas ? Color.white.opacity(0.08) : Color.black.opacity(0.048)
     }
@@ -457,7 +465,7 @@ struct MindMapBottomBar: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: compact ? 6 : 8) {
                 // =========================================================
-                // 1. FIRST-LEVEL TEXT STYLES (独立微底色样式组，深浅色下均层次分明)
+                // 1. FIRST-LEVEL TEXT STYLES (黑白功能胶囊，深浅色下均层次分明)
                 // =========================================================
                 HStack(spacing: 2) {
                     Menu {
@@ -475,12 +483,12 @@ struct MindMapBottomBar: View {
                     } label: {
                         Text(heading == 0 ? "H" : "H\(heading)")
                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (heading > 0 ? .white : Color.primary))
+                            .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (heading > 0 ? activeOnInk : Color.primary))
                             .frame(width: 30, height: 30)
                             .background {
                                 if heading > 0 && selected != nil {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.accentColor)
+                                        .fill(activeInk)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -521,7 +529,7 @@ struct MindMapBottomBar: View {
                         .background {
                             if (node?.textColor != nil || node?.highlight != nil || node?.customWidth != nil) && selected != nil {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill((node?.textColor?.color ?? node?.highlight?.color ?? .accentColor).opacity(0.20))
+                                    .fill((node?.textColor?.color ?? node?.highlight?.color ?? Color.primary).opacity(0.16))
                             }
                         }
                         .contentShape(Rectangle())
@@ -545,8 +553,8 @@ struct MindMapBottomBar: View {
                 dockButton(
                     title: "备注",
                     symbol: hasNote || isEditingNoteInline ? "note.text" : "note.text.badge.plus",
-                    tint: isEditingNoteInline ? .white : (hasNote ? .orange : .primary),
-                    activeBackground: isEditingNoteInline ? Color.orange : (hasNote ? Color.orange.opacity(0.16) : wellBackground),
+                    tint: isEditingNoteInline ? activeOnInk : .primary,
+                    activeBackground: isEditingNoteInline ? activeInk : (hasNote ? (isDarkCanvas ? Color.white.opacity(0.16) : Color.black.opacity(0.10)) : wellBackground),
                     alwaysShowTitle: true,
                     help: "直接在当前导图节点内编辑备注 (⇧Return)"
                 ) {
@@ -555,7 +563,7 @@ struct MindMapBottomBar: View {
                 .disabled(selected == nil)
 
                 // =========================================================
-                // 3. MAKE FLASHCARD (制卡)
+                // 3. MAKE FLASHCARD (制卡 — 纯黑白功能胶囊)
                 // =========================================================
                 Button {
                     if let selected { store.toggleBranchCard(selected) }
@@ -567,16 +575,16 @@ struct MindMapBottomBar: View {
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (hasCard ? .white : Color.accentColor))
+                    .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (hasCard ? activeOnInk : Color.primary))
                     .padding(.horizontal, 11)
                     .frame(height: 34)
                     .background {
                         if hasCard && selected != nil {
-                            Capsule().fill(Color.accentColor)
+                            Capsule().fill(activeInk)
                         } else if selected != nil {
                             Capsule()
-                                .fill(Color.accentColor.opacity(0.16))
-                                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 0.8))
+                                .fill(wellBackground)
+                                .overlay(Capsule().strokeBorder(isDarkCanvas ? Color.white.opacity(0.24) : Color.black.opacity(0.16), lineWidth: 0.8))
                         } else {
                             Capsule().fill(wellBackground)
                         }
@@ -612,11 +620,12 @@ struct MindMapBottomBar: View {
                     Menu {
                         NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
                     } label: {
+                        let numbered = (node?.numbering ?? .none) != .none
                         dockItemSurface(
                             title: "序号",
                             symbol: "list.number",
-                            tint: (node?.numbering ?? .none) != .none ? .accentColor : .primary,
-                            activeBackground: (node?.numbering ?? .none) != .none ? Color.accentColor.opacity(0.16) : nil,
+                            tint: numbered ? activeOnInk : .primary,
+                            activeBackground: numbered ? activeInk : nil,
                             enabledWhenUnselected: true
                         )
                     }
@@ -627,11 +636,12 @@ struct MindMapBottomBar: View {
                     Button {
                         showMarkerPopover.toggle()
                     } label: {
+                        let hasMarker = !(node?.markerList.isEmpty ?? true)
                         dockItemSurface(
                             title: "图标",
-                            symbol: !(node?.markerList.isEmpty ?? true) ? "star.circle.fill" : "star.circle",
-                            tint: !(node?.markerList.isEmpty ?? true) ? .orange : .primary,
-                            activeBackground: !(node?.markerList.isEmpty ?? true) ? Color.orange.opacity(0.16) : nil
+                            symbol: hasMarker ? "star.circle.fill" : "star.circle",
+                            tint: hasMarker ? activeOnInk : .primary,
+                            activeBackground: hasMarker ? activeInk : nil
                         )
                     }
                     .buttonStyle(.plain)
@@ -646,8 +656,8 @@ struct MindMapBottomBar: View {
                     dockButton(
                         title: isLinkingArrow ? "选目标…" : "箭头",
                         symbol: "point.topleft.down.curvedto.point.bottomright.up",
-                        tint: isLinkingArrow ? .white : .primary,
-                        activeBackground: isLinkingArrow ? Color.orange : nil,
+                        tint: isLinkingArrow ? activeOnInk : .primary,
+                        activeBackground: isLinkingArrow ? activeInk : nil,
                         alwaysShowTitle: isLinkingArrow,
                         help: "添加跨分支箭头引用（点击后再点目标节点）"
                     ) {
@@ -679,8 +689,8 @@ struct MindMapBottomBar: View {
                         dockItemSurface(
                             title: isBoxSelecting ? "框选中" : "打组",
                             symbol: "rectangle.dashed",
-                            tint: isBoxSelecting ? .white : .primary,
-                            activeBackground: isBoxSelecting ? Color.accentColor : nil,
+                            tint: isBoxSelecting ? activeOnInk : .primary,
+                            activeBackground: isBoxSelecting ? activeInk : nil,
                             enabledWhenUnselected: true,
                             alwaysShowTitle: isBoxSelecting
                         )
@@ -704,15 +714,16 @@ struct MindMapBottomBar: View {
                 .background(Capsule().fill(wellBackground))
                 .overlay(Capsule().strokeBorder(wellBorder, lineWidth: 0.7))
 
-                // Delete Node
+                // Delete Node (monochrome functional circle)
                 Button(role: .destructive) {
                     if let selected { onDelete(selected) }
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : .red)
+                        .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : .primary)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(selected == nil ? wellBackground : Color.red.opacity(0.12)))
+                        .background(Circle().fill(wellBackground))
+                        .overlay(Circle().strokeBorder(wellBorder, lineWidth: 0.7))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -738,12 +749,12 @@ struct MindMapBottomBar: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 13.5, weight: active ? .bold : .semibold))
-                .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (active ? .white : Color.primary))
+                .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (active ? activeOnInk : Color.primary))
                 .frame(width: 29, height: 30)
                 .background {
                     if active && selected != nil {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor)
+                            .fill(activeInk)
                     }
                 }
                 .contentShape(Rectangle())

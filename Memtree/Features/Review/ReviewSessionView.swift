@@ -56,13 +56,9 @@ struct ReviewSessionView: View {
     private var topBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                Button { close() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
+                GlassCircleButton(systemImage: "xmark", size: 34) {
+                    close()
                 }
-                .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .help("结束复习 (Esc)")
 
@@ -84,7 +80,7 @@ struct ReviewSessionView: View {
                         session.toggleStar()
                     } label: {
                         Image(systemName: card.isStarred ? "star.fill" : "star")
-                            .foregroundStyle(card.isStarred ? .yellow : .secondary)
+                            .foregroundStyle(card.isStarred ? .yellow : .primary)
                             .font(.body.weight(.medium))
                     }
                     .keyboardShortcut("s", modifiers: [])
@@ -98,7 +94,7 @@ struct ReviewSessionView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: card.flag == .none ? "flag" : "flag.fill")
-                                .foregroundStyle(card.flag == .none ? .secondary : card.flag.color)
+                                .foregroundStyle(card.flag == .none ? .primary : card.flag.color)
                             if card.flag != .none {
                                 Text(app.preferences.flagName(card.flag))
                                     .font(.caption.weight(.semibold))
@@ -135,6 +131,7 @@ struct ReviewSessionView: View {
 
                 Button { session.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
+                        .foregroundStyle(.primary)
                 }
                 .disabled(!session.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
@@ -165,16 +162,18 @@ struct ReviewSessionView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(.primary)
                     }
                     .menuIndicator(.hidden)
                     .fixedSize()
                 }
             }
             .buttonStyle(.borderless)
+            .tint(.primary)
 
             ProgressView(value: session.progress)
                 .progressViewStyle(.linear)
-                .tint(.accentColor)
+                .tint(.primary)
                 .animation(.easeInOut, value: session.progress)
         }
         .padding(.horizontal, 18)
@@ -203,7 +202,7 @@ struct ReviewSessionView: View {
             }
             Spacer(minLength: 4)
             if let card = session.card {
-                Pill(text: card.cardType.label, tint: card.cardType == .cloze ? Theme.clozeOrange : .accentColor)
+                Pill(text: card.cardType.label, tint: card.cardType == .cloze ? Theme.clozeOrange : .primary)
             }
         }
     }
@@ -230,8 +229,8 @@ struct ReviewSessionView: View {
                     Spacer()
                 }
                 .buttonStyle(.borderless)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.primary)
 
                 // Exact 3 grading tabs/buttons: 困难 · 一般 · 简单
                 HStack(spacing: 12) {
@@ -254,13 +253,8 @@ struct ReviewSessionView: View {
             } else {
                 Button { session.reveal() } label: {
                     Text("显示答案")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 15, verticalPadding: 14, expandHorizontally: true))
                 .keyboardShortcut(.space, modifiers: [])
                 .help("显示答案 (Space)")
             }
@@ -334,8 +328,7 @@ struct ReviewSessionView: View {
                 }
             }
             Button("完成") { close() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 14, verticalPadding: 11, horizontalPadding: 36))
                 .keyboardShortcut(.defaultAction)
             Spacer()
         }

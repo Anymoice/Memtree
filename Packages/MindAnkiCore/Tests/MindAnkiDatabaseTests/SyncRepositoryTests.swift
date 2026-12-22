@@ -450,4 +450,43 @@ struct SyncRepositoryTests {
         #expect(result.failed.keys.contains(bad.id))
         #expect(SyncEntity(recordType: "OutlineNode") == .node)
     }
+
+    @Test("Portable SyncSnapshot merges concurrent multi-device edits and deletions")
+    func snapshotMergeRoundTrip() throws {
+        let deviceA = try AppDatabase.inMemory()
+        let libA = try seedLibrary(deviceA)
+        let initialData = try JSONEncoder().encode(SyncRepository(deviceA).exportSnapshot(now: t0))
+
+        // Device B downloads initial snapshot from cloud storage (e.g. Baidu Netdisk)
+        let deviceB = try AppDatabase.inMemory()
+        let decodedInitial = try JSONDecoder().decode(SyncSnapshot.self, from: initialData)
+        _ = try SyncRepository(deviceB).mergeSnapshot(decodedInitial, now: t0)
+
+        // Device A adds a new document and deletes grandchild node
+        let t1 = t0.addingTimeInterval(120)
+        let docA2 = try OutlineRepository(deviceA).createDocument(title: "From Device A", now: t1)
+        try OutlineRepository(deviceA).deleteNode(libA.grandchildID)
+
+        // Device B concurrently renames existing document at t0 + 180
+        let t2 = t0.addingTimeInterval(180)
+        let docBID = try #require(OutlineRepository(deviceB).documents().first?.id)
+        try OutlineRepository(deviceB).renameDocument(docBID, to: "Renamed on B", now: t2)
+        let snapB = try SyncRepository(deviceB).exportSnapshot(now: t2)
+
+        // Device A syncs against B's uploaded snapshot -> gets B's newer title AND keeps docA2 + deletion tombstone
+        let mergedOnA = try SyncRepository(deviceA).mergeSnapshot(snapB, now: t2.addingTimeInterval(10))
+        #expect(mergedOnA.applied.failed.isEmpty)
+
+        // Device B syncs against A's merged snapshot -> both devices converge identically
+        _ = try SyncRepository(deviceB).mergeSnapshot(mergedOnA.snapshot, now: t2.addingTimeInterval(20))
+
+        let titlesA = try OutlineRepository(deviceA).documents().map(\.title).sorted()
+        let titlesB = try OutlineRepository(deviceB).documents().map(\.title).sorted()
+        #expect(titlesA == ["From Device A", "Renamed on B"])
+        #expect(titlesA == titlesB)
+        #expect(docA2.title == "From Device A")
+
+        let nodesB = try OutlineRepository(deviceB).nodes(in: docBID)
+        #expect(!nodesB.contains { $0.content.contains("deep #x/y") })
+    }
 }

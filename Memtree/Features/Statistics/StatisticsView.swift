@@ -106,7 +106,7 @@ struct StatisticsView: View {
                 ChartCard(title: "未来 30 天到期预测", subtitle: "合计 \(forecast.reduce(0) { $0 + $1.count }) 张") {
                     Chart(forecast) { stat in
                         BarMark(x: .value("天数", stat.dayOffset), y: .value("到期", stat.count))
-                            .foregroundStyle(stat.dayOffset == 0 ? Color.red : Color.accentColor)
+                            .foregroundStyle(stat.dayOffset == 0 ? Color.red : Color.blue)
                     }
                     .chartXAxis { AxisMarks(values: [0, 7, 14, 21, 29]) { v in
                         AxisGridLine()
@@ -142,26 +142,46 @@ struct StatisticsView: View {
             .frame(maxWidth: .infinity)
         }
         #if os(iOS)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         #endif
         .background(Theme.groupedBackground)
         .navigationTitle("学习统计")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("范围", selection: $range) {
-                        Text("7 天").tag(7)
-                        Text("30 天").tag(30)
-                        Text("90 天").tag(90)
-                    }
-                    Picker("文件", selection: $documentID) {
-                        Text("全部文件").tag(RowID?.none)
-                        ForEach(app.library.documents) { doc in Text(doc.title).tag(RowID?.some(doc.id!)) }
-                    }
-                } label: { Label("范围", systemImage: "calendar") }
+            #if os(iOS)
+            ToolbarItem(placement: .topBarTrailing) {
+                GlassToolbarCapsule {
+                    rangeFilterMenu(inGlassCapsule: true)
+                }
             }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                rangeFilterMenu(inGlassCapsule: false)
+            }
+            #endif
         }
         .task(id: Reload(library: app.library, range: range, documentID: documentID)) { load() }
+    }
+
+    private func rangeFilterMenu(inGlassCapsule: Bool) -> some View {
+        Menu {
+            Picker("范围", selection: $range) {
+                Text("7 天").tag(7)
+                Text("30 天").tag(30)
+                Text("90 天").tag(90)
+            }
+            Picker("文件", selection: $documentID) {
+                Text("全部文件").tag(RowID?.none)
+                ForEach(app.library.documents) { doc in Text(doc.title).tag(RowID?.some(doc.id!)) }
+            }
+        } label: {
+            if inGlassCapsule {
+                GlassToolbarIcon(systemImage: "calendar", weight: .medium, size: 16.5)
+            } else {
+                Label("范围", systemImage: "calendar")
+                    .foregroundStyle(.primary)
+            }
+        }
+        .tint(.primary)
     }
 
     private struct Reload: Equatable {

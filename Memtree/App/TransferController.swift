@@ -49,12 +49,15 @@ final class TransferController {
     var isPickingImport = false
     var isPickingMindMapFile = false
     var isShowingMindMapImportSheet = false
+    var isShowingApkgImportPrompt = false
+    var isShowingApkgExportPrompt = false
     var isPickingExport = false
 
     /// Optional context when opening Mind Map / AI import from inside a folder or open document.
     private(set) var importFolderID: RowID?
     private(set) var targetDocumentID: RowID?
     private(set) var targetParentNodeID: RowID?
+    private(set) var pendingExportDocumentIDs: [RowID] = []
 
     private(set) var exportDocument: ApkgFile?
     private(set) var exportFilename = "Memtree.apkg"
@@ -131,9 +134,18 @@ final class TransferController {
 
     // MARK: Anki .apkg Import
 
+    /// Presents contextual Anki `.apkg` compatibility tips & import options before opening the file picker.
     func beginImport(into folderID: RowID?) {
         importFolderID = folderID
-        isPickingImport = true
+        isShowingApkgImportPrompt = true
+    }
+
+    /// Invoked from `ApkgImportPromptSheet` once the user confirms options.
+    func proceedToPickImportFile() {
+        isShowingApkgImportPrompt = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            self.isPickingImport = true
+        }
     }
 
     func handleImportSelection(_ result: Result<[URL], any Error>) {
@@ -187,12 +199,33 @@ final class TransferController {
 
     // MARK: Export
 
+    /// Presents contextual Anki `.apkg` compatibility / local backup tips & export options before packaging.
     func beginExport(documentIDs: [RowID]) {
-        guard let app, let database = app.database else { return }
+        guard let app else { return }
         guard !documentIDs.isEmpty else {
             app.info("没有可导出的文档")
             return
         }
+        pendingExportDocumentIDs = documentIDs
+        isShowingApkgExportPrompt = true
+    }
+
+    var pendingExportSummaryTitle: String {
+        guard let app else { return "Anki 牌组" }
+        let titles = pendingExportDocumentIDs.compactMap { app.document($0)?.title }
+        if titles.count == 1 { return "「\(titles[0])」" }
+        if pendingExportDocumentIDs.count == app.library.documents.count && titles.count > 1 {
+            return "全部 \(titles.count) 份文档（全库备份）"
+        }
+        return "\(pendingExportDocumentIDs.count) 份文档"
+    }
+
+    /// Packages the `.apkg` archive and opens `.fileExporter` after options are confirmed.
+    func executePendingExport() {
+        let documentIDs = pendingExportDocumentIDs
+        isShowingApkgExportPrompt = false
+        guard let app, let database = app.database, !documentIDs.isEmpty else { return }
+
         let titles = documentIDs.compactMap { app.document($0)?.title }
         let name = (titles.count == 1 ? titles[0] : "Memtree \(titles.count) 个文档")
         exportFilename = Self.sanitize(name) + ".apkg"
@@ -215,7 +248,9 @@ final class TransferController {
                 }.value
                 exportDocument = ApkgFile(url: url)
                 lastExportReport = report
-                isPickingExport = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    self.isPickingExport = true
+                }
             } catch {
                 app.banner = .init(message: "导出失败：\(Self.describe(error))", isError: true)
             }

@@ -559,6 +559,8 @@ private enum ThemeSwatchCache {
 /// Visual colour-card theme picker + structure + connector + expand-level popover
 /// used identically on macOS and iOS/iPadOS.
 struct MapAppearancePopover: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     let store: DocumentStore
 
     private let themeColumns = [
@@ -581,6 +583,7 @@ struct MapAppearancePopover: View {
                                 isSelected: store.mapTheme == theme
                             ) {
                                 store.setMapTheme(theme)
+                                app.preferences.defaultMapTheme = theme
                             }
                         }
                     }
@@ -598,23 +601,20 @@ struct MapAppearancePopover: View {
                             let active = store.mapStructure == s
                             Button {
                                 store.setMapStructure(s)
+                                app.preferences.defaultMapStructure = s
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: s.systemImage)
                                         .font(.caption2.weight(.semibold))
                                     Text(s.shortTitle)
-                                        .font(.caption.weight(.medium))
+                                        .font(.caption.weight(active ? .bold : .medium))
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
-                                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                                .foregroundStyle(active ? Theme.monoOnInk(colorScheme) : Color.primary)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(active ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.05))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(active ? Color.accentColor : Color.clear, lineWidth: 1.2)
+                                        .fill(active ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.06))
                                 )
                             }
                             .buttonStyle(.plain)
@@ -632,23 +632,20 @@ struct MapAppearancePopover: View {
                             let active = store.mapEdge == e
                             Button {
                                 store.setMapEdge(e)
+                                app.preferences.defaultMapEdge = e
                             } label: {
                                 VStack(spacing: 3) {
                                     Image(systemName: e.systemImage)
                                         .font(.caption.weight(.semibold))
                                     Text(e.shortTitle)
-                                        .font(.caption2.weight(.medium))
+                                        .font(.caption2.weight(active ? .bold : .medium))
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
-                                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                                .foregroundStyle(active ? Theme.monoOnInk(colorScheme) : Color.primary)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(active ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.05))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(active ? Color.accentColor : Color.clear, lineWidth: 1.2)
+                                        .fill(active ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.06))
                                 )
                             }
                             .buttonStyle(.plain)
@@ -669,6 +666,7 @@ struct MapAppearancePopover: View {
                                 store.expand(toLevel: level)
                             }
                             .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
                             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -678,6 +676,7 @@ struct MapAppearancePopover: View {
                             store.setAllCollapsed(false)
                         }
                         .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -743,12 +742,12 @@ struct ThemeSwatchCard: View {
                 HStack(spacing: 4) {
                     Text(theme.title)
                         .font(.caption.weight(isSelected ? .bold : .medium))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                        .foregroundStyle(.primary)
                     Spacer()
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(.primary)
                     }
                 }
                 .padding(.horizontal, 2)
@@ -756,11 +755,11 @@ struct ThemeSwatchCard: View {
             .padding(6)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.04))
+                    .fill(isSelected ? Color.primary.opacity(0.09) : Color.primary.opacity(0.04))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                    .strokeBorder(isSelected ? Color.primary : Color.clear, lineWidth: 1.5)
             )
         }
         .buttonStyle(.plain)

@@ -122,27 +122,15 @@ struct DocumentView: View {
     private var topLeftCapsule: some View {
         HStack(spacing: 6) {
             if showsBackButton {
-                Button {
+                GlassCircleButton(systemImage: "chevron.backward", size: 36, overDarkCanvas: glassOverDarkCanvas) {
                     performBack()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 38, height: 36)
-                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas)
                 .help("返回文件")
             } else if let onToggleSidebar {
                 #if os(iOS)
-                Button(action: onToggleSidebar) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 38, height: 36)
-                        .contentShape(Capsule())
+                GlassCircleButton(systemImage: "sidebar.left", size: 36, overDarkCanvas: glassOverDarkCanvas) {
+                    onToggleSidebar()
                 }
-                .buttonStyle(.plain)
-                .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas)
                 .help("切换文件侧边栏")
                 #endif
             }
@@ -211,6 +199,7 @@ struct DocumentView: View {
                 HStack(spacing: 4) {
                     Text(store.title.isEmpty ? "未命名导图" : store.title)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .frame(maxWidth: allowsSplit ? 160 : 78, alignment: .leading)
                     Image(systemName: "chevron.down")
@@ -223,11 +212,11 @@ struct DocumentView: View {
             }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
-            .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas)
+            .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas, opticalRefraction: true)
         }
     }
 
-    /// Liquid Glass segmented view switcher (`导图` / `大纲` / `分屏`).
+    /// Monochrome iOS 27 Liquid Glass segmented view switcher (`导图` / `大纲` / `分屏`).
     private var appleFloatingViewTab: some View {
         let modes = DocumentViewMode.allCases.filter { $0 != .split || allowsSplit }
         let isDark = glassOverDarkCanvas ?? false
@@ -242,20 +231,20 @@ struct DocumentView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: mode.systemImage)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12, weight: active ? .bold : .medium))
                         Text(mode.title)
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(active ? .bold : .medium))
                             .lineLimit(1)
                     }
                     .padding(.horizontal, allowsSplit ? 11 : 9)
                     .frame(minHeight: 30)
-                    .foregroundStyle(active ? Color.accentColor : Color.primary.opacity(0.75))
+                    .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.68))
                     .background {
                         if active {
                             Capsule()
-                                .fill(isDark ? Color.white.opacity(0.16) : Color.accentColor.opacity(0.14))
+                                .fill(isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.085))
                                 .overlay(
-                                    Capsule().strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.8)
+                                    Capsule().strokeBorder(isDark ? Color.white.opacity(0.20) : Color.white.opacity(0.65), lineWidth: 0.7)
                                 )
                                 .matchedGeometryEffect(id: "activeViewModePill", in: tabAnimation)
                         }
@@ -267,7 +256,7 @@ struct DocumentView: View {
         }
         .fixedSize()
         .padding(3)
-        .appleGlassBar(cornerRadius: 19, overDarkCanvas: glassOverDarkCanvas)
+        .appleGlassBar(cornerRadius: 19, overDarkCanvas: glassOverDarkCanvas, opticalRefraction: true)
     }
 
     /// Top-right Liquid Glass capsule: Visual Palette Popover, Heatmap, Review, and Zoom/Fit.
@@ -281,11 +270,11 @@ struct DocumentView: View {
                     HStack(spacing: 4) {
                         Circle()
                             .fill(store.mapTheme.palette.rootFill)
-                            .frame(width: 11, height: 11)
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.8))
                         Image(systemName: "paintpalette")
-                            .symbolRenderingMode(.hierarchical)
                             .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(.primary)
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 34)
@@ -310,7 +299,7 @@ struct DocumentView: View {
             Button {
                 store.reviewDocument()
             } label: {
-                topIconButton("play.circle.fill", tint: .accentColor)
+                topIconButton("play.circle", tint: .primary)
             }
             .contextMenu {
                 Button("复习今日到期卡片") { store.reviewDocument() }
@@ -358,12 +347,11 @@ struct DocumentView: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 5)
         .frame(height: 36)
-        .appleGlassBar(cornerRadius: 19, overDarkCanvas: glassOverDarkCanvas)
+        .appleGlassBar(cornerRadius: 19, overDarkCanvas: glassOverDarkCanvas, opticalRefraction: true)
     }
 
     private func topIconButton(_ symbol: String, tint: Color = .primary) -> some View {
         Image(systemName: symbol)
-            .symbolRenderingMode(.hierarchical)
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(tint)
             .frame(width: allowsSplit ? 31 : 28, height: 34)

@@ -4,513 +4,395 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Unified Apple-native Settings view: works both as the 4th app tab ("设置")
-/// across iOS / iPadOS / macOS and in the macOS `⌘,` Settings scene.
+/// Unified iOS 27 reference-style Settings page across iOS / iPadOS / macOS:
+/// - Every setting row carries its own monochrome outline SF Symbol (`SettingsRowLabel`)
+/// - Monochrome black/dark toggle switches (`Theme.monoToggleTint`)
+/// - Circular Liquid Glass `<` back buttons on iOS subpages
+/// - Removed redundant Mind Map defaults & verbose Import/Anki blurb; relocated Card settings to `卡片` tab
+/// - Added serverless Baidu Netdisk (`百度网盘`) bidirectional sync alongside iCloud sync
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     var embeddedInTab = false
 
     var body: some View {
         #if os(macOS)
-        if embeddedInTab {
-            ScrollView {
-                Form {
-                    AppearanceAndMapSection()
-                    CardsAndReviewSection()
-                    FlagNamesSection()
-                    FSRSAdvancedSection()
-                    SyncSettingsSection()
-                    UpdateSettingsSection()
-                    DataSettingsSection()
-                    ShortcutsGuideSection()
-                    AboutSection()
-                }
-                .formStyle(.grouped)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+        ScrollView {
+            Form {
+                GeneralSettingsSection()
+                CloudSyncOverviewSection()
+                AboutAndUpdateSection()
             }
-            .background(Theme.groupedBackground)
-            .navigationTitle("设置")
-        } else {
-            TabView {
-                Form {
-                    AppearanceAndMapSection()
-                    ShortcutsGuideSection()
-                }
-                .formStyle(.grouped)
-                .tabItem { Label("通用与导图", systemImage: "point.3.connected.trianglepath.dotted") }
-
-                Form {
-                    CardsAndReviewSection()
-                    FlagNamesSection()
-                    FSRSAdvancedSection()
-                }
-                .formStyle(.grouped)
-                .tabItem { Label("卡片与复习", systemImage: "rectangle.stack") }
-
-                Form {
-                    SyncSettingsSection()
-                    UpdateSettingsSection()
-                }
-                .formStyle(.grouped)
-                .tabItem { Label("同步与更新", systemImage: "arrow.triangle.2.circlepath") }
-
-                Form {
-                    DataSettingsSection()
-                    AboutSection()
-                }
-                .formStyle(.grouped)
-                .tabItem { Label("数据与关于", systemImage: "externaldrive") }
-            }
-            .frame(width: 580, height: 600)
+            .formStyle(.grouped)
+            .tint(Theme.monoToggleTint(colorScheme))
+            .frame(maxWidth: embeddedInTab ? 740 : 580)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
         }
+        .frame(minWidth: embeddedInTab ? nil : 560, minHeight: embeddedInTab ? nil : 560)
+        .background(Theme.groupedBackground)
+        .navigationTitle("设置")
         #else
         Form {
-            AppearanceAndMapSection()
-            CardsAndReviewSection()
-            Section("分类与高阶算法") {
-                NavigationLink {
-                    Form { FlagNamesSection() }
-                        .navigationTitle("分类旗标名称")
-                } label: {
-                    Label("自定义分类旗标", systemImage: "flag.fill")
-                }
-                NavigationLink {
-                    Form { FSRSAdvancedSection() }
-                        .navigationTitle("FSRS-5 算法参数")
-                } label: {
-                    Label("FSRS-5 记忆算法参数", systemImage: "brain")
-                }
-                NavigationLink {
-                    Form { ShortcutsGuideSection() }
-                        .navigationTitle("键盘快捷键")
-                } label: {
-                    Label("键盘快捷键一览", systemImage: "keyboard")
-                }
-            }
-            SyncSettingsSection()
-            UpdateSettingsSection()
-            DataSettingsSection()
-            AboutSection()
+            GeneralSettingsSection()
+            CloudSyncOverviewSection()
+            AboutAndUpdateSection()
         }
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+        .formStyle(.grouped)
+        .tint(Theme.monoToggleTint(colorScheme))
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         .navigationTitle("设置")
         #endif
     }
 }
 
-// MARK: - 1. Appearance & Mind Map Defaults
+// MARK: - 1. General & Maintenance (Iconized Rows Matching Reference Screenshot)
 
-struct AppearanceAndMapSection: View {
+private struct GeneralSettingsSection: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         @Bindable var prefs = app.preferences
         Section {
-            Picker("外观模式", selection: $prefs.appearance) {
+            Picker(selection: $prefs.appearance) {
                 ForEach(AppAppearanceMode.allCases) { mode in
                     Text(mode.title).tag(mode)
                 }
+            } label: {
+                SettingsRowLabel(title: "外观与图标", systemImage: "paintbrush")
             }
-            Picker("打开文档默认视图", selection: $prefs.defaultViewMode) {
+
+            Picker(selection: $prefs.defaultViewMode) {
                 Text("思维导图").tag(DocumentViewMode.mindMap)
                 Text("大纲").tag(DocumentViewMode.outline)
                 Text("左右分屏（Mac / iPad）").tag(DocumentViewMode.split)
+            } label: {
+                SettingsRowLabel(title: "默认打开视图", systemImage: "rectangle.split.2x1")
             }
-            Toggle("导图画布显示点阵网格", isOn: $prefs.showCanvasGrid)
-        } header: {
-            Text("外观与视图")
-        }
 
-        Section {
-            Picker("默认导图结构", selection: $prefs.defaultMapStructure) {
-                ForEach(MapStructure.allCases, id: \.self) { s in
-                    Text(s.title).tag(s)
-                }
+            Toggle(isOn: $prefs.showCanvasGrid) {
+                SettingsRowLabel(title: "导图画布点阵网格", systemImage: "circle.grid.3x3")
             }
-            Picker("默认配色主题", selection: $prefs.defaultMapTheme) {
-                ForEach(MapTheme.allCases, id: \.self) { t in
-                    Label {
-                        Text(t.title)
-                    } icon: {
-                        t.swatchImage
-                    }
-                    .tag(t)
-                }
+
+            NavigationLink {
+                ShortcutsGuideSubpage()
+            } label: {
+                SettingsRowLabel(title: "键盘快捷键", systemImage: "keyboard")
             }
-            Picker("默认分支连线", selection: $prefs.defaultMapEdge) {
-                ForEach(MapEdgeStyle.allCases, id: \.self) { e in
-                    Text(e.title).tag(e)
-                }
+
+            NavigationLink {
+                BackupAndMaintenanceSubpage()
+            } label: {
+                SettingsRowLabel(title: "备份与维护", systemImage: "wrench.and.screwdriver")
             }
-        } header: {
-            Text("新建思维导图默认样式")
-        } footer: {
-            Text("新建文档会自动采用上述样式；已有文档可在导图右上角调色盘按钮中单独切换。")
         }
+        .tint(Theme.monoToggleTint(colorScheme))
     }
 }
 
-// MARK: - 2. Cards & 3-Option Review
+// MARK: - 2. Cloud Sync (iCloud & Baidu Netdisk)
 
-struct CardsAndReviewSection: View {
+private struct CloudSyncOverviewSection: View {
     @Environment(AppModel.self) private var app
-
-    var body: some View {
-        @Bindable var prefs = app.preferences
-        Section {
-            Stepper(value: $prefs.defaultDailyNewLimit, in: 0...200, step: 5) {
-                LabeledContent("每日新卡默认上限", value: "\(prefs.defaultDailyNewLimit) 张")
-            }
-            if !app.library.documents.isEmpty {
-                Button("将 \(prefs.defaultDailyNewLimit) 张/天应用到所有现有文档") {
-                    app.perform {
-                        try app.outline.setAllDailyNewLimits(prefs.defaultDailyNewLimit)
-                        app.info("已更新全部文档的每日新卡上限")
-                    }
-                }
-            }
-            Picker("「困难」选项排期策略", selection: $prefs.hardTriggersRelearn) {
-                Text("重新学习（短期重现巩固，推荐）").tag(true)
-                Text("缩短下次间隔（不进入重学）").tag(false)
-            }
-            Toggle("在选项上显示下次复习时间", isOn: $prefs.showIntervalPreview)
-            #if os(iOS)
-            Toggle("复习评分触觉反馈", isOn: $prefs.enableHaptics)
-            #endif
-        } header: {
-            Text("卡片与复习")
-        } footer: {
-            Text("复习界面提供「困难、一般、简单」三档选项；点击右上角「熟悉」可将已完全掌握的卡片移出后续复习排期。")
-        }
-    }
-}
-
-// MARK: - 3. Category Flag Names
-
-struct FlagNamesSection: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        Section {
-            ForEach(CardFlag.palette, id: \.self) { flag in
-                HStack(spacing: 10) {
-                    Image(systemName: "flag.fill")
-                        .foregroundStyle(flag.color)
-                        .frame(width: 20)
-                    Text(flag.colorName)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 42, alignment: .leading)
-                    TextField(
-                        flag.defaultName,
-                        text: Binding(
-                            get: { app.preferences.flagName(flag) },
-                            set: { app.preferences.setFlagName($0, for: flag) }
-                        )
-                    )
-                    .multilineTextAlignment(.trailing)
-                }
-            }
-            Button("恢复默认分类名称") {
-                app.preferences.resetFlagNames()
-                app.info("已恢复默认旗标名称")
-            }
-        } header: {
-            Text("分类旗标名称")
-        } footer: {
-            Text("7 种颜色旗标与 Anki 旗标编号（1–7）完全互通，导出 .apkg 时保留旗标颜色。")
-        }
-    }
-}
-
-// MARK: - 4. FSRS-5 Advanced Parameters
-
-struct FSRSAdvancedSection: View {
-    @Environment(AppModel.self) private var app
-    @State private var parameters = FSRSParameters.default
-    @State private var rolloverHour = 4
-    @State private var learningSteps = ""
-    @State private var relearningSteps = ""
-    @State private var loaded = false
-
-    var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                LabeledContent("目标记忆保持率") {
-                    Text(parameters.desiredRetention.formatted(.percent.precision(.fractionLength(0))))
-                        .monospacedDigit()
-                }
-                Slider(value: $parameters.desiredRetention, in: 0.70...0.97, step: 0.01) {
-                    Text("目标记忆保持率")
-                }
-                .labelsHidden()
-                Text("越高复习越频繁。推荐范围 85%–92%。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Stepper(value: $parameters.maximumInterval, in: 30...36_500, step: 30) {
-                LabeledContent("最大间隔", value: "\(parameters.maximumInterval) 天")
-            }
-            Toggle("间隔随机扰动（Fuzz）", isOn: $parameters.enableFuzz)
-            Toggle("短期学习步进", isOn: $parameters.enableShortTerm)
-            if parameters.enableShortTerm {
-                TextField("学习步进", text: $learningSteps, prompt: Text("1m 10m"))
-                TextField("重学步进", text: $relearningSteps, prompt: Text("10m"))
-            }
-            Picker("新的一天开始于", selection: $rolloverHour) {
-                ForEach(0..<24, id: \.self) { h in Text("\(h):00").tag(h) }
-            }
-            HStack {
-                Button("恢复默认") {
-                    parameters = .default
-                    rolloverHour = 4
-                    syncStepFields()
-                }
-                Spacer()
-                Button("保存算法设置") { apply() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!isDirty)
-            }
-        } header: {
-            Text("FSRS-5 记忆算法参数")
-        } footer: {
-            Text("使用 FSRS-5 标准参数权重；调整后仅对后续复习生效。")
-        }
-        .task {
-            guard !loaded, app.database != nil else { return }
-            parameters = app.settings.fsrsParameters()
-            rolloverHour = app.settings.rolloverHour()
-            syncStepFields()
-            loaded = true
-        }
-    }
-
-    private var stored: (FSRSParameters, Int) {
-        guard app.database != nil else { return (.default, 4) }
-        return (app.settings.fsrsParameters(), app.settings.rolloverHour())
-    }
-
-    private var edited: FSRSParameters {
-        var p = parameters
-        if let steps = StepFormatter.parse(learningSteps) { p.learningSteps = steps }
-        if let steps = StepFormatter.parse(relearningSteps) { p.relearningSteps = steps }
-        p.desiredRetention = (p.desiredRetention * 100).rounded() / 100
-        return p
-    }
-
-    private var isDirty: Bool { stored.0 != edited || stored.1 != rolloverHour }
-
-    private func syncStepFields() {
-        learningSteps = StepFormatter.format(parameters.learningSteps)
-        relearningSteps = StepFormatter.format(parameters.relearningSteps)
-    }
-
-    private func apply() {
-        let p = edited
-        app.perform {
-            let validated = try FSRSParameters(
-                weights: p.weights, desiredRetention: p.desiredRetention, maximumInterval: p.maximumInterval,
-                enableFuzz: p.enableFuzz, enableShortTerm: p.enableShortTerm,
-                learningSteps: p.learningSteps, relearningSteps: p.relearningSteps
-            )
-            try app.settings.set(validated, for: .fsrsParameters)
-            try app.settings.set(rolloverHour, for: .rolloverHour)
-            parameters = validated
-            syncStepFields()
-            app.reloadSettings()
-            app.info("FSRS 算法设置已保存")
-        }
-    }
-}
-
-/// `"1m 10m 1h 1d"` ⇄ `[60, 600, 3600, 86400]`.
-enum StepFormatter {
-    static func parse(_ text: String) -> [TimeInterval]? {
-        let tokens = text.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "，" })
-        if tokens.isEmpty { return [] }
-        var result: [TimeInterval] = []
-        for token in tokens {
-            var t = token.lowercased()
-            let unit: TimeInterval
-            switch t.last {
-            case "s": unit = 1; t.removeLast()
-            case "m": unit = 60; t.removeLast()
-            case "h": unit = 3600; t.removeLast()
-            case "d": unit = 86_400; t.removeLast()
-            default: unit = 60
-            }
-            guard let value = Double(t), value > 0 else { return nil }
-            result.append(value * unit)
-        }
-        return result
-    }
-
-    static func format(_ steps: [TimeInterval]) -> String {
-        steps.map { s in
-            if s >= 86_400, s.truncatingRemainder(dividingBy: 86_400) == 0 { return "\(Int(s / 86_400))d" }
-            if s >= 3600, s.truncatingRemainder(dividingBy: 3600) == 0 { return "\(Int(s / 3600))h" }
-            if s >= 60, s.truncatingRemainder(dividingBy: 60) == 0 { return "\(Int(s / 60))m" }
-            return "\(Int(s))s"
-        }.joined(separator: " ")
-    }
-}
-
-// MARK: - 5. iCloud Sync
-
-struct SyncSettingsSection: View {
-    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let cloud = app.cloud
+        let baidu = app.baiduPan
+
         Section {
-            Toggle("通过 iCloud 同步", isOn: Binding(get: { cloud.isEnabled }, set: { cloud.setEnabled($0) }))
-                .disabled(!CloudSyncController.isCapable)
-            LabeledContent("同步状态") {
-                HStack(spacing: 6) {
-                    if case .syncing = cloud.status { ProgressView().controlSize(.small) }
-                    Text(cloud.status.label).foregroundStyle(cloud.status.isError ? .red : .secondary)
+            Toggle(
+                isOn: Binding(
+                    get: { cloud.isEnabled },
+                    set: { cloud.setEnabled($0) }
+                )
+            ) {
+                SettingsRowLabel(title: "iCloud 同步", systemImage: "icloud")
+            }
+            .disabled(!CloudSyncController.isCapable)
+
+            if CloudSyncController.isCapable && cloud.isEnabled {
+                Button {
+                    Task { await cloud.syncNow() }
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: "立即同步 iCloud", systemImage: "arrow.triangle.2.circlepath.icloud")
+                        Spacer()
+                        if case .syncing = cloud.status {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(cloud.status.label)
+                                .font(.footnote)
+                                .foregroundStyle(cloud.status.isError ? .red : .secondary)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            NavigationLink {
+                BaiduPanSyncSubpage()
+            } label: {
+                HStack {
+                    SettingsRowLabel(title: "百度网盘同步", systemImage: "externaldrive.badge.icloud")
+                    Spacer()
+                    if baidu.status.isBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(baidu.isConnected ? (baidu.accountName.isEmpty ? "已绑定" : baidu.accountName) : "未绑定")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            if CloudSyncController.isCapable, cloud.isEnabled {
-                Button("立即同步") { Task { await cloud.syncNow() } }
-            }
-        } header: {
-            Text("iCloud 同步")
         } footer: {
-            Text(CloudSyncController.isCapable
-                 ? "通过 Apple iCloud 私有数据库在 Mac、iPhone、iPad 间同步导图、卡片属性与复习记录，不经过第三方服务器。"
-                 : "当前构建未使用付费 Apple 开发者账号签名，系统限制访问 CloudKit。使用开发者账号签名构建后此开关自动启用。")
+            Text(
+                CloudSyncController.isCapable
+                    ? "可任选 Apple iCloud 私有数据库或百度网盘应用目录进行多端增量合并同步，所有冲突均按最新修改时间自动合并。"
+                    : "当前未携带付费 Apple 开发者 CloudKit 签名，可直接使用「百度网盘同步」在 Mac、iPhone 与 iPad 间同步数据。"
+            )
         }
+        .tint(Theme.monoToggleTint(colorScheme))
     }
 }
 
-// MARK: - 6. Software Update
+// MARK: - Baidu Netdisk Sync Subpage
 
-struct UpdateSettingsSection: View {
+struct BaiduPanSyncSubpage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var secretKeyInput = ""
+    @State private var pastedCredential = ""
+    @State private var confirmDisconnect = false
 
     var body: some View {
-        @Bindable var updater = app.updater
-        Section {
-            LabeledContent("当前版本", value: "\(updater.currentVersion) (\(updater.currentBuild))")
-            Toggle("自动检查更新", isOn: $updater.automaticallyChecks)
-            switch updater.state {
-            case .idle, .upToDate, .failed:
-                HStack {
-                    Button("检查更新") { Task { await updater.check() } }
+        @Bindable var baidu = app.baiduPan
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SettingsRowLabel(title: "同步状态", systemImage: "bolt.horizontal.icloud")
                     Spacer()
-                    statusText(updater)
+                    if baidu.status.isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(baidu.status.label)
+                        .font(.footnote)
+                        .foregroundStyle(baidu.status.isError ? .red : .secondary)
+                        .multilineTextAlignment(.trailing)
                 }
-            case .checking:
-                HStack { ProgressView().controlSize(.small); Text("正在检查…").foregroundStyle(.secondary) }
-            case .available(let release):
-                availableView(release, updater: updater)
-            case .downloading(let fraction):
-                VStack(alignment: .leading) {
-                    Text("正在下载新版本…")
-                    ProgressView(value: fraction)
-                }
-            case .installing:
-                HStack { ProgressView().controlSize(.small); Text("正在安装，应用将自动重启…") }
-            }
-        } header: {
-            Text("软件更新")
-        } footer: {
-            Text("仅在检查更新时访问 GitHub Releases（api.github.com），绝不上传任何用户数据。")
-        }
-    }
 
-    @ViewBuilder
-    private func statusText(_ updater: UpdateChecker) -> some View {
-        switch updater.state {
-        case .upToDate: Text("已是最新版本").foregroundStyle(.secondary)
-        case .failed(let message): Text(message).foregroundStyle(.red).lineLimit(2)
-        default:
-            if let last = updater.lastCheck {
-                Text("上次检查 \(last.formatted(.relative(presentation: .named)))").foregroundStyle(.secondary)
-            }
-        }
-    }
+                if baidu.isConnected {
+                    LabeledContent {
+                        Text(baidu.accountName.isEmpty ? "已授权用户" : baidu.accountName)
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        SettingsRowLabel(title: "当前网盘账号", systemImage: "person.crop.circle.badge.checkmark")
+                    }
 
-    @ViewBuilder
-    private func availableView(_ release: ReleaseInfo, updater: UpdateChecker) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("发现新版本 \(release.version)", systemImage: "sparkles")
-                .font(.headline)
-                .foregroundStyle(Color.accentColor)
-            if !release.notes.isEmpty {
-                ScrollView {
-                    Text(LocalizedStringKey(release.notes))
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                    LabeledContent {
+                        Text(baidu.remoteFilePath)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } label: {
+                        SettingsRowLabel(title: "网盘同步路径", systemImage: "folder")
+                    }
+
+                    Toggle(isOn: $baidu.autoSyncOnLaunch) {
+                        SettingsRowLabel(title: "启动应用时自动同步", systemImage: "arrow.clockwise")
+                    }
                 }
-                .frame(maxHeight: 160)
+            } header: {
+                Text("连接概览")
             }
-            HStack {
-                #if os(macOS)
-                Button("下载并安装") { Task { await updater.installUpdate(release) } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(release.macArchiveURL == nil)
-                #else
-                Button("在 AltStore 中更新") { openURL(UpdateChecker.altStoreAddSourceURL) }
-                    .buttonStyle(.borderedProminent)
-                if let ipa = release.iosPackageURL {
-                    Button("下载 IPA") { openURL(ipa) }
+
+            if baidu.isConnected {
+                Section("同步操作") {
+                    Button {
+                        Task { await baidu.syncNow() }
+                    } label: {
+                        Label("立即双向合并同步", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 13, verticalPadding: 11, expandHorizontally: true))
+                    .disabled(baidu.status.isBusy)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowBackground(Color.clear)
+
+                    Button {
+                        Task { await baidu.pullAndMergeOnly() }
+                    } label: {
+                        SettingsRowLabel(title: "仅从百度网盘拉取并合并到本地", systemImage: "icloud.and.arrow.down")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(baidu.status.isBusy)
+
+                    Button {
+                        Task { await baidu.pushLocalOnly() }
+                    } label: {
+                        SettingsRowLabel(title: "仅将本地知识库上传覆盖到网盘", systemImage: "icloud.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(baidu.status.isBusy)
                 }
-                #endif
-                Button("发布说明") { openURL(release.pageURL) }
-                Spacer()
-                Button("跳过此版本") { updater.skip(release) }
-                    .buttonStyle(.borderless)
+            }
+
+            Section {
+                LabeledContent {
+                    TextField("必填（pan.baidu.com/union）", text: $baidu.appKey)
+                        .multilineTextAlignment(.trailing)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                } label: {
+                    SettingsRowLabel(title: "应用 AppKey", systemImage: "key")
+                }
+
+                LabeledContent {
+                    SecureField("选填（填后支持自动续期）", text: $secretKeyInput)
+                        .multilineTextAlignment(.trailing)
+                } label: {
+                    SettingsRowLabel(title: "SecretKey", systemImage: "lock")
+                }
+
+                LabeledContent {
+                    TextField("Memtree", text: $baidu.appDirName)
+                        .multilineTextAlignment(.trailing)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                } label: {
+                    SettingsRowLabel(title: "网盘应用目录名", systemImage: "folder.badge.gearshape")
+                }
+
+                Button {
+                    if let url = baidu.authorizationURL(secretKey: secretKeyInput) {
+                        openURL(url)
+                    } else {
+                        app.info("请先填写百度网盘开放平台 AppKey")
+                    }
+                } label: {
+                    SettingsRowLabel(title: "1. 在浏览器打开百度网盘授权页", systemImage: "safari")
+                }
+                .buttonStyle(.plain)
+                .disabled(baidu.appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsRowLabel(title: "2. 粘贴授权回调链接、授权码或 Token", systemImage: "doc.on.clipboard")
+                    TextField("粘贴包含 access_token / code 的网址或令牌", text: $pastedCredential, axis: .vertical)
+                        .lineLimit(2...4)
+                        .font(.callout.monospaced())
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+
+                    Button {
+                        let input = pastedCredential
+                        let secret = secretKeyInput
+                        Task {
+                            await baidu.connect(pastedInput: input, secretKey: secret)
+                            if baidu.isConnected {
+                                pastedCredential = ""
+                                app.info("百度网盘已绑定：\(baidu.accountName)")
+                            }
+                        }
+                    } label: {
+                        Text(baidu.isConnected ? "更新百度网盘授权" : "验证并绑定百度网盘")
+                    }
+                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 12, verticalPadding: 10, expandHorizontally: true))
+                    .disabled(pastedCredential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || baidu.status.isBusy)
+                }
+                .padding(.vertical, 4)
+
+                if baidu.isConnected {
+                    Button(role: .destructive) {
+                        confirmDisconnect = true
+                    } label: {
+                        SettingsRowLabel(title: "解除百度网盘账号绑定", systemImage: "trash")
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("开放平台直连配置（纯本地无后端）")
+            } footer: {
+                Text("在百度网盘开放平台（pan.baidu.com/union）创建个人软件应用后，填入 AppKey 与一致的应用目录名（对应网盘 /我的应用数据/<目录名>/）。所有访问凭证仅加密保存在本机钥匙串中，不经过任何第三方服务器。")
             }
         }
-        .padding(.vertical, 4)
+        .formStyle(.grouped)
+        .tint(Theme.monoToggleTint(colorScheme))
+        .navigationTitle("百度网盘同步")
+        #if os(iOS)
+        .modifier(SettingsSubpageChrome())
+        #endif
+        .onAppear {
+            if secretKeyInput.isEmpty {
+                secretKeyInput = app.baiduPan.credentials.secretKey
+            }
+        }
+        .confirmationDialog("解除百度网盘绑定？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button("解除绑定（保留本地数据）", role: .destructive) {
+                app.baiduPan.disconnect()
+            }
+        }
     }
 }
 
-// MARK: - 7. Data & Backup
+// MARK: - Backup & Maintenance Subpage
 
-struct DataSettingsSection: View {
+private struct BackupAndMaintenanceSubpage: View {
     @Environment(AppModel.self) private var app
     @State private var confirmSample = false
 
     var body: some View {
-        @Bindable var transfer = app.transfer
-        Section {
-            Button("导入思维导图") {
-                app.transfer.beginMindMapImport(intoFolder: nil)
-            }
-            Button("导入 Anki 牌组") { app.transfer.beginImport(into: nil) }
-            Button("导出全库备份为 Anki 牌组…") {
-                app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
-            }
-            Toggle("导入 .apkg 时重置学习进度", isOn: $transfer.importOptions.resetScheduling)
-            Toggle("子牌组转为导图内章节", isOn: $transfer.importOptions.groupSubdecksAsChapters)
-            Picker("重复笔记处理", selection: $transfer.importOptions.duplicatePolicy) {
-                Text("更新已有节点").tag(ApkgImportOptions.DuplicatePolicy.update)
-                Text("跳过").tag(ApkgImportOptions.DuplicatePolicy.skip)
-            }
-            Toggle("导出时包含复习排期与旗标", isOn: $transfer.exportOptions.includeScheduling)
-            Toggle("导出时包含媒体文件", isOn: $transfer.exportOptions.includeMedia)
-        } header: {
-            Text("多格式导图导入、Anki 互通与本地备份")
-        } footer: {
-            Text("支持 XMind、OPML、FreeMind、Markdown、AI 树状文本一键生成导图，并原生兼容 Anki 2.0 / 2.1 / 2.1.50+（zstd）全部 .apkg 规范。")
-        }
-
-        Section("资料库维护") {
-            Button("重新添加内置示例导图") { confirmSample = true }
-            #if os(macOS)
-            Button("在访达中显示本地数据库") {
-                if let dir = try? AppPaths.databaseDirectory() {
-                    NSWorkspace.shared.activateFileViewerSelecting([dir])
+        Form {
+            Section {
+                Button {
+                    app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
+                } label: {
+                    SettingsRowLabel(title: "导出全库本地备份 (.apkg)…", systemImage: "externaldrive.badge.timemachine")
                 }
+                .buttonStyle(.plain)
+                .disabled(app.library.documents.isEmpty)
+
+                Button {
+                    app.transfer.beginImport(into: nil)
+                } label: {
+                    SettingsRowLabel(title: "从备份或 Anki 牌组恢复 (.apkg)…", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    confirmSample = true
+                } label: {
+                    SettingsRowLabel(title: "重新添加内置示例导图", systemImage: "sparkles.rectangle.stack")
+                }
+                .buttonStyle(.plain)
+
+                #if os(macOS)
+                Button {
+                    if let dir = try? AppPaths.databaseDirectory() {
+                        NSWorkspace.shared.activateFileViewerSelecting([dir])
+                    }
+                } label: {
+                    SettingsRowLabel(title: "在访达中显示本地数据库目录", systemImage: "folder")
+                }
+                .buttonStyle(.plain)
+                #endif
+            } footer: {
+                Text("所有导图节点、闪卡与复习历史 100% 存储在设备本地 SQLite 数据库（Schema v\(MindAnkiCoreInfo.schemaVersion)）中。")
             }
-            #endif
         }
+        .formStyle(.grouped)
+        .navigationTitle("备份与维护")
+        #if os(iOS)
+        .modifier(SettingsSubpageChrome())
+        #endif
         .confirmationDialog("在「示例」文件夹中重新添加示例导图文档？", isPresented: $confirmSample, titleVisibility: .visible) {
             Button("添加") {
                 app.perform {
@@ -522,62 +404,205 @@ struct DataSettingsSection: View {
     }
 }
 
-// MARK: - 8. Keyboard Shortcuts Reference
+// MARK: - Keyboard Shortcuts Subpage
 
-struct ShortcutsGuideSection: View {
-    private let items: [(String, String)] = [
-        ("切换四个主页面", "⌘1 · ⌘2 · ⌘3 · ⌘4"),
-        ("新建思维导图", "⌘N"),
-        ("添加子主题 / 同级主题", "Tab / Return"),
-        ("节点一键制卡（含下属分支）", "⌘K"),
-        ("选中文字挖空", "⌘⇧C"),
-        ("节点备注编辑", "⇧Return"),
-        ("节点折叠 / 展开", "⌘."),
-        ("标记节点完成", "⌘Return"),
-        ("复习翻面 / 评为「一般」", "Space"),
-        ("复习选择「困难 / 一般 / 简单」", "1 / 2 / 3"),
-        ("复习中收藏 / 标为熟悉", "S / F"),
-        ("复习中展开导图脉络 / 编辑", "M / E"),
+private struct ShortcutsGuideSubpage: View {
+    private let items: [(String, String, String)] = [
+        ("切换四个主页面", "square.grid.2x2", "⌘1 · ⌘2 · ⌘3 · ⌘4"),
+        ("新建思维导图", "doc.badge.plus", "⌘N"),
+        ("添加子主题 / 同级主题", "arrow.turn.down.right", "Tab / Return"),
+        ("节点一键制卡（含下属分支）", "rectangle.stack.badge.plus", "⌘K"),
+        ("选中文字挖空", "rectangle.dashed", "⌘⇧C"),
+        ("节点内直接编辑备注", "note.text", "⇧Return"),
+        ("节点折叠 / 展开", "chevron.down.circle", "⌘."),
+        ("标记节点完成", "checkmark.circle", "⌘Return"),
+        ("复习翻面 / 评为「一般」", "space", "Space"),
+        ("复习选择「困难 / 一般 / 简单」", "1.circle", "1 / 2 / 3"),
+        ("复习中收藏 / 标为熟悉", "star", "S / F"),
+        ("复习中展开导图脉络 / 编辑", "point.3.connected.trianglepath.dotted", "M / E"),
     ]
 
     var body: some View {
-        Section("键盘快捷键（Mac / iPad 妙控键盘）") {
-            ForEach(items, id: \.0) { label, keys in
-                LabeledContent(label) {
-                    Text(keys)
-                        .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
+        Form {
+            Section("Mac 与 iPad 妙控键盘") {
+                ForEach(items, id: \.0) { label, icon, keys in
+                    LabeledContent {
+                        Text(keys)
+                            .font(.callout.monospaced())
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        SettingsRowLabel(title: label, systemImage: icon)
+                    }
                 }
             }
         }
+        .formStyle(.grouped)
+        .navigationTitle("键盘快捷键")
+        #if os(iOS)
+        .modifier(SettingsSubpageChrome())
+        #endif
     }
 }
 
-// MARK: - 9. About
+// MARK: - 3. App Info & Software Update Card (Bottom Reference Style)
 
-struct AboutSection: View {
+private struct AboutAndUpdateSection: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Section("关于") {
-            HStack(spacing: 12) {
+        @Bindable var updater = app.updater
+        Section {
+            HStack(alignment: .center, spacing: 14) {
                 Image(colorScheme == .dark ? "DockIconDark" : "DockIconLight")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Memtree")
-                        .font(.headline)
-                    Text("深浅色图标自动切换 · 在结构中理解，在脉络中记忆")
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Memtree")
+                            .font(.headline.weight(.bold))
+                        Text(updater.currentVersion)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("在结构中理解，在脉络中记忆。支持思维导图、大纲、FSRS-5 间隔重复与 Anki 牌组互通。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 2)
-            LabeledContent("本地存储架构", value: "SQLite · Schema v\(MindAnkiCoreInfo.schemaVersion)")
-            LabeledContent("间隔重复引擎", value: "FSRS-5")
-            Link("GitHub · Anymoice/Memtree", destination: URL(string: "https://github.com/Anymoice/Memtree")!)
+            .padding(.vertical, 4)
+
+            Toggle(isOn: $updater.automaticallyChecks) {
+                SettingsRowLabel(title: "自动检查更新", systemImage: "clock.arrow.circlepath")
+            }
+
+            updateActionRow(updater)
+
+            Link(destination: URL(string: "https://github.com/Anymoice/Memtree")!) {
+                HStack {
+                    SettingsRowLabel(title: "开源项目主页", systemImage: "chevron.left.forwardslash.chevron.right")
+                    Spacer()
+                    Text("Anymoice/Memtree")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(.plain)
+        } footer: {
+            Text("仅在检查更新或手动启用云同步时发起网络请求，绝不向第三方上传隐私数据。")
         }
+        .tint(Theme.monoToggleTint(colorScheme))
+    }
+
+    @ViewBuilder
+    private func updateActionRow(_ updater: UpdateChecker) -> some View {
+        switch updater.state {
+        case .idle, .upToDate, .failed:
+            Button {
+                Task { await updater.check() }
+            } label: {
+                HStack {
+                    SettingsRowLabel(title: "检查软件更新", systemImage: "arrow.down.circle")
+                    Spacer()
+                    statusText(updater)
+                }
+            }
+            .buttonStyle(.plain)
+        case .checking:
+            HStack {
+                SettingsRowLabel(title: "正在检查更新…", systemImage: "arrow.down.circle")
+                Spacer()
+                ProgressView().controlSize(.small)
+            }
+        case .available(let release):
+            availableView(release, updater: updater)
+        case .downloading(let fraction):
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsRowLabel(title: "正在下载新版本…", systemImage: "arrow.down.circle.fill")
+                ProgressView(value: fraction)
+                    .tint(.primary)
+            }
+        case .installing:
+            HStack {
+                SettingsRowLabel(title: "正在安装，即将自动重启…", systemImage: "gearshape.2")
+                Spacer()
+                ProgressView().controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusText(_ updater: UpdateChecker) -> some View {
+        switch updater.state {
+        case .upToDate:
+            Text("已是最新版本")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .failed(let message):
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .lineLimit(1)
+        default:
+            if let last = updater.lastCheck {
+                Text(last.formatted(.relative(presentation: .named)))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func availableView(_ release: ReleaseInfo, updater: UpdateChecker) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SettingsRowLabel(title: "发现新版本 \(release.version)", systemImage: "arrow.down.app")
+                Spacer()
+            }
+            if !release.notes.isEmpty {
+                ScrollView {
+                    Text(LocalizedStringKey(release.notes))
+                        .font(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(maxHeight: 150)
+            }
+            HStack(spacing: 10) {
+                #if os(macOS)
+                Button("下载并安装") { Task { await updater.installUpdate(release) } }
+                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 11, verticalPadding: 8, horizontalPadding: 14))
+                    .disabled(release.macArchiveURL == nil)
+                #else
+                Button("AltStore 更新") { openURL(UpdateChecker.altStoreAddSourceURL) }
+                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 11, verticalPadding: 8, horizontalPadding: 14))
+                if let ipa = release.iosPackageURL {
+                    Button("下载 IPA") { openURL(ipa) }
+                        .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 8, horizontalPadding: 13))
+                }
+                #endif
+                Button("发布说明") { openURL(release.pageURL) }
+                    .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 8, horizontalPadding: 13))
+                Spacer()
+                Button("跳过") { updater.skip(release) }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

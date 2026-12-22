@@ -43,6 +43,7 @@ struct NewAndImportMenu: View {
     @Environment(AppModel.self) private var app
     let folderID: RowID?
     @Binding var prompt: NamePrompt?
+    var inGlassCapsule = false
 
     var body: some View {
         Menu {
@@ -68,10 +69,15 @@ struct NewAndImportMenu: View {
                 Label("导入 Anki 牌组", systemImage: "square.and.arrow.down")
             }
         } label: {
-            Image(systemName: "plus.circle.fill")
-                .symbolRenderingMode(.hierarchical)
-                .font(.title3)
+            if inGlassCapsule {
+                GlassToolbarIcon(systemImage: "plus", weight: .medium, size: 17)
+            } else {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
         }
+        .tint(.primary)
     }
 }
 
@@ -299,8 +305,33 @@ struct LibraryDialogs: ViewModifier {
     }
 }
 
+enum LibrarySortOrder: String, CaseIterable, Identifiable {
+    case recent
+    case title
+    case due
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .recent: "按最近更新"
+        case .title: "按名称排序"
+        case .due: "按待复习数"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .recent: "clock"
+        case .title: "textformat.abc"
+        case .due: "flame"
+        }
+    }
+}
+
 /// Folder & document browser used as the root of the `文件` tab on iPhone and macOS.
-/// Clean Apple Files layout: redundant hero buttons removed, custom folder colour swatches included.
+/// Styled after native iOS 27 UI: monochrome top-right Liquid Glass `[ +   ⋯ ]` capsule,
+/// full-rounded `AppleCapsuleSearchBar`, circular Liquid Glass `<` back button, and custom folder colours.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -310,11 +341,36 @@ struct LibraryView: View {
     @State private var hits: [SearchHit] = []
     @State private var prompt: NamePrompt?
     @State private var deleteTarget: LibraryDeleteTarget?
+    @AppStorage("library.sortOrder") private var sortOrder: LibrarySortOrder = .recent
+
+    private var sortedDocuments: [Document] {
+        let docs = app.documents(in: folderID)
+        switch sortOrder {
+        case .recent:
+            return docs.sorted { $0.updatedAt > $1.updatedAt }
+        case .title:
+            return docs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .due:
+            return docs.sorted {
+                let d0 = app.library.counts[$0.id!]?.dueTotal ?? 0
+                let d1 = app.library.counts[$1.id!]?.dueTotal ?? 0
+                if d0 != d1 { return d0 > d1 }
+                return $0.updatedAt > $1.updatedAt
+            }
+        }
+    }
 
     var body: some View {
         List {
+            Section {
+                AppleCapsuleSearchBar(text: $query, prompt: "搜索文件节点或 #标签")
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                Section("搜索结果") {
+                Section("搜索结果（\(hits.count)）") {
                     if hits.isEmpty {
                         Text("没有匹配的节点").foregroundStyle(.secondary)
                     }
@@ -341,6 +397,7 @@ struct LibraryView: View {
                         } label: {
                             Label("返回上一级文件夹", systemImage: "chevron.backward")
                                 .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
                         }
                         .buttonStyle(.borderless)
                     }
@@ -348,7 +405,7 @@ struct LibraryView: View {
                 #endif
 
                 let folders = app.folders(in: folderID)
-                let docs = app.documents(in: folderID)
+                let docs = sortedDocuments
                 if !folders.isEmpty {
                     Section("文件夹") {
                         ForEach(folders) { folder in
@@ -386,20 +443,69 @@ struct LibraryView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
+        .navigationBarBackButtonHidden(folderID != nil)
         .toolbar(.visible, for: .navigationBar)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         #else
         .listStyle(.inset)
         #endif
         .navigationTitle(folderTitle ?? "文件")
-        .searchable(text: $query, prompt: "搜索文件节点或 #标签")
         .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                NewAndImportMenu(folderID: folderID, prompt: $prompt)
+            #if os(iOS)
+            if folderID != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    GlassCircleButton(systemImage: "chevron.left", size: 36) {
+                        dismiss()
+                    }
+                }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                GlassToolbarCapsule {
+                    NewAndImportMenu(folderID: folderID, prompt: $prompt, inGlassCapsule: true)
+                    moreActionsMenu(inGlassCapsule: true)
+                }
+            }
+            #else
+            ToolbarItemGroup(placement: .primaryAction) {
+                NewAndImportMenu(folderID: folderID, prompt: $prompt)
+                moreActionsMenu(inGlassCapsule: false)
+            }
+            #endif
         }
         .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
+    }
+
+    private func moreActionsMenu(inGlassCapsule: Bool) -> some View {
+        Menu {
+            Section("文件排序") {
+                ForEach(LibrarySortOrder.allCases) { order in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            sortOrder = order
+                        }
+                    } label: {
+                        Label(order.title, systemImage: sortOrder == order ? "checkmark" : order.systemImage)
+                    }
+                }
+            }
+            Divider()
+            Button {
+                app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
+            } label: {
+                Label("导出全库备份 (.apkg)…", systemImage: "externaldrive.badge.timemachine")
+            }
+            .disabled(app.library.documents.isEmpty)
+        } label: {
+            if inGlassCapsule {
+                GlassToolbarIcon(systemImage: "ellipsis.circle", weight: .regular, size: 17.5)
+            } else {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 15.5, weight: .medium))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .tint(.primary)
     }
 
     @ViewBuilder

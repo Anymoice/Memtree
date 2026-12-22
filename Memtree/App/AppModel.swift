@@ -45,6 +45,7 @@ final class AppModel {
     let preferences = AppPreferences()
     let updater = UpdateChecker()
     let cloud = CloudSyncController()
+    let baiduPan = BaiduPanSyncController()
     let transfer = TransferController()
 
     init() {
@@ -82,6 +83,7 @@ final class AppModel {
             try SampleLibrary.installIfNeeded(db)
             attach(db)
             cloud.start(database: db)
+            baiduPan.start(database: db)
             updater.checkAutomaticallyIfDue()
         } catch {
             launchState = .failed(String(describing: error))

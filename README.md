@@ -38,11 +38,10 @@
   `https://github.com/Anymoice/Memtree/releases/latest/download/altstore-source.json`，
   之后新版本会出现在 AltStore 的更新列表里；App 内「检查更新」也会提示新版本并跳转。
 
-### iCloud 同步
+### 云同步（iCloud 与百度网盘）
 
-同步引擎基于 `CKSyncEngine`（CloudKit 私有数据库，记录级增量同步、最后写入者优先、离线队列），
-文档、节点、卡片 FSRS 状态与复习记录都会同步。CloudKit 只对**付费 Apple Developer 账号签名**的构建开放，
-因此 Releases 中的免费安装包里该开关为灰色。拥有开发者账号时这样构建即可启用：
+- **百度网盘无后端双向同步（免费构建开箱可用）**：设置 →「百度网盘同步」，填入在 `pan.baidu.com/union` 创建的个人应用 `AppKey` 与网盘应用目录名，浏览器一键授权后即可通过 `SyncSnapshot`（最后写入者优先 + 删除墓碑）在 Mac、iPhone 与 iPad 间双向合并同步，凭证仅加密保存在本机钥匙串。
+- **iCloud 同步**：基于 `CKSyncEngine`（CloudKit 私有数据库，记录级增量同步、最后写入者优先、离线队列）。CloudKit 只对**付费 Apple Developer 账号签名**的构建开放，拥有开发者账号时这样构建即可启用：
 
 ```bash
 xcodegen

@@ -79,7 +79,7 @@ jobs:
           python3 scripts/altstore_source.py \
             --version "$VERSION" --build "$BUILD" --size "$IPA_SIZE" \
             --ipa-url "https://github.com/${{ github.repository }}/releases/download/$TAG/Memtree-$VERSION-iOS.ipa" \
-            --icon-url "https://raw.githubusercontent.com/${{ github.repository }}/main/Memtree/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png" \
+            --icon-url "https://raw.githubusercontent.com/${{ github.repository }}/main/Memtree/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-light-1024.png" \
             --notes-file docs/RELEASE_NOTES.md \
             > dist/altstore-source.json
 

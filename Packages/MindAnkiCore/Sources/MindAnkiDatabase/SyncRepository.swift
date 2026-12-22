@@ -187,6 +187,41 @@ public enum SyncError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+/// Deletion tombstone stored inside portable cloud sync snapshots (e.g. Baidu Netdisk).
+public struct SyncTombstone: Sendable, Hashable, Codable {
+    public var entity: SyncEntity
+    public var syncID: String
+    public var deletedAt: Date
+
+    public init(entity: SyncEntity, syncID: String, deletedAt: Date) {
+        self.entity = entity
+        self.syncID = syncID
+        self.deletedAt = deletedAt
+    }
+
+    public var recordID: SyncRecordID { SyncRecordID(entity: entity, syncID: syncID) }
+}
+
+/// Portable, conflict-merging database snapshot used by file-based cloud sync (Baidu Netdisk).
+public struct SyncSnapshot: Sendable, Hashable, Codable {
+    public var formatVersion: Int
+    public var exportedAt: Date
+    public var records: [SyncRecord]
+    public var tombstones: [SyncTombstone]
+
+    public init(
+        formatVersion: Int = 1,
+        exportedAt: Date = .now,
+        records: [SyncRecord],
+        tombstones: [SyncTombstone] = []
+    ) {
+        self.formatVersion = formatVersion
+        self.exportedAt = exportedAt
+        self.records = records
+        self.tombstones = tombstones
+    }
+}
+
 // MARK: - Repository
 
 public struct SyncRepository: Sendable {
@@ -253,6 +288,108 @@ public struct SyncRepository: Sendable {
                     SELECT ?, sync_id, 'upsert', ?, ? + id FROM \(entity.tableName) WHERE sync_id IS NOT NULL
                     """, arguments: [entity.rawValue, now, base])
             }
+        }
+    }
+
+    // MARK: Portable Cloud Snapshot (Baidu Netdisk / File Sync)
+
+    /// Exports every live row across all synced tables in parent-first dependency order,
+    /// together with local deletion tombstones, without mutating `sync_outbox`.
+    public func exportSnapshot(now: Date = .now) throws -> SyncSnapshot {
+        try database.reader.read { db in
+            try Self.exportSnapshot(db, now: now)
+        }
+    }
+
+    public static func exportSnapshot(_ db: Database, now: Date = .now) throws -> SyncSnapshot {
+        var all: [SyncRecord] = []
+        for entity in SyncEntity.dependencyOrdered {
+            let syncIDs = try String.fetchAll(
+                db,
+                sql: "SELECT sync_id FROM \(entity.tableName) WHERE sync_id IS NOT NULL ORDER BY id"
+            )
+            for sid in syncIDs {
+                if let rec = try record(db, for: entity, syncID: sid) {
+                    all.append(rec)
+                }
+            }
+        }
+        let delRows = try Row.fetchAll(
+            db,
+            sql: "SELECT entity, sync_id, changed_at FROM sync_outbox WHERE op = 'delete'"
+        )
+        let tombstones: [SyncTombstone] = delRows.compactMap { row in
+            guard let entity = SyncEntity(rawValue: row["entity"]) else { return nil }
+            return SyncTombstone(
+                entity: entity,
+                syncID: row["sync_id"],
+                deletedAt: Date(timeIntervalSince1970: row["changed_at"])
+            )
+        }
+        return SyncSnapshot(exportedAt: now, records: all, tombstones: tombstones)
+    }
+
+    /// Bidirectionally merges a remote `SyncSnapshot` into the local SQLite database using
+    /// Last-Writer-Wins timestamps and returns the unified `SyncSnapshot` ready for re-upload.
+    public func mergeSnapshot(_ remote: SyncSnapshot?, now: Date = .now) throws -> (snapshot: SyncSnapshot, applied: SyncApplyResult) {
+        try database.writer.write { db in
+            let localBefore = try Self.exportSnapshot(db, now: now)
+            var localDeleteMap: [SyncRecordID: Date] = [:]
+            for t in localBefore.tombstones {
+                localDeleteMap[t.recordID] = t.deletedAt
+            }
+            var localRecordClock: [SyncRecordID: Date] = [:]
+            for r in localBefore.records {
+                if let u = r.updatedAt ?? r["created_at"].dateValue ?? r["reviewed_at"].dateValue {
+                    localRecordClock[r.id] = u
+                }
+            }
+
+            var applyResult = SyncApplyResult()
+            var mergedTombstoneMap = localDeleteMap
+
+            if let remote {
+                for rt in remote.tombstones {
+                    if let prev = mergedTombstoneMap[rt.recordID] {
+                        if rt.deletedAt > prev { mergedTombstoneMap[rt.recordID] = rt.deletedAt }
+                    } else {
+                        mergedTombstoneMap[rt.recordID] = rt.deletedAt
+                    }
+                }
+
+                // Filter out remote records that were deleted more recently locally or remotely.
+                let survivingRemoteRecords = remote.records.filter { rec in
+                    guard let deletedAt = mergedTombstoneMap[rec.id] else { return true }
+                    let recClock = rec.updatedAt ?? rec["created_at"].dateValue ?? rec["reviewed_at"].dateValue ?? .distantPast
+                    return recClock > deletedAt
+                }
+
+                // Only apply remote deletions that outdate the local row's updated_at.
+                let effectiveDeletions: [(SyncEntity, String)] = remote.tombstones.compactMap { rt in
+                    if let localClock = localRecordClock[rt.recordID], localClock > rt.deletedAt {
+                        return nil
+                    }
+                    return (rt.entity, rt.syncID)
+                }
+
+                applyResult = try Self.apply(db, survivingRemoteRecords, deletions: effectiveDeletions)
+            }
+
+            let after = try Self.exportSnapshot(db, now: now)
+            let liveIDs = Set(after.records.map(\.id))
+            let retentionCutoff = now.addingTimeInterval(-90 * 86_400)
+            let finalTombstones: [SyncTombstone] = mergedTombstoneMap
+                .filter { !liveIDs.contains($0.key) && $0.value >= retentionCutoff }
+                .map { SyncTombstone(entity: $0.key.entity, syncID: $0.key.syncID, deletedAt: $0.value) }
+                .sorted {
+                    if $0.entity.dependencyOrder != $1.entity.dependencyOrder {
+                        return $0.entity.dependencyOrder < $1.entity.dependencyOrder
+                    }
+                    return $0.syncID < $1.syncID
+                }
+
+            let unified = SyncSnapshot(exportedAt: now, records: after.records, tombstones: finalTombstones)
+            return (unified, applyResult)
         }
     }
 

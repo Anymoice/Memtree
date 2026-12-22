@@ -13,6 +13,7 @@ struct CardsView: View {
     @State private var selection = Set<RowID>()
     @State private var confirmReset = false
     @State private var cramUpdatesSchedule = false
+    @State private var showCardSettings = false
 
     private struct ObservationKey: Equatable {
         var filter: BrowserFilter
@@ -21,6 +22,12 @@ struct CardsView: View {
 
     var body: some View {
         List {
+            Section {
+                AppleCapsuleSearchBar(text: $filter.text, prompt: "搜索卡片内容或 #标签")
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             todayHeroSection
             collectionsSection
             if filter.state == .flagged {
@@ -30,13 +37,16 @@ struct CardsView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 82) }
         #else
         .listStyle(.inset)
         #endif
         .navigationTitle("卡片")
-        .searchable(text: $filter.text, prompt: "搜索卡片内容或 #标签")
         .toolbar { toolbar }
+        .sheet(isPresented: $showCardSettings) {
+            CardsSettingsSheet()
+                .environment(app)
+        }
         .task(id: ObservationKey(filter: filter, library: app.library)) {
             await observe()
         }
@@ -126,12 +136,8 @@ struct CardsView: View {
                     app.startReview(.daily(documentID: filter.documentID))
                 } label: {
                     Label(t.dueTotal > 0 ? "开始今日复习" : "今日计划已完成", systemImage: t.dueTotal > 0 ? "play.fill" : "checkmark.circle.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 14, verticalPadding: 13, expandHorizontally: true))
                 .disabled(t.dueTotal == 0)
             }
             .padding(.vertical, 6)
@@ -218,10 +224,9 @@ struct CardsView: View {
             Toggle("专项学习计入排期", isOn: $cramUpdatesSchedule)
         } label: {
             Label("专项学习", systemImage: "bolt.circle")
-                .font(.subheadline.weight(.medium))
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 6, horizontalPadding: 12))
+        .tint(.primary)
     }
 
     // MARK: - Section 2: Smart Collections (全部 / 收藏 / 分类旗标 / 熟悉)
@@ -457,43 +462,77 @@ struct CardsView: View {
         .padding(.vertical, 24)
     }
 
-    // MARK: - Toolbar
+    // MARK: - Toolbar (Filter + Cards & Review Settings)
+
+    private var isFilterDefault: Bool {
+        filter.state == .all && filter.grade == nil && filter.documentID == nil && filter.flag == nil
+    }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Picker("按导图文档", selection: $filter.documentID) {
-                    Text("全部文档").tag(RowID?.none)
-                    ForEach(app.library.documents) { doc in
-                        Text(doc.title).tag(RowID?.some(doc.id!))
-                    }
+        #if os(iOS)
+        ToolbarItem(placement: .topBarTrailing) {
+            GlassToolbarCapsule {
+                filterMenu(inGlassCapsule: true)
+                Button {
+                    showCardSettings = true
+                } label: {
+                    GlassToolbarIcon(systemImage: "slider.horizontal.3", weight: .medium, size: 16.5)
                 }
-                Divider()
-                Picker("学习状态", selection: $filter.state) {
-                    Text("全部状态").tag(BrowserFilter.StateFilter.all)
-                    Text("今日已到期").tag(BrowserFilter.StateFilter.due)
-                    Text("新卡").tag(BrowserFilter.StateFilter.new)
-                    Text("学习中").tag(BrowserFilter.StateFilter.learning)
-                    Text("复习中").tag(BrowserFilter.StateFilter.review)
-                    Text("已熟悉（免复习）").tag(BrowserFilter.StateFilter.familiar)
-                    Text("已暂停").tag(BrowserFilter.StateFilter.suspended)
-                }
-                if filter.state != .all || filter.grade != nil || filter.documentID != nil || filter.flag != nil {
-                    Divider()
-                    Button("清除所有筛选") {
-                        filter = BrowserFilter(text: filter.text)
-                    }
-                }
-            } label: {
-                Label(
-                    "筛选",
-                    systemImage: (filter.state == .all && filter.grade == nil && filter.documentID == nil && filter.flag == nil)
-                        ? "line.3.horizontal.decrease.circle"
-                        : "line.3.horizontal.decrease.circle.fill"
-                )
+                .buttonStyle(.plain)
             }
         }
+        #else
+        ToolbarItemGroup(placement: .primaryAction) {
+            filterMenu(inGlassCapsule: false)
+            Button {
+                showCardSettings = true
+            } label: {
+                Label("卡片与复习设置", systemImage: "slider.horizontal.3")
+                    .foregroundStyle(.primary)
+            }
+            .tint(.primary)
+            .help("卡片与复习设置")
+        }
+        #endif
+    }
+
+    private func filterMenu(inGlassCapsule: Bool) -> some View {
+        Menu {
+            Picker("按导图文档", selection: $filter.documentID) {
+                Text("全部文档").tag(RowID?.none)
+                ForEach(app.library.documents) { doc in
+                    Text(doc.title).tag(RowID?.some(doc.id!))
+                }
+            }
+            Divider()
+            Picker("学习状态", selection: $filter.state) {
+                Text("全部状态").tag(BrowserFilter.StateFilter.all)
+                Text("今日已到期").tag(BrowserFilter.StateFilter.due)
+                Text("新卡").tag(BrowserFilter.StateFilter.new)
+                Text("学习中").tag(BrowserFilter.StateFilter.learning)
+                Text("复习中").tag(BrowserFilter.StateFilter.review)
+                Text("已熟悉（免复习）").tag(BrowserFilter.StateFilter.familiar)
+                Text("已暂停").tag(BrowserFilter.StateFilter.suspended)
+            }
+            if !isFilterDefault {
+                Divider()
+                Button("清除所有筛选") {
+                    filter = BrowserFilter(text: filter.text)
+                }
+            }
+        } label: {
+            let symbol = isFilterDefault
+                ? "line.3.horizontal.decrease.circle"
+                : "line.3.horizontal.decrease.circle.fill"
+            if inGlassCapsule {
+                GlassToolbarIcon(systemImage: symbol, weight: .medium, size: 17)
+            } else {
+                Label("筛选", systemImage: symbol)
+                    .foregroundStyle(.primary)
+            }
+        }
+        .tint(.primary)
     }
 }
 
@@ -701,5 +740,362 @@ private struct CardBrowserRowView: View {
                 Label("重置为新卡", systemImage: "arrow.counterclockwise")
             }
         }
+    }
+}
+
+// MARK: - Relocated Cards & Review Settings Sheet (Hosted Inside 卡片 Tab)
+
+struct CardsSettingsSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                CardsAndReviewSection()
+
+                Section("高阶与分类管理") {
+                    NavigationLink {
+                        Form {
+                            FlagNamesSection()
+                        }
+                        .formStyle(.grouped)
+                        .navigationTitle("分类旗标名称")
+                        #if os(iOS)
+                        .modifier(SettingsSubpageChrome())
+                        #endif
+                    } label: {
+                        SettingsRowLabel(title: "自定义分类旗标名称", systemImage: "flag")
+                    }
+
+                    NavigationLink {
+                        Form {
+                            FSRSAdvancedSection()
+                        }
+                        .formStyle(.grouped)
+                        .navigationTitle("FSRS-5 记忆算法")
+                        #if os(iOS)
+                        .modifier(SettingsSubpageChrome())
+                        #endif
+                    } label: {
+                        SettingsRowLabel(title: "FSRS-5 记忆算法参数", systemImage: "brain")
+                    }
+                }
+
+                Section("Anki 牌组互通") {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            app.transfer.beginImport(into: nil)
+                        }
+                    } label: {
+                        SettingsRowLabel(title: "导入 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        let ids = app.library.documents.compactMap(\.id)
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            app.transfer.beginExport(documentIDs: ids)
+                        }
+                    } label: {
+                        SettingsRowLabel(title: "导出卡片为 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(app.library.documents.isEmpty)
+                }
+            }
+            .formStyle(.grouped)
+            .tint(Theme.monoToggleTint(colorScheme))
+            .navigationTitle("卡片与复习设置")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 540, minHeight: 540)
+        #endif
+    }
+}
+
+struct CardsAndReviewSection: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        @Bindable var prefs = app.preferences
+        Section {
+            Stepper(value: $prefs.defaultDailyNewLimit, in: 0...200, step: 5) {
+                LabeledContent {
+                    Text("\(prefs.defaultDailyNewLimit) 张")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } label: {
+                    SettingsRowLabel(title: "每日新卡默认上限", systemImage: "plus.rectangle.on.rectangle")
+                }
+            }
+            if !app.library.documents.isEmpty {
+                Button {
+                    app.perform {
+                        try app.outline.setAllDailyNewLimits(prefs.defaultDailyNewLimit)
+                        app.info("已更新全部文档的每日新卡上限")
+                    }
+                } label: {
+                    SettingsRowLabel(
+                        title: "将 \(prefs.defaultDailyNewLimit) 张/天应用到全部现有文档",
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            Picker(selection: $prefs.hardTriggersRelearn) {
+                Text("短期重学巩固（推荐）").tag(true)
+                Text("仅缩短下次间隔").tag(false)
+            } label: {
+                SettingsRowLabel(title: "「困难」排期策略", systemImage: "tortoise")
+            }
+            Toggle(isOn: $prefs.showIntervalPreview) {
+                SettingsRowLabel(title: "评分按钮显示下次复习时间", systemImage: "clock")
+            }
+            #if os(iOS)
+            Toggle(isOn: $prefs.enableHaptics) {
+                SettingsRowLabel(title: "触觉震动反馈", systemImage: "iphone.radiowaves.left.and.right")
+            }
+            #endif
+        } header: {
+            Text("卡片与复习")
+        } footer: {
+            Text("复习界面提供「困难、一般、简单」三档选项；点击右上角「熟悉」可将已完全掌握的卡片移出后续复习排期。")
+        }
+        .tint(Theme.monoToggleTint(colorScheme))
+    }
+}
+
+struct FlagNamesSection: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            ForEach(CardFlag.palette, id: \.self) { flag in
+                HStack(spacing: 10) {
+                    Image(systemName: "flag.fill")
+                        .foregroundStyle(flag.color)
+                        .frame(width: 24)
+                    Text(flag.colorName)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .leading)
+                    TextField(
+                        flag.defaultName,
+                        text: Binding(
+                            get: { app.preferences.flagName(flag) },
+                            set: { app.preferences.setFlagName($0, for: flag) }
+                        )
+                    )
+                    .multilineTextAlignment(.trailing)
+                }
+            }
+            Button {
+                app.preferences.resetFlagNames()
+                app.info("已恢复默认旗标名称")
+            } label: {
+                SettingsRowLabel(title: "恢复默认分类名称", systemImage: "arrow.counterclockwise")
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("分类旗标名称")
+        } footer: {
+            Text("7 种颜色旗标与 Anki 旗标编号（1–7）完全互通，导出 .apkg 时保留旗标颜色。")
+        }
+    }
+}
+
+struct FSRSAdvancedSection: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var parameters = FSRSParameters.default
+    @State private var rolloverHour = 4
+    @State private var learningSteps = ""
+    @State private var relearningSteps = ""
+    @State private var loaded = false
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                LabeledContent {
+                    Text(parameters.desiredRetention.formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } label: {
+                    SettingsRowLabel(title: "目标记忆保持率", systemImage: "target")
+                }
+                Slider(value: $parameters.desiredRetention, in: 0.70...0.97, step: 0.01) {
+                    Text("目标记忆保持率")
+                }
+                .tint(.primary)
+                .labelsHidden()
+                Text("越高复习越频繁，推荐范围 85%–92%。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Stepper(value: $parameters.maximumInterval, in: 30...36_500, step: 30) {
+                LabeledContent {
+                    Text("\(parameters.maximumInterval) 天")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } label: {
+                    SettingsRowLabel(title: "最大复习间隔", systemImage: "calendar")
+                }
+            }
+            Toggle(isOn: $parameters.enableFuzz) {
+                SettingsRowLabel(title: "间隔随机扰动（Fuzz）", systemImage: "waveform.path")
+            }
+            Toggle(isOn: $parameters.enableShortTerm) {
+                SettingsRowLabel(title: "短期学习步进", systemImage: "timer")
+            }
+            if parameters.enableShortTerm {
+                LabeledContent {
+                    TextField("1m 10m", text: $learningSteps)
+                        .multilineTextAlignment(.trailing)
+                } label: {
+                    SettingsRowLabel(title: "学习步进", systemImage: "hourglass.bottomhalf.filled")
+                }
+                LabeledContent {
+                    TextField("10m", text: $relearningSteps)
+                        .multilineTextAlignment(.trailing)
+                } label: {
+                    SettingsRowLabel(title: "重学步进", systemImage: "gobackward.10")
+                }
+            }
+            Picker(selection: $rolloverHour) {
+                ForEach(0..<24, id: \.self) { h in Text("\(h):00").tag(h) }
+            } label: {
+                SettingsRowLabel(title: "新的一天开始于", systemImage: "sunrise")
+            }
+            HStack {
+                Button("恢复默认") {
+                    parameters = .default
+                    rolloverHour = 4
+                    syncStepFields()
+                }
+                .buttonStyle(MonochromeCapsuleButtonStyle(verticalPadding: 7, horizontalPadding: 14))
+                Spacer()
+                Button("保存算法设置") { apply() }
+                    .buttonStyle(MonochromePrimaryButtonStyle(cornerRadius: 12, verticalPadding: 8, horizontalPadding: 16))
+                    .disabled(!isDirty)
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("FSRS-5 记忆算法参数")
+        } footer: {
+            Text("使用 FSRS-5 标准参数权重；调整后仅对后续复习生效。")
+        }
+        .tint(Theme.monoToggleTint(colorScheme))
+        .task {
+            guard !loaded, app.database != nil else { return }
+            parameters = app.settings.fsrsParameters()
+            rolloverHour = app.settings.rolloverHour()
+            syncStepFields()
+            loaded = true
+        }
+    }
+
+    private var stored: (FSRSParameters, Int) {
+        guard app.database != nil else { return (.default, 4) }
+        return (app.settings.fsrsParameters(), app.settings.rolloverHour())
+    }
+
+    private var edited: FSRSParameters {
+        var p = parameters
+        if let steps = StepFormatter.parse(learningSteps) { p.learningSteps = steps }
+        if let steps = StepFormatter.parse(relearningSteps) { p.relearningSteps = steps }
+        p.desiredRetention = (p.desiredRetention * 100).rounded() / 100
+        return p
+    }
+
+    private var isDirty: Bool { stored.0 != edited || stored.1 != rolloverHour }
+
+    private func syncStepFields() {
+        learningSteps = StepFormatter.format(parameters.learningSteps)
+        relearningSteps = StepFormatter.format(parameters.relearningSteps)
+    }
+
+    private func apply() {
+        let p = edited
+        app.perform {
+            let validated = try FSRSParameters(
+                weights: p.weights, desiredRetention: p.desiredRetention, maximumInterval: p.maximumInterval,
+                enableFuzz: p.enableFuzz, enableShortTerm: p.enableShortTerm,
+                learningSteps: p.learningSteps, relearningSteps: p.relearningSteps
+            )
+            try app.settings.set(validated, for: .fsrsParameters)
+            try app.settings.set(rolloverHour, for: .rolloverHour)
+            parameters = validated
+            syncStepFields()
+            app.reloadSettings()
+            app.info("FSRS 算法设置已保存")
+        }
+    }
+}
+
+/// `"1m 10m 1h 1d"` ⇄ `[60, 600, 3600, 86400]`.
+enum StepFormatter {
+    static func parse(_ text: String) -> [TimeInterval]? {
+        let tokens = text.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "，" })
+        if tokens.isEmpty { return [] }
+        var result: [TimeInterval] = []
+        for token in tokens {
+            var t = token.lowercased()
+            let unit: TimeInterval
+            switch t.last {
+            case "s": unit = 1; t.removeLast()
+            case "m": unit = 60; t.removeLast()
+            case "h": unit = 3600; t.removeLast()
+            case "d": unit = 86_400; t.removeLast()
+            default: unit = 60
+            }
+            guard let value = Double(t), value > 0 else { return nil }
+            result.append(value * unit)
+        }
+        return result
+    }
+
+    static func format(_ steps: [TimeInterval]) -> String {
+        steps.map { s in
+            if s >= 86_400, s.truncatingRemainder(dividingBy: 86_400) == 0 { return "\(Int(s / 86_400))d" }
+            if s >= 3600, s.truncatingRemainder(dividingBy: 3600) == 0 { return "\(Int(s / 3600))h" }
+            if s >= 60, s.truncatingRemainder(dividingBy: 60) == 0 { return "\(Int(s / 60))m" }
+            return "\(Int(s))s"
+        }.joined(separator: " ")
+    }
+}
+
+/// Applies the iOS 27 circular Liquid Glass `<` back button to pushed Settings subpages (`photo-1.png` style).
+struct SettingsSubpageChrome: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    GlassCircleButton(systemImage: "chevron.left", size: 36) {
+                        dismiss()
+                    }
+                }
+            }
+        #else
+        content
+        #endif
     }
 }
