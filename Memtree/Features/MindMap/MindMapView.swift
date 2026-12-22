@@ -2880,43 +2880,7 @@ struct MindMapView: View {
                             onSelectGroup: { editingGroup = $0 },
                             onDrop: (isMarqueeActive || arrowSourceID != nil) ? nil : { store.reparent($0, under: $1) },
                             contextMenu: { id in
-                                AnyView(
-                                    Group {
-                                        NodeContextMenu(store: store, nodeID: id)
-                                        Divider()
-                                        Button {
-                                            beginInlineNoteEditing(id)
-                                        } label: {
-                                            Label("在此节点内编辑备注", systemImage: "note.text")
-                                        }
-                                        Button {
-                                            imageTargetNodeID = id
-                                            isPickingImage = true
-                                        } label: {
-                                            Label("向此节点插入图片…", systemImage: "photo.badge.plus")
-                                        }
-                                        Button {
-                                            startArrowLink(from: id)
-                                        } label: {
-                                            Label("从此节点引出箭头引用…", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-                                        }
-                                        Button {
-                                            createBranchGroup(for: id)
-                                        } label: {
-                                            Label("为此分支添加外框描述…", systemImage: "rectangle.dashed")
-                                        }
-                                        Button {
-                                            createSummaryBrace(for: id)
-                                        } label: {
-                                            Label("为此分支添加概要描述…", systemImage: "curlybraces")
-                                        }
-                                        Button {
-                                            enableExplicitBoxSelect()
-                                        } label: {
-                                            Label("开启拖拽框选多节点…", systemImage: "selection.pin.in.out")
-                                        }
-                                    }
-                                )
+                                makeNodeContextMenu(for: id)
                             }
                         )
 
@@ -3012,123 +2976,22 @@ struct MindMapView: View {
                 )
                 #endif
                 .overlay(alignment: .top) {
-                    if store.isSearchingMap || store.isRecallMode || arrowSourceID != nil || isBoxSelecting {
-                        NativeGlassContainer(spacing: 8) {
-                            VStack(spacing: 8) {
-                                if store.isSearchingMap {
-                                    mapSearchOverlay(matches: searchMatchesList, isDarkCanvas: isDarkCanvas)
-                                }
-                                if store.isRecallMode {
-                                    recallModeBanner(isDarkCanvas: isDarkCanvas)
-                                }
-                                if arrowSourceID != nil || isBoxSelecting {
-                                    activeModeBanner(isDarkCanvas: isDarkCanvas)
-                                }
-                            }
-                        }
-                        .padding(.top, 12)
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
+                    topModeBannerOverlay(searchMatchesList: searchMatchesList, isDarkCanvas: isDarkCanvas)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    VStack(alignment: .trailing, spacing: 8) {
-                        if store.showMinimap {
-                            MindMapMinimapView(
-                                layout: layout,
-                                naturalSize: natural,
-                                margin: m,
-                                visibleRect: visibleUnscaled,
-                                palette: store.mapTheme.palette,
-                                selected: selected
-                            ) { canvasPoint in
-                                jumpFromMinimap(to: canvasPoint, in: layout, proxy: proxy)
-                            }
-                            .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
-                        }
-
-                        NativeGlassContainer(spacing: 6) {
-                            floatingZoomPill(
-                                viewportSize: geo.size,
-                                naturalSize: natural,
-                                isDarkCanvas: isDarkCanvas,
-                                proxy: proxy
-                            )
-                        }
-                    }
-                    .padding(.trailing, 14)
-                    .padding(.bottom, showEditingBar ? 112 : 18)
-                    .animation(.snappy(duration: 0.2), value: showEditingBar)
+                    bottomTrailingControlOverlay(
+                        layout: layout,
+                        naturalSize: natural,
+                        margin: m,
+                        visibleUnscaled: visibleUnscaled,
+                        viewportSize: geo.size,
+                        isDarkCanvas: isDarkCanvas,
+                        showEditingBar: showEditingBar,
+                        proxy: proxy
+                    )
                 }
                 .overlay(alignment: .bottom) {
-                    if store.heatmap || showEditingBar {
-                        NativeGlassContainer(spacing: 8) {
-                            VStack(spacing: 8) {
-                                if store.heatmap {
-                                    legend(isDarkCanvas: isDarkCanvas)
-                                }
-                                if showEditingBar {
-                                    MindMapBottomBar(
-                                        store: store,
-                                        selected: selected,
-                                        multiSelected: Array(multiSelected).sorted(),
-                                        isEditingTitleInline: selected != nil && editing == selected,
-                                        isEditingNoteInline: selected != nil && noteEditing == selected,
-                                        isLinkingArrow: arrowSourceID != nil,
-                                        isBoxSelecting: isBoxSelecting,
-                                        onToggleInlineTitle: toggleInlineTitleEditing,
-                                        onToggleInlineNote: toggleInlineNoteEditing,
-                                        onStartArrowLink: { id in
-                                            startArrowLink(from: id)
-                                        },
-                                        onCancelModes: {
-                                            cancelTransientModes(clearMultiSelect: true)
-                                        },
-                                        onToggleBoxSelect: {
-                                            if isBoxSelecting {
-                                                isBoxSelecting = false
-                                                marqueeStart = nil
-                                                marqueeCurrent = nil
-                                            } else {
-                                                enableExplicitBoxSelect()
-                                            }
-                                        },
-                                        onGroupCurrentBranch: createBranchGroup,
-                                        onCreateSummaryBrace: createSummaryBrace,
-                                        onGroupSelectedNodes: { ids, kind in
-                                            createGroupForSelectedNodes(ids, kind: kind)
-                                        },
-                                        onBatchMakeCardsForSelected: { ids in
-                                            store.batchMakeCards(nodeIDs: ids)
-                                        },
-                                        onDeleteSelectedNodes: { ids in
-                                            editing = nil
-                                            noteEditing = nil
-                                            store.deleteMany(ids)
-                                            multiSelected.removeAll()
-                                            selected = nil
-                                            store.focusedNodeID = nil
-                                        },
-                                        onPickImage: { id in
-                                            imageTargetNodeID = id
-                                            isPickingImage = true
-                                        },
-                                        onDelete: { id in
-                                            let parent = store.tree.parent(of: id)
-                                            editing = nil
-                                            noteEditing = nil
-                                            multiSelected.removeAll()
-                                            store.delete(id)
-                                            selected = parent
-                                            store.focusedNodeID = parent
-                                        }
-                                    )
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                                }
-                            }
-                        }
-                        .animation(.snappy(duration: 0.2), value: showEditingBar)
-                    }
+                    bottomDockOverlay(isDarkCanvas: isDarkCanvas, showEditingBar: showEditingBar)
                 }
                 .onChange(of: currentLayoutKey, initial: true) { _, newKey in
                     memoKey = newKey
@@ -3839,6 +3702,179 @@ struct MindMapView: View {
 
     // MARK: Floating Overlays (Search Bar, Recall Banner, Mode Banner & Zoom/Marquee Pill)
 
+    private func makeNodeContextMenu(for id: RowID) -> AnyView {
+        AnyView(
+            Group {
+                NodeContextMenu(store: store, nodeID: id)
+                Divider()
+                Button {
+                    beginInlineNoteEditing(id)
+                } label: {
+                    Label("在此节点内编辑备注", systemImage: "note.text")
+                }
+                Button {
+                    imageTargetNodeID = id
+                    isPickingImage = true
+                } label: {
+                    Label("向此节点插入图片…", systemImage: "photo.badge.plus")
+                }
+                Button {
+                    startArrowLink(from: id)
+                } label: {
+                    Label("从此节点引出箭头引用…", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                }
+                Button {
+                    createBranchGroup(for: id)
+                } label: {
+                    Label("为此分支添加外框描述…", systemImage: "rectangle.dashed")
+                }
+                Button {
+                    createSummaryBrace(for: id)
+                } label: {
+                    Label("为此分支添加概要描述…", systemImage: "curlybraces")
+                }
+                Button {
+                    enableExplicitBoxSelect()
+                } label: {
+                    Label("开启拖拽框选多节点…", systemImage: "selection.pin.in.out")
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func topModeBannerOverlay(searchMatchesList: [RowID], isDarkCanvas: Bool) -> some View {
+        if store.isSearchingMap || store.isRecallMode || arrowSourceID != nil || isBoxSelecting {
+            NativeGlassContainer(spacing: 8) {
+                VStack(spacing: 8) {
+                    if store.isSearchingMap {
+                        mapSearchOverlay(matches: searchMatchesList, isDarkCanvas: isDarkCanvas)
+                    }
+                    if store.isRecallMode {
+                        recallModeBanner(isDarkCanvas: isDarkCanvas)
+                    }
+                    if arrowSourceID != nil || isBoxSelecting {
+                        activeModeBanner(isDarkCanvas: isDarkCanvas)
+                    }
+                }
+            }
+            .padding(.top, 12)
+            .padding(.horizontal, 16)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    private func bottomTrailingControlOverlay(
+        layout: MindMapLayout.Result,
+        naturalSize: CGSize,
+        margin: CGPoint,
+        visibleUnscaled: CGRect,
+        viewportSize: CGSize,
+        isDarkCanvas: Bool,
+        showEditingBar: Bool,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if store.showMinimap {
+                MindMapMinimapView(
+                    layout: layout,
+                    naturalSize: naturalSize,
+                    margin: margin,
+                    visibleRect: visibleUnscaled,
+                    palette: store.mapTheme.palette,
+                    selected: selected
+                ) { canvasPoint in
+                    jumpFromMinimap(to: canvasPoint, in: layout, proxy: proxy)
+                }
+                .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
+            }
+
+            NativeGlassContainer(spacing: 6) {
+                floatingZoomPill(
+                    viewportSize: viewportSize,
+                    naturalSize: naturalSize,
+                    isDarkCanvas: isDarkCanvas,
+                    proxy: proxy
+                )
+            }
+        }
+        .padding(.trailing, 14)
+        .padding(.bottom, showEditingBar ? 112 : 18)
+        .animation(.snappy(duration: 0.2), value: showEditingBar)
+    }
+
+    @ViewBuilder
+    private func bottomDockOverlay(isDarkCanvas: Bool, showEditingBar: Bool) -> some View {
+        if store.heatmap || showEditingBar {
+            NativeGlassContainer(spacing: 8) {
+                VStack(spacing: 8) {
+                    if store.heatmap {
+                        legend(isDarkCanvas: isDarkCanvas)
+                    }
+                    if showEditingBar {
+                        MindMapBottomBar(
+                            store: store,
+                            selected: selected,
+                            multiSelected: Array(multiSelected).sorted(),
+                            isEditingTitleInline: selected != nil && editing == selected,
+                            isEditingNoteInline: selected != nil && noteEditing == selected,
+                            isLinkingArrow: arrowSourceID != nil,
+                            isBoxSelecting: isBoxSelecting,
+                            onToggleInlineTitle: toggleInlineTitleEditing,
+                            onToggleInlineNote: toggleInlineNoteEditing,
+                            onStartArrowLink: { id in
+                                startArrowLink(from: id)
+                            },
+                            onCancelModes: {
+                                cancelTransientModes(clearMultiSelect: true)
+                            },
+                            onToggleBoxSelect: {
+                                if isBoxSelecting {
+                                    isBoxSelecting = false
+                                    marqueeStart = nil
+                                    marqueeCurrent = nil
+                                } else {
+                                    enableExplicitBoxSelect()
+                                }
+                            },
+                            onGroupCurrentBranch: createBranchGroup,
+                            onCreateSummaryBrace: createSummaryBrace,
+                            onGroupSelectedNodes: { ids, kind in
+                                createGroupForSelectedNodes(ids, kind: kind)
+                            },
+                            onBatchMakeCardsForSelected: { ids in
+                                store.batchMakeCards(nodeIDs: ids)
+                            },
+                            onDeleteSelectedNodes: { ids in
+                                editing = nil
+                                noteEditing = nil
+                                store.deleteMany(ids)
+                                multiSelected.removeAll()
+                                selected = nil
+                                store.focusedNodeID = nil
+                            },
+                            onPickImage: { id in
+                                imageTargetNodeID = id
+                                isPickingImage = true
+                            },
+                            onDelete: { id in
+                                let parent = store.tree.parent(of: id)
+                                editing = nil
+                                noteEditing = nil
+                                multiSelected.removeAll()
+                                store.delete(id)
+                                selected = parent
+                                store.focusedNodeID = parent
+                            }
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: showEditingBar)
+        }
+    }
+
     private func mapSearchOverlay(matches: [RowID], isDarkCanvas: Bool) -> some View {
         let count = matches.count
         let currentIndex = count == 0 ? 0 : min(store.mapSearchIndex + 1, count)
@@ -4146,7 +4182,7 @@ struct MindMapView: View {
 
     private func fitToViewport(
         viewportSize: CGSize,
-        layoutBounds: CGSize,
+        layoutBounds: CGRect,
         naturalSize: CGSize,
         proxy: ScrollViewProxy
     ) {
