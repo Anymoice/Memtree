@@ -59,8 +59,17 @@ final class DocumentStore {
     private(set) var mastery: [RowID: MasteryLevel] = [:]
     private(set) var isLoaded = false
 
-    var hoisted: RowID?
+    private(set) var visibleRows: [OutlineTree.Row] = []
+
+    var hoisted: RowID? {
+        didSet {
+            if hoisted != oldValue {
+                visibleRows = tree.visibleRows(hoisted: hoisted)
+            }
+        }
+    }
     var viewMode: DocumentViewMode = DocumentViewMode.preferredDefault
+    var mapZoomScale: CGFloat = 1.0
     var heatmap = false
     /// Bird's-eye corner minimap overlay in Mind Map view.
     var showMinimap = false
@@ -165,12 +174,21 @@ final class DocumentStore {
     private func apply(_ snap: Snapshot) {
         document = snap.document
         let newTree = OutlineTree(nodes: snap.nodes)
-        if newTree != tree { tree = newTree }
+        var treeChanged = false
+        if newTree != tree {
+            tree = newTree
+            treeChanged = true
+        }
         let grouped = Dictionary(grouping: snap.cards, by: \.nodeID)
         if grouped != cardsByNode { cardsByNode = grouped }
         let m = ReviewRepository.mastery(cards: snap.cards, now: .now, studyDay: app.studyDay)
         if m != mastery { mastery = m }
-        if let h = hoisted, tree[h] == nil { hoisted = nil }
+        if let h = hoisted, tree[h] == nil {
+            hoisted = nil
+        } else if treeChanged || !isLoaded {
+            let rows = tree.visibleRows(hoisted: hoisted)
+            if rows != visibleRows { visibleRows = rows }
+        }
         isLoaded = true
     }
 
@@ -311,8 +329,6 @@ final class DocumentStore {
 
     var title: String { document?.title ?? "" }
 
-    var visibleRows: [OutlineTree.Row] { tree.visibleRows(hoisted: hoisted) }
-
     var breadcrumb: [(id: RowID, title: String)] {
         guard let h = hoisted else { return [] }
         return (tree.ancestors(of: h) + [h]).compactMap { id in
@@ -378,11 +394,15 @@ final class DocumentStore {
         }
     }
 
-    func rename(_ title: String, isPaste: Bool = false, hadIME: Bool = false) {
+    func rename(_ title: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
         let old = self.title
         guard old != title else { return }
         recordUndoCheckpoint(coalesceTypingFor: -1)
-        app.recordTypedDelta(from: old, to: title, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
+        if let precountedTypedChars {
+            app.recordTypedCount(precountedTypedChars, documentID: documentID)
+        } else {
+            app.recordTypedDelta(from: old, to: title, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
+        }
         app.perform { try repo.renameDocument(documentID, to: title) }
     }
 

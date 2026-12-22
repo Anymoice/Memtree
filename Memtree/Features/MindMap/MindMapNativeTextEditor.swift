@@ -70,6 +70,7 @@ struct MindMapNativeTextEditor {
 final class MindMapInlineNSTextView: NSTextView {
     var placeholderString: String = ""
     var isPasting = false
+    var selectsAllOnDoubleClick = true
     var onWindowAttached: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
@@ -79,6 +80,16 @@ final class MindMapInlineNSTextView: NSTextView {
         if window != nil {
             onWindowAttached?()
         }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if selectsAllOnDoubleClick, event.clickCount >= 2, !hasMarkedText() {
+            window?.makeFirstResponder(self)
+            let fullLen = (string as NSString).length
+            setSelectedRange(NSRange(location: 0, length: fullLen))
+            return
+        }
+        super.mouseDown(with: event)
     }
 
     override func paste(_ sender: Any?) {
@@ -262,9 +273,10 @@ extension MindMapNativeTextEditor.Coordinator: NSTextViewDelegate {
 
 // MARK: - iOS / iPadOS (UITextView)
 
-final class MindMapInlineUITextView: UITextView {
+final class MindMapInlineUITextView: UITextView, UIGestureRecognizerDelegate {
     let placeholderLabel = UILabel()
     var isPasting = false
+    var selectsAllOnDoubleTap = true
     var onWindowAttached: (() -> Void)?
     var onAccessoryDone: (() -> Void)?
     var onAccessorySwitchNote: (() -> Void)?
@@ -278,9 +290,31 @@ final class MindMapInlineUITextView: UITextView {
             placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: 2),
         ])
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTapSelectAll))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = self
+        addGestureRecognizer(doubleTap)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    @objc private func handleDoubleTapSelectAll() {
+        guard selectsAllOnDoubleTap, markedTextRange == nil else { return }
+        let applyFullSelection = { [weak self] in
+            guard let self, self.markedTextRange == nil else { return }
+            let fullLen = ((self.text ?? "") as NSString).length
+            self.selectedRange = NSRange(location: 0, length: fullLen)
+        }
+        applyFullSelection()
+        DispatchQueue.main.async(execute: applyFullSelection)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

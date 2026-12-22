@@ -36,6 +36,7 @@ struct DocumentView: View {
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var showAppearanceInspector = false
+    @State private var hasVisitedOutline = false
 
     private enum TextExportKind {
         case markdown
@@ -80,7 +81,12 @@ struct DocumentView: View {
         Binding(
             get: { effectiveMode },
             set: { newMode in
-                withAnimation(.spring(duration: 0.24)) {
+                if newMode == .outline {
+                    hasVisitedOutline = true
+                }
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) {
                     store.viewMode = newMode
                 }
             }
@@ -144,6 +150,11 @@ struct DocumentView: View {
         ) { result in
             if case .failure(let error) = result { store.reportError(error) }
         }
+        .onChange(of: effectiveMode, initial: true) { _, mode in
+            if mode == .outline {
+                hasVisitedOutline = true
+            }
+        }
         .task(id: app.pendingReveal?.nodeID) {
             guard let reveal = app.pendingReveal, reveal.documentID == store.documentID else { return }
             for _ in 0..<20 where !store.isLoaded { try? await Task.sleep(for: .milliseconds(50)) }
@@ -156,23 +167,30 @@ struct DocumentView: View {
         store.document?.isCardDeck == true
     }
 
-    // MARK: - Main Workspace Content
+    // MARK: - Main Workspace Content (Warm Dual-Layer Mode Switching)
 
     @ViewBuilder
     private var workspaceContent: some View {
         if isCardDeck {
             ImportedDeckDetailView(store: store)
-        } else {
-            switch effectiveMode {
-            case .mindMap:
-                MindMapView(store: store)
-            case .outline:
+        } else if effectiveMode == .split {
+            HSplitViewCompat {
                 OutlinerView(store: store)
-            case .split:
-                HSplitViewCompat {
+            } trailing: {
+                MindMapView(store: store)
+            }
+        } else {
+            ZStack {
+                MindMapView(store: store)
+                    .opacity(effectiveMode == .mindMap ? 1 : 0)
+                    .allowsHitTesting(effectiveMode == .mindMap)
+                    .accessibilityHidden(effectiveMode != .mindMap)
+
+                if effectiveMode == .outline || hasVisitedOutline {
                     OutlinerView(store: store)
-                } trailing: {
-                    MindMapView(store: store)
+                        .opacity(effectiveMode == .outline ? 1 : 0)
+                        .allowsHitTesting(effectiveMode == .outline)
+                        .accessibilityHidden(effectiveMode != .outline)
                 }
             }
         }

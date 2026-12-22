@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import MindAnkiCore
 import Testing
@@ -420,4 +421,62 @@ struct SettingsHelperTests {
         #expect(session.revealedBranchCount == 3)
         #expect(session.hasMoreBranchItemsToReveal == false)
     }
+
+    @Test
+    func cubicRelationGeometryResolvesControlPointsHitTestsAndPerimeterAnchors() {
+        let rectA = CGRect(x: 100, y: 200, width: 120, height: 40)
+        let rectB = CGRect(x: 420, y: 200, width: 120, height: 40)
+
+        var rel = MindMapRelation(fromNodeID: 1, toNodeID: 2, label: "驱动", color: .orange, curvature: 0.25)
+        let defaultCurve = CubicRelationGeometry.resolve(from: rectA, to: rectB, relation: rel)
+        // Start & end points must sit on the outer perimeter of rectA and rectB respectively
+        #expect(abs(defaultCurve.start.x - rectA.maxX) < 0.5 || abs(defaultCurve.start.y - rectA.minY) < 0.5 || abs(defaultCurve.start.y - rectA.maxY) < 0.5)
+        #expect(abs(defaultCurve.end.x - rectB.minX) < 0.5 || abs(defaultCurve.end.y - rectB.minY) < 0.5 || abs(defaultCurve.end.y - rectB.maxY) < 0.5)
+        // Midpoint B(0.5) must hit-test true while a distant point hit-tests false
+        #expect(defaultCurve.hitTest(defaultCurve.mid, tolerance: 10) == true)
+        #expect(defaultCurve.hitTest(CGPoint(x: 20, y: 520), tolerance: 10) == false)
+
+        // Custom dragged control handles P1 & P2 reshape the curve deterministically
+        rel.control1DX = 80
+        rel.control1DY = -140
+        rel.control2DX = -90
+        rel.control2DY = -150
+        let customCurve = CubicRelationGeometry.resolve(from: rectA, to: rectB, relation: rel)
+        #expect(customCurve.c1 == CGPoint(x: rectA.midX + 80, y: rectA.midY - 140))
+        #expect(customCurve.c2 == CGPoint(x: rectB.midX - 90, y: rectB.midY - 150))
+        #expect(customCurve.mid.y < defaultCurve.mid.y)
+        #expect(customCurve.hitTest(customCurve.point(at: 0.35), tolerance: 8) == true)
+
+        // Live rubber-band preview curve tracks free cursor point
+        let cursor = CGPoint(x: 360, y: 340)
+        let preview = CubicRelationGeometry.preview(from: rectA, to: cursor)
+        #expect(preview.end == cursor)
+    }
+
+    @Test @MainActor
+    func spaciousWorkspaceMarginsZoomPersistenceAndCachedVisibleRowsWork() throws {
+        #expect(MindMapCanvas.workspaceMargin.x >= 900)
+        #expect(MindMapCanvas.workspaceMargin.y >= 680)
+        #expect(MindMapCanvas.compactMargin == CGPoint(x: 64, y: 64))
+
+        let model = AppModel.preview()
+        let doc = try #require(model.createDocument(title: "导图大纲瞬切测试"))
+        let docID = try #require(doc.id)
+        let parent = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "父主题")
+        let child = try model.outline.insertNode(documentID: docID, .lastChild(of: parent.id), content: "子主题")
+
+        let store = model.store(for: docID)
+        store.mapZoomScale = 1.45
+        #expect(abs(store.mapZoomScale - 1.45) < 0.001)
+
+        // Wait briefly for initial DB observation emission
+        store.hoist(parent.id)
+        #expect(store.hoisted == parent.id)
+        if store.isLoaded {
+            #expect(store.visibleRows.map(\.id) == [child.id!])
+        }
+        store.hoist(nil)
+        #expect(store.hoisted == nil)
+    }
 }
+

@@ -216,15 +216,21 @@ public enum MapTheme: String, Codable, Sendable, CaseIterable, Hashable {
     case underline, capsule, ocean, mint, mist, meadow, lemon, lavender, sakura, amber, ink, dusk
 }
 
-/// Cross-branch curved arrow reference between any two nodes (XMind Relationship).
+/// Cross-branch cubic Bézier arrow reference between any two nodes with draggable control points & text description.
 public struct MindMapRelation: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var fromNodeID: RowID
     public var toNodeID: RowID
     public var label: String
     public var color: NodeColor
-    /// Perpendicular arc factor (default `0.26`).
+    /// Default perpendicular arc factor when custom 2D control offsets are unset (`0.26`).
     public var curvature: Double
+    /// Optional 2D cubic Bézier control point 1 offset relative to the source node centre.
+    public var control1DX: Double?
+    public var control1DY: Double?
+    /// Optional 2D cubic Bézier control point 2 offset relative to the target node centre.
+    public var control2DX: Double?
+    public var control2DY: Double?
 
     public init(
         id: String = UUID().uuidString,
@@ -232,7 +238,11 @@ public struct MindMapRelation: Codable, Sendable, Hashable, Identifiable {
         toNodeID: RowID,
         label: String = "",
         color: NodeColor = .orange,
-        curvature: Double = 0.26
+        curvature: Double = 0.26,
+        control1DX: Double? = nil,
+        control1DY: Double? = nil,
+        control2DX: Double? = nil,
+        control2DY: Double? = nil
     ) {
         self.id = id
         self.fromNodeID = fromNodeID
@@ -240,6 +250,29 @@ public struct MindMapRelation: Codable, Sendable, Hashable, Identifiable {
         self.label = label
         self.color = color
         self.curvature = curvature
+        self.control1DX = control1DX
+        self.control1DY = control1DY
+        self.control2DX = control2DX
+        self.control2DY = control2DY
+    }
+
+    public var hasCustomControl1: Bool {
+        control1DX != nil && control1DY != nil
+    }
+
+    public var hasCustomControl2: Bool {
+        control2DX != nil && control2DY != nil
+    }
+
+    public var hasCustomControlPoints: Bool {
+        hasCustomControl1 || hasCustomControl2
+    }
+
+    public mutating func resetControlPoints() {
+        control1DX = nil
+        control1DY = nil
+        control2DX = nil
+        control2DY = nil
     }
 }
 

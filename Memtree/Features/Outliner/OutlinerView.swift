@@ -132,6 +132,10 @@ struct OutlineRowView: View {
     private var node: OutlineNode? { store.tree[id] }
     private let indentWidth: CGFloat = 22
 
+    private var isRowActive: Bool {
+        store.focusedNodeID == id || store.focusRequest?.nodeID == id
+    }
+
     var body: some View {
         if let node {
             HStack(alignment: .top, spacing: 0) {
@@ -155,19 +159,28 @@ struct OutlineRowView: View {
                                 .foregroundStyle(store.mapTheme.palette.rootFill)
                                 .padding(.top, 2)
                         }
-                        OutlineTextEditor(
-                            nodeID: id, text: node.content, placeholder: "",
-                            appearance: NodeAppearance(node: node),
-                            focusRequest: store.focusRequest, callbacks: contentCallbacks
-                        )
-                        .padding(.top, node.clampedHeading > 0 ? 2 : 0)
+                        if isRowActive {
+                            OutlineTextEditor(
+                                nodeID: id, text: node.content, placeholder: "",
+                                appearance: NodeAppearance(node: node),
+                                focusRequest: store.focusRequest, callbacks: contentCallbacks
+                            )
+                            .padding(.top, node.clampedHeading > 0 ? 2 : 0)
+                        } else {
+                            unfocusedContentDisplay(node)
+                                .padding(.top, node.clampedHeading > 0 ? 2 : 0)
+                        }
                         badges(node)
                     }
                     if node.hasNote || store.expandedNotes.contains(id) {
-                        OutlineTextEditor(
-                            nodeID: id, text: node.note ?? "", isNote: true, placeholder: "备注（问答卡的答案）",
-                            focusRequest: store.focusRequest, callbacks: noteCallbacks
-                        )
+                        if isRowActive {
+                            OutlineTextEditor(
+                                nodeID: id, text: node.note ?? "", isNote: true, placeholder: "备注（问答卡的答案）",
+                                focusRequest: store.focusRequest, callbacks: noteCallbacks
+                            )
+                        } else {
+                            unfocusedNoteDisplay(node)
+                        }
                     }
                 }
                 .padding(.vertical, 3)
@@ -187,6 +200,58 @@ struct OutlineRowView: View {
                 return true
             } isTargeted: { isDropTarget = $0 }
         }
+    }
+
+    private func unfocusedContentDisplay(_ node: OutlineNode) -> some View {
+        #if os(macOS)
+        let baseSize: CGFloat = 14.5
+        #else
+        let baseSize: CGFloat = 16.5
+        #endif
+        let fontSize = baseSize + NodeHeading.sizeBoost(node.heading)
+        let weight: Font.Weight = node.textStyle.contains(.bold) ? .bold : (node.heading > 0 ? .semibold : .regular)
+        let fg: Color = node.textColor?.color ?? Color.primary
+        let plain = ClozeRenderer.plainText(node.content)
+
+        return Text(plain.isEmpty ? " " : plain)
+            .font(.system(size: fontSize, weight: weight))
+            .italic(node.textStyle.contains(.italic))
+            .underline(node.textStyle.contains(.underline))
+            .strikethrough(node.textStyle.contains(.strikethrough) || node.isDone)
+            .foregroundStyle(node.isDone ? fg.opacity(0.5) : fg)
+            .lineSpacing(3)
+            .padding(.vertical, 2)
+            .padding(.horizontal, node.highlight != nil ? 4 : 0)
+            .background {
+                if let hl = node.highlight {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(hl.color.opacity(0.22))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                store.focus(id, caret: .end)
+            }
+    }
+
+    private func unfocusedNoteDisplay(_ node: OutlineNode) -> some View {
+        #if os(macOS)
+        let noteSize: CGFloat = 12.5
+        #else
+        let noteSize: CGFloat = 14.0
+        #endif
+        let noteText = node.note ?? ""
+        return Text(noteText.isEmpty ? "备注（问答卡的答案）" : noteText)
+            .font(.system(size: noteSize))
+            .foregroundStyle(noteText.isEmpty ? Color.secondary.opacity(0.5) : Color.secondary)
+            .lineSpacing(2)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                store.focus(id, caret: .end, note: true)
+            }
     }
 
     private var rowBackground: some View {

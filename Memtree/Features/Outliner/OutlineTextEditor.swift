@@ -222,8 +222,23 @@ final class OutlineNSTextView: NSTextView {
     var nodeAppearance = NodeAppearance.plain
     var placeholder = ""
     var isPasting = false
+    var pendingFocusCaret: CaretPosition?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window, let caret = pendingFocusCaret {
+            pendingFocusCaret = nil
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window else { return }
+                window.makeFirstResponder(self)
+                let loc = OutlineTextEditor.caretOffset(caret, in: self.string)
+                self.setSelectedRange(NSRange(location: loc, length: 0))
+                self.scrollRangeToVisible(self.selectedRange())
+            }
+        }
+    }
 
     override func paste(_ sender: Any?) {
         isPasting = true
@@ -353,8 +368,15 @@ extension OutlineTextEditor: NSViewRepresentable {
             context.coordinator.isApplyingModel = false
         }
         if let req = pendingFocus(context.coordinator) {
+            if view.window == nil {
+                view.pendingFocusCaret = req.caret
+            }
             Task { @MainActor in
-                guard let window = view.window else { return }
+                guard let window = view.window else {
+                    view.pendingFocusCaret = req.caret
+                    return
+                }
+                view.pendingFocusCaret = nil
                 if view.string != text {
                     view.string = text
                     OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
@@ -449,7 +471,20 @@ final class OutlineUITextView: UITextView {
     var nodeAppearance = NodeAppearance.plain
     var isTitle = false
     var isPasting = false
+    var pendingFocusCaret: CaretPosition?
     let placeholderLabel = UILabel()
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, let caret = pendingFocusCaret {
+            pendingFocusCaret = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                _ = self.becomeFirstResponder()
+                self.selectedRange = NSRange(location: OutlineTextEditor.caretOffset(caret, in: self.text), length: 0)
+            }
+        }
+    }
 
     override func paste(_ sender: Any?) {
         isPasting = true
@@ -604,7 +639,15 @@ extension OutlineTextEditor: UIViewRepresentable {
             context.coordinator.isApplyingModel = false
         }
         if let req = pendingFocus(context.coordinator) {
+            if view.window == nil {
+                view.pendingFocusCaret = req.caret
+            }
             Task { @MainActor in
+                guard view.window != nil else {
+                    view.pendingFocusCaret = req.caret
+                    return
+                }
+                view.pendingFocusCaret = nil
                 if view.text != text {
                     view.text = text
                     OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)

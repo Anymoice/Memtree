@@ -540,10 +540,10 @@ enum MindMapEdges {
     static func controls(_ s: CGPoint, _ e: CGPoint, _ direction: MindMapLayout.Direction) -> (CGPoint, CGPoint) {
         switch direction {
         case .down:
-            let dy = (e.y - s.y) * 0.52
+            let dy = (e.y - s.y) * 0.48
             return (CGPoint(x: s.x, y: s.y + dy), CGPoint(x: e.x, y: e.y - dy))
         default:
-            let dx = (e.x - s.x) * 0.52
+            let dx = (e.x - s.x) * 0.48
             return (CGPoint(x: s.x + dx, y: s.y), CGPoint(x: e.x - dx, y: e.y))
         }
     }
@@ -559,7 +559,7 @@ enum MindMapEdges {
             if style == .straight {
                 p.addLine(to: corner)
             } else {
-                let r = min(7, abs(e.y - s.y), abs(e.x - s.x))
+                let r = min(8, abs(e.y - s.y), abs(e.x - s.x))
                 p.addArc(tangent1End: corner, tangent2End: e, radius: max(r, 0.1))
             }
             p.addLine(to: e)
@@ -575,13 +575,13 @@ enum MindMapEdges {
             if direction == .down {
                 let midY = s.y + (e.y - s.y) * 0.5
                 if abs(e.x - s.x) < 0.5 { p.addLine(to: e); return p }
-                let r = min(8, abs(e.x - s.x) / 2, abs(midY - s.y))
+                let r = min(9, abs(e.x - s.x) / 2, abs(midY - s.y))
                 p.addArc(tangent1End: CGPoint(x: s.x, y: midY), tangent2End: CGPoint(x: e.x, y: midY), radius: r)
                 p.addArc(tangent1End: CGPoint(x: e.x, y: midY), tangent2End: e, radius: r)
             } else {
                 let midX = s.x + (e.x - s.x) * 0.5
                 if abs(e.y - s.y) < 0.5 { p.addLine(to: e); return p }
-                let r = min(8, abs(e.y - s.y) / 2, abs(midX - s.x))
+                let r = min(9, abs(e.y - s.y) / 2, abs(midX - s.x))
                 p.addArc(tangent1End: CGPoint(x: midX, y: s.y), tangent2End: CGPoint(x: midX, y: e.y), radius: r)
                 p.addArc(tangent1End: CGPoint(x: midX, y: e.y), tangent2End: e, radius: r)
             }
@@ -592,7 +592,7 @@ enum MindMapEdges {
 
     static func tapered(_ s: CGPoint, _ e: CGPoint, direction: MindMapLayout.Direction, w0: CGFloat, w1: CGFloat) -> Path {
         let (c1, c2) = controls(s, e, direction)
-        let n = 16
+        let n = 18
         var left: [CGPoint] = []
         var right: [CGPoint] = []
         left.reserveCapacity(n + 1)
@@ -622,47 +622,18 @@ enum MindMapEdges {
 
     static func lineWidth(childDepth: Int) -> CGFloat {
         switch childDepth {
-        case 1: 2.4
-        case 2: 1.8
-        default: 1.4
+        case 1: 2.6
+        case 2: 1.9
+        default: 1.45
         }
-    }
-
-    static func relationCurve(from a: CGRect, to b: CGRect, curvature: Double) -> (start: CGPoint, control: CGPoint, end: CGPoint, mid: CGPoint) {
-        let dx = b.midX - a.midX
-        let dy = b.midY - a.midY
-        let start: CGPoint
-        let end: CGPoint
-        if abs(dx) >= abs(dy) * 0.85 {
-            start = CGPoint(x: dx >= 0 ? a.maxX : a.minX, y: a.midY)
-            end = CGPoint(x: dx >= 0 ? b.minX : b.maxX, y: b.midY)
-        } else {
-            start = CGPoint(x: a.midX, y: dy >= 0 ? a.maxY : a.minY)
-            end = CGPoint(x: b.midX, y: dy >= 0 ? b.minY : b.maxY)
-        }
-        let vx = end.x - start.x
-        let vy = end.y - start.y
-        let dist = max(hypot(vx, vy), 1)
-        let nx = -vy / dist
-        let ny = vx / dist
-        let offset = max(36, dist * CGFloat(abs(curvature))) * (curvature >= 0 ? 1 : -1)
-        let control = CGPoint(
-            x: (start.x + end.x) * 0.5 + nx * offset,
-            y: (start.y + end.y) * 0.5 + ny * offset
-        )
-        let mid = CGPoint(
-            x: 0.25 * start.x + 0.5 * control.x + 0.25 * end.x,
-            y: 0.25 * start.y + 0.5 * control.y + 0.25 * end.y
-        )
-        return (start, control, end, mid)
     }
 }
 
-// MARK: - High-Performance GPU Canvas + Viewport-Culled Active Overlays
+// MARK: - High-Performance GPU Canvas + Interactive Overlays
 
-/// Renders the entire mind map inside a single hardware-accelerated `Canvas` with
-/// viewport culling (so 2,000–5,000+ nodes never freeze SwiftUI!) and mounts live
-/// SwiftUI overlays only for the active/selected node and visible context targets.
+/// Renders the mind map inside hardware-accelerated `Canvas` tiles with viewport culling
+/// and mounts lightweight interactive overlays only for active editing, quick `+` handles,
+/// and selected cubic Bézier arrow control points.
 struct MindMapCanvas: View {
     let tree: OutlineTree
     let root: RowID?
@@ -679,6 +650,7 @@ struct MindMapCanvas: View {
     var heatmap = false
     var showGrid = false
     var selected: RowID?
+    var isRootSelected = false
     var highlight: Set<RowID> = []
     var isSearchActive = false
     var searchMatches: Set<RowID> = []
@@ -686,39 +658,56 @@ struct MindMapCanvas: View {
     var isRecallMode = false
     var revealedRecallNodes: Set<RowID> = []
     var editing: RowID?
+    var isEditingRootTitle = false
     var noteEditing: RowID?
     var initialEditSeed: String? = nil
+    var selectedRelationID: String? = nil
+    var editingRelationLabelID: String? = nil
+    var arrowSourceID: RowID? = nil
+    var arrowHoverPoint: CGPoint? = nil
+    var hoveredArrowTargetID: RowID? = nil
     var precomputedLayout: MindMapLayout.Result? = nil
     /// Unscaled visible canvas rect for viewport culling (`nil` = draw everything, e.g. PNG export).
     var visibleCanvasRect: CGRect? = nil
     var drawsBackground = true
     var zoomScale: CGFloat = 1
+    var canvasMargin: CGPoint = compactMargin
     var showQuickAddButtons = false
     var onSpatialTap: ((CGPoint) -> Void)? = nil
     var onSelectNode: (RowID?) -> Void = { _ in }
     var onToggleCollapse: (RowID) -> Void = { _ in }
     var onQuickAddChild: ((RowID) -> Void)? = nil
+    var onQuickAddRootChild: (() -> Void)? = nil
     var onQuickAddSibling: ((RowID) -> Void)? = nil
     var onCommitEdit: (RowID, String, Int) -> Void = { _, _, _ in }
     var onCancelEdit: () -> Void = {}
+    var onCommitRootTitleEdit: ((String, Int) -> Void)? = nil
+    var onCancelRootTitleEdit: (() -> Void)? = nil
     var onCommitNoteEdit: (RowID, String, Int) -> Void = { _, _, _ in }
     var onCancelNoteEdit: () -> Void = {}
     var onSwitchToNoteEdit: (RowID) -> Void = { _ in }
     var onSwitchToTitleEdit: (RowID) -> Void = { _ in }
     var onLiveResizeWidth: ((RowID, CGFloat?) -> Void)? = nil
     var onCommitResizeWidth: ((RowID, Int?) -> Void)? = nil
-    var onSelectRelation: ((MindMapRelation) -> Void)? = nil
+    var onTapRelation: ((MindMapRelation) -> Void)? = nil
+    var onEditRelationLabel: ((MindMapRelation) -> Void)? = nil
+    var onLiveUpdateRelation: ((MindMapRelation) -> Void)? = nil
+    var onCommitRelation: ((MindMapRelation) -> Void)? = nil
+    var onDeleteRelation: ((String) -> Void)? = nil
     var onSelectGroup: ((MindMapGroup) -> Void)? = nil
     var onDrop: ((RowID, RowID?) -> Void)?
     var contextMenu: ((RowID) -> AnyView)?
 
-    static let margin: CGFloat = 84
-    /// Sky-blue accent used for marquee box selection and quick `+` handles (`image3.png` & `image4.png`).
+    /// Compact margin used for PNG/PDF exports and the review context drawer.
+    static let compactMargin = CGPoint(x: 64, y: 64)
+    /// Spacious infinite-feeling workspace margin surrounding the live interactive Mind Map.
+    static let workspaceMargin = CGPoint(x: 960, y: 720)
+    /// Legacy scalar alias for callers expecting a compact single margin value.
+    static let margin: CGFloat = 64
+    /// Sky-blue accent used for marquee box selection and quick `+` handles.
     static let selectionSkyBlue = Color(hex: 0x2AA8F2)
     static let quickPlusBlue = Color(hex: 0x389BFF)
-    /// Maximum scaled tile dimension (`2048 pt` = `6144 px` on `@3x` iOS, strictly well under
-    /// Metal / CoreAnimation's `16,384 px` texture hardware limit so 2,000–5,000+ expanded
-    /// nodes NEVER clip, fracture, or drop backing textures).
+    /// Maximum scaled tile dimension (`2048 pt` = `6144 px` on `@3x` iOS, strictly under Metal's `16,384 px` cap).
     private static let tilePixelSpan: CGFloat = 2048
 
     private struct CanvasTileSpec: Hashable, Identifiable {
@@ -754,7 +743,6 @@ struct MindMapCanvas: View {
     ) -> MindMapLayout.Result {
         let measurer = MindMapMeasurer.shared
         let useFastEstimate = tree.nodes.count > 420
-        // Precompute visible depths in a single O(N) walk instead of O(N * D) ancestor walks.
         var depthByID: [RowID: Int] = [:]
         depthByID.reserveCapacity(min(tree.nodes.count, 8192))
         func recordDepths(parent: RowID?, depth: Int) {
@@ -844,8 +832,8 @@ struct MindMapCanvas: View {
         Self.nodeLabel(id, in: tree)
     }
 
-    static func collapsePillCenter(for frame: MindMapLayout.Frame, isUnderline: Bool, margin m: CGFloat) -> CGPoint {
-        let r = frame.rect.offsetBy(dx: m, dy: m)
+    static func collapsePillCenter(for frame: MindMapLayout.Frame, isUnderline: Bool, margin m: CGPoint) -> CGPoint {
+        let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
         let anchorY = isUnderline ? r.maxY : r.midY
         switch frame.direction {
         case .right: return CGPoint(x: r.maxX + 11, y: anchorY)
@@ -855,23 +843,28 @@ struct MindMapCanvas: View {
         }
     }
 
+    static func rootQuickAddChildCenter(frame: MindMapLayout.Frame, structure: MapStructure, margin m: CGPoint) -> CGPoint {
+        let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
+        switch structure {
+        case .left: return CGPoint(x: r.minX - 16, y: r.midY)
+        case .down: return CGPoint(x: r.midX, y: r.maxY + 16)
+        case .balanced, .right, .tree: return CGPoint(x: r.maxX + 16, y: r.midY)
+        }
+    }
+
     static func quickAddChildCenter(
         for id: RowID,
         frame: MindMapLayout.Frame,
         tree: OutlineTree,
         structure: MapStructure,
         isUnderline: Bool,
-        margin m: CGFloat
+        margin m: CGPoint
     ) -> CGPoint {
-        let r = frame.rect.offsetBy(dx: m, dy: m)
-        let hasCollapse = frame.depth > 0 && tree.hasChildren(id)
         if frame.depth == 0 {
-            switch structure {
-            case .left: return CGPoint(x: r.minX - 16, y: r.midY)
-            case .down: return CGPoint(x: r.midX, y: r.maxY + 16)
-            case .balanced, .right, .tree: return CGPoint(x: r.maxX + 16, y: r.midY)
-            }
+            return rootQuickAddChildCenter(frame: frame, structure: structure, margin: m)
         }
+        let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
+        let hasCollapse = frame.depth > 0 && tree.hasChildren(id)
         let anchorY = isUnderline ? r.maxY : r.midY
         switch frame.direction {
         case .left:
@@ -885,10 +878,10 @@ struct MindMapCanvas: View {
 
     static func quickAddSiblingCenter(
         frame: MindMapLayout.Frame,
-        margin m: CGFloat
+        margin m: CGPoint
     ) -> CGPoint? {
         guard frame.depth > 0 else { return nil }
-        let r = frame.rect.offsetBy(dx: m, dy: m)
+        let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
         if frame.direction == .down {
             return CGPoint(x: r.maxX + 15, y: r.midY)
         }
@@ -901,7 +894,7 @@ struct MindMapCanvas: View {
         return frames.allSatisfy { $0.direction == .left }
     }
 
-    private func groupBoundingRect(_ group: MindMapGroup, result: MindMapLayout.Result, margin m: CGFloat) -> CGRect? {
+    private func groupBoundingRect(_ group: MindMapGroup, result: MindMapLayout.Result, margin m: CGPoint) -> CGRect? {
         var ids = Set<RowID>()
         for nid in group.nodeIDs {
             if group.includeSubtrees {
@@ -913,7 +906,7 @@ struct MindMapCanvas: View {
         var unionRect: CGRect?
         for nid in ids {
             guard let frame = result.frames[nid] else { continue }
-            let r = frame.rect.offsetBy(dx: m, dy: m)
+            let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
             unionRect = unionRect.map { $0.union(r) } ?? r
         }
         guard var box = unionRect else { return nil }
@@ -975,13 +968,10 @@ struct MindMapCanvas: View {
 
     var body: some View {
         let result = layout
-        let m = Self.margin
+        let m = canvasMargin
         let s = max(zoomScale, 0.04)
-        let naturalSize = CGSize(width: result.bounds.width + m * 2, height: result.bounds.height + m * 2)
+        let naturalSize = CGSize(width: result.bounds.width + m.x * 2, height: result.bounds.height + m.y * 2)
         let scaledSize = CGSize(width: naturalSize.width * s, height: naturalSize.height * s)
-        // Mount 100% of tiles with zero culling whenever the entire scaled canvas fits in <= 16 tiles
-        // (up to 8,192 x 8,192 scaled pt — covering all medium maps AND zoomed-out overviews of 5,000-node maps!),
-        // eliminating any possibility of stale scroll-offset clipping!
         let totalTileCount = max(1, Int(ceil(max(scaledSize.width, 1) / Self.tilePixelSpan)))
             * max(1, Int(ceil(max(scaledSize.height, 1) / Self.tilePixelSpan)))
         let safetyPad = max(960, 960 / s)
@@ -989,22 +979,7 @@ struct MindMapCanvas: View {
         let tiles = computeVisibleTiles(scaledSize: scaledSize, scale: s, cullRect: cullRect)
 
         ZStack(alignment: .topLeading) {
-            // 0. Zero-VRAM full-extent hit surface for scrolling and O(1) spatial tap hit-testing
-            Color.clear
-                .frame(width: scaledSize.width, height: scaledSize.height)
-                .contentShape(Rectangle())
-                .gesture(
-                    SpatialTapGesture(count: 1)
-                        .onEnded { value in
-                            let unscaled = CGPoint(x: value.location.x / s, y: value.location.y / s)
-                            if let onSpatialTap {
-                                onSpatialTap(unscaled)
-                            }
-                        }
-                )
-
-            // 1. Virtualized 2048x2048pt GPU Canvas Tiles — eliminates Metal's 16,384px texture cutoff
-            //    so 2,000–5,000+ fully expanded nodes render 100% crisp from top to bottom at 120fps!
+            // 1. Virtualized 2048x2048pt GPU Canvas Tiles (pure GPU rendering, zero hit-testing overhead)
             ForEach(tiles) { tile in
                 let tileUnscaled = CGRect(
                     x: tile.rect.minX / s,
@@ -1012,7 +987,7 @@ struct MindMapCanvas: View {
                     width: tile.rect.width / s,
                     height: tile.rect.height / s
                 )
-                let tileCull = tileUnscaled.insetBy(dx: -220, dy: -220)
+                let tileCull = tileUnscaled.insetBy(dx: -240, dy: -240)
                 Canvas { ctx, _ in
                     ctx.translateBy(x: -tile.rect.minX, y: -tile.rect.minY)
                     ctx.scaleBy(x: s, y: s)
@@ -1030,12 +1005,51 @@ struct MindMapCanvas: View {
                 .allowsHitTesting(false)
             }
 
-            // 2. Scroll anchors for programmatic ScrollViewReader centering
+            // 2. Unified Canvas Hit Layer: O(1) spatial tap / double-tap + stable context-menu & drop targets
+            //    (No views are destroyed on node selection, so fast double-clicks NEVER drop click #2!)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .frame(width: scaledSize.width, height: scaledSize.height)
+                    .contentShape(Rectangle())
+
+                if let contextMenu, editing == nil, !isEditingRootTitle, noteEditing == nil {
+                    let visibleTargets = visibleContextNodeIDs(
+                        result: result,
+                        margin: m,
+                        cullRect: cullRect ?? visibleCanvasRect?.insetBy(dx: -450, dy: -450)
+                    )
+                    ForEach(visibleTargets, id: \.self) { id in
+                        if let frame = result.frames[id] {
+                            let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
+                            Color.clear
+                                .frame(width: (r.width + 8) * s, height: (r.height + 8) * s)
+                                .contentShape(Rectangle())
+                                .contextMenu { contextMenu(id) }
+                                .modifier(
+                                    id == selected
+                                        ? AnyViewModifier(NodeDragDrop(id: id, label: label(id), tint: Self.selectionSkyBlue, onDrop: onDrop))
+                                        : AnyViewModifier(NodeDropTargetOnly(id: id, scale: s, tint: palette.rootFill, onDrop: onDrop))
+                                )
+                                .position(x: r.midX * s, y: r.midY * s)
+                        }
+                    }
+                }
+            }
+            .frame(width: scaledSize.width, height: scaledSize.height, alignment: .topLeading)
+            .simultaneousGesture(
+                SpatialTapGesture(count: 1, coordinateSpace: .local)
+                    .onEnded { value in
+                        let unscaled = CGPoint(x: value.location.x / s, y: value.location.y / s)
+                        onSpatialTap?(unscaled)
+                    }
+            )
+
+            // 3. Scroll anchors for programmatic ScrollViewReader centering
             Color.clear
                 .frame(width: 1, height: 1)
                 .position(
-                    x: ((result.frames[root]?.rect.midX ?? naturalSize.width / 2) + m) * s,
-                    y: ((result.frames[root]?.rect.midY ?? naturalSize.height / 2) + m) * s
+                    x: ((result.frames[root]?.rect.midX ?? result.bounds.width * 0.5) + m.x) * s,
+                    y: ((result.frames[root]?.rect.midY ?? result.bounds.height * 0.5) + m.y) * s
                 )
                 .id("root")
                 .allowsHitTesting(false)
@@ -1043,67 +1057,74 @@ struct MindMapCanvas: View {
             if let sel = selected, let selFrame = result.frames[sel] {
                 Color.clear
                     .frame(width: 1, height: 1)
-                    .position(x: (selFrame.rect.midX + m) * s, y: (selFrame.rect.midY + m) * s)
+                    .position(x: (selFrame.rect.midX + m.x) * s, y: (selFrame.rect.midY + m.y) * s)
                     .id("n\(sel)")
                     .allowsHitTesting(false)
             }
 
-            // 3. Lightweight viewport-culled context-menu hit targets (at most 80 empty rects on screen!)
-            if let contextMenu {
-                let visibleTargets = visibleContextNodeIDs(result: result, margin: m, cullRect: cullRect ?? visibleCanvasRect?.insetBy(dx: -400, dy: -400))
-                ForEach(visibleTargets, id: \.self) { id in
-                    if id != selected, let frame = result.frames[id] {
-                        let r = frame.rect.offsetBy(dx: m, dy: m)
-                        Color.clear
-                            .frame(width: (r.width + 8) * s, height: (r.height + 8) * s)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if let onSpatialTap {
-                                    onSpatialTap(CGPoint(x: r.midX, y: r.midY))
-                                } else {
-                                    onSelectNode(id)
-                                }
-                            }
-                            .contextMenu { contextMenu(id) }
-                            .modifier(NodeDropTargetOnly(id: id, scale: s, tint: palette.rootFill, onDrop: onDrop))
-                            .position(x: r.midX * s, y: r.midY * s)
-                    }
-                }
-            }
-
-            // 4. Active Selected / Inline-Editing Node Overlay (ONLY 1 live SwiftUI subtree!)
-            if let activeID = editing ?? noteEditing ?? selected,
-               let frame = result.frames[activeID] {
-                activeNodeOverlay(id: activeID, frame: frame, margin: m, scale: s)
-            }
-
-            // 4b. Quick `+` circular handles for adding Child & Sibling directly on the selected node (`image4.png`)
-            if showQuickAddButtons,
-               editing == nil,
+            // 4a. Trailing Width Resize Handle on the Selected Node (only 1 small handle view!)
+            if editing == nil,
                noteEditing == nil,
-               !isRecallMode,
-               highlight.count <= 1,
+               !isEditingRootTitle,
+               onCommitResizeWidth != nil,
                let selID = selected,
                let selFrame = result.frames[selID] {
-                let under = isUnderline(selFrame, key: selID)
-                let childCenter = Self.quickAddChildCenter(
-                    for: selID,
-                    frame: selFrame,
-                    tree: tree,
-                    structure: structure,
-                    isUnderline: under,
-                    margin: m
+                let r = selFrame.rect.offsetBy(dx: m.x, dy: m.y)
+                NodeWidthResizeHandle(
+                    nodeID: selID,
+                    currentWidth: r.width,
+                    hasCustomWidth: tree[selID]?.customWidth != nil,
+                    zoomScale: s,
+                    tint: Self.selectionSkyBlue,
+                    onLiveWidth: { onLiveResizeWidth?(selID, $0) },
+                    onCommitWidth: { onCommitResizeWidth?(selID, $0) }
                 )
-                quickPlusCircleButton(help: "添加子主题 (Tab)") {
-                    onQuickAddChild?(selID)
-                }
-                .position(x: childCenter.x * s, y: childCenter.y * s)
+                .position(x: (r.maxX + 7) * s, y: r.midY * s)
+            }
 
-                if let sibCenter = Self.quickAddSiblingCenter(frame: selFrame, margin: m) {
-                    quickPlusCircleButton(help: "添加同级主题 (Return)") {
-                        onQuickAddSibling?(selID)
+            // 4b. Inline Title / Note Editor Overlay for Active Node or Virtual Root
+            if isEditingRootTitle, root == nil, let rootFrame = result.frames[nil] {
+                activeRootEditorOverlay(frame: rootFrame, margin: m, scale: s)
+            } else if let editID = editing ?? noteEditing,
+                      let frame = result.frames[editID] {
+                activeNodeEditorOverlay(id: editID, frame: frame, margin: m, scale: s)
+            }
+
+            // 4c. Quick `+` circular handles for adding Child & Sibling directly on the selected node or Root
+            if showQuickAddButtons,
+               editing == nil,
+               !isEditingRootTitle,
+               noteEditing == nil,
+               !isRecallMode,
+               highlight.count <= 1 {
+                if isRootSelected, root == nil, let rootFrame = result.frames[nil] {
+                    let childCenter = Self.rootQuickAddChildCenter(frame: rootFrame, structure: structure, margin: m)
+                    quickPlusCircleButton(help: "添加一级主题 (Tab)") {
+                        onQuickAddRootChild?()
                     }
-                    .position(x: sibCenter.x * s, y: sibCenter.y * s)
+                    .position(x: childCenter.x * s, y: childCenter.y * s)
+                } else if let selID = selected,
+                          let selFrame = result.frames[selID] {
+                    let under = isUnderline(selFrame, key: selID)
+                    let childCenter = Self.quickAddChildCenter(
+                        for: selID,
+                        frame: selFrame,
+                        tree: tree,
+                        structure: structure,
+                        isUnderline: under,
+                        margin: m
+                    )
+                    quickPlusCircleButton(help: "添加子主题 (Tab)") {
+                        onQuickAddChild?(selID)
+                    }
+                    .position(x: childCenter.x * s, y: childCenter.y * s)
+
+                    if let sibCenter = Self.quickAddSiblingCenter(frame: selFrame, margin: m) {
+                        quickPlusCircleButton(help: "添加同级主题 (Return)") {
+                            onQuickAddSibling?(selID)
+                        }
+                        .position(x: sibCenter.x * s, y: sibCenter.y * s)
+                    }
                 }
             }
 
@@ -1115,20 +1136,28 @@ struct MindMapCanvas: View {
                 }
             }
 
-            // 6. Relationship arrow midpoint label pills (clickable to edit / delete arrow)
+            // 6. Relationship arrows: Inline Text Description Pill + Draggable Cubic Bézier Control Points (P1 & P2)
             ForEach(relations) { rel in
                 if let a = result.frames[rel.fromNodeID], let b = result.frames[rel.toNodeID] {
-                    let curve = MindMapEdges.relationCurve(
-                        from: a.rect.offsetBy(dx: m, dy: m),
-                        to: b.rect.offsetBy(dx: m, dy: m),
-                        curvature: rel.curvature
-                    )
-                    if cullRect == nil || cullRect!.insetBy(dx: -80, dy: -80).contains(curve.mid) {
-                        relationPillView(rel: rel, at: CGPoint(x: curve.mid.x * s, y: curve.mid.y * s))
+                    let ra = a.rect.offsetBy(dx: m.x, dy: m.y)
+                    let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
+                    let curve = CubicRelationGeometry.resolve(from: ra, to: rb, relation: rel)
+                    let isSelectedRel = (selectedRelationID == rel.id)
+                    if isSelectedRel || cullRect == nil || curve.boundingBox.insetBy(dx: -90, dy: -90).intersects(cullRect!) {
+                        relationInteractiveOverlay(
+                            rel: rel,
+                            sourceRect: ra,
+                            targetRect: rb,
+                            curve: curve,
+                            isSelected: isSelectedRel,
+                            isEditingLabel: editingRelationLabelID == rel.id,
+                            scale: s
+                        )
                     }
                 }
             }
         }
+        .coordinateSpace(name: "mindMapCanvasSpace")
         .frame(width: scaledSize.width, height: scaledSize.height, alignment: .topLeading)
         .background { if drawsBackground { palette.canvas } }
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
@@ -1153,141 +1182,141 @@ struct MindMapCanvas: View {
         .help(help)
     }
 
-    private func visibleContextNodeIDs(result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect?) -> [RowID] {
+    private func visibleContextNodeIDs(result: MindMapLayout.Result, margin m: CGPoint, cullRect: CGRect?) -> [RowID] {
         var ids: [RowID] = []
         ids.reserveCapacity(64)
         for key in result.order {
             guard let id = key, let frame = result.frames[key] else { continue }
-            if let cullRect, !frame.rect.offsetBy(dx: m, dy: m).intersects(cullRect) { continue }
+            if let cullRect, !frame.rect.offsetBy(dx: m.x, dy: m.y).intersects(cullRect) { continue }
             ids.append(id)
-            if ids.count > 85 {
-                // Zoomed out overview of a massive map: pure Canvas + SpatialTapGesture handles taps in O(1)!
-                return []
+            if ids.count > 90 {
+                return selected.map { [$0] } ?? []
             }
         }
         return ids
     }
 
-    // MARK: Active Selected Node Live Overlay (Unwarped Native IME Title & Note Editors / Width Handle / Context Menu)
+    // MARK: Active Inline Editor Overlays (Root Topic & Branch Nodes)
 
     @ViewBuilder
-    private func activeNodeOverlay(id: RowID, frame: MindMapLayout.Frame, margin m: CGFloat, scale s: CGFloat) -> some View {
+    private func activeRootEditorOverlay(frame: MindMapLayout.Frame, margin m: CGPoint, scale s: CGFloat) -> some View {
+        let style = self.style(for: nil, depth: 0)
+        let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
+        let cr = min(style.cornerRadius, 22) * s
+        let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
+        let cardWidth = max(r.width * s, 176)
+
+        InlineNodeEditorView(
+            nodeID: -1,
+            initialText: rootTitle,
+            initialSeed: initialEditSeed,
+            fontSize: style.fontSize * s,
+            isBold: true,
+            isSemibold: false,
+            isItalic: false,
+            textColor: palette.rootText,
+            onCommit: { _, text, typed in
+                onCommitRootTitleEdit?(text, typed)
+            },
+            onCancel: {
+                onCancelRootTitleEdit?()
+            },
+            onSwitchToNote: {}
+        )
+        .padding(.horizontal, style.padding.width * s)
+        .padding(.vertical, style.padding.height * s)
+        .frame(width: cardWidth, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(shape.fill(palette.rootFill))
+        .overlay {
+            RoundedRectangle(cornerRadius: cr + 3, style: .continuous)
+                .strokeBorder(Self.selectionSkyBlue, lineWidth: 2.4)
+                .padding(-3)
+        }
+        .shadow(color: .black.opacity(palette.isDark ? 0.34 : 0.16), radius: 10, y: 4)
+        .position(x: (r.minX * s) + cardWidth * 0.5, y: r.midY * s)
+    }
+
+    @ViewBuilder
+    private func activeNodeEditorOverlay(id: RowID, frame: MindMapLayout.Frame, margin m: CGPoint, scale s: CGFloat) -> some View {
         let node = tree[id]
         let style = self.style(for: id, depth: frame.depth)
         let isRoot = frame.depth == 0
-        let r = frame.rect.offsetBy(dx: m, dy: m)
+        let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
         let isEditingTitle = editing == id
         let isEditingNote = noteEditing == id
+        let branch = palette.branchColor(frame.branchIndex)
+        let cr = min(style.cornerRadius, 18) * s
+        let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
+        let cardWidth = max(r.width * s, isEditingNote ? 228 : 156)
+        let isCandyPrimary = style.fullCapsule && !isRoot
+        let effectiveEditTextColor: Color = isRoot ? palette.rootText : (isCandyPrimary ? Color(hex: 0x111317) : palette.text)
 
-        if isEditingTitle || isEditingNote {
-            // Unwarped native IME surface rendered directly at scaled screen pixels (NO `.scaleEffect` or `.draggable`),
-            // with strict `.fixedSize(horizontal: false, vertical: true)` so inline notes NEVER stretch vertically!
-            let branch = palette.branchColor(frame.branchIndex)
-            let cr = min(style.cornerRadius, 18) * s
-            let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
-            let cardWidth = max(r.width * s, isEditingNote ? 228 : 156)
-            let isCandyPrimary = style.fullCapsule && !isRoot
-            let effectiveEditTextColor: Color = isRoot ? palette.rootText : (isCandyPrimary ? Color(hex: 0x111317) : palette.text)
+        VStack(alignment: .leading, spacing: 5 * s) {
+            if isEditingTitle {
+                InlineNodeEditorView(
+                    nodeID: id,
+                    initialText: node?.content ?? "",
+                    initialSeed: initialEditSeed,
+                    fontSize: style.fontSize * s,
+                    isBold: style.isBold,
+                    isSemibold: style.isSemibold,
+                    isItalic: style.textStyle.contains(.italic),
+                    textColor: effectiveEditTextColor,
+                    onCommit: onCommitEdit,
+                    onCancel: onCancelEdit,
+                    onSwitchToNote: { onSwitchToNoteEdit(id) }
+                )
+            } else {
+                Text(label(id))
+                    .font(.system(
+                        size: style.fontSize * s,
+                        weight: style.isBold ? .bold : (style.isSemibold ? .semibold : .regular),
+                        design: .rounded
+                    ))
+                    .foregroundStyle(node?.textColor?.color ?? effectiveEditTextColor)
+                    .lineLimit(3)
+            }
 
-            VStack(alignment: .leading, spacing: 5 * s) {
-                if isEditingTitle {
-                    InlineNodeEditorView(
-                        nodeID: id,
-                        initialText: node?.content ?? "",
-                        initialSeed: initialEditSeed,
-                        fontSize: style.fontSize * s,
-                        isBold: style.isBold,
-                        isSemibold: style.isSemibold,
-                        isItalic: style.textStyle.contains(.italic),
-                        textColor: effectiveEditTextColor,
-                        onCommit: onCommitEdit,
-                        onCancel: onCancelEdit,
-                        onSwitchToNote: { onSwitchToNoteEdit(id) }
-                    )
-                } else {
-                    Text(label(id))
-                        .font(.system(
-                            size: style.fontSize * s,
-                            weight: style.isBold ? .bold : (style.isSemibold ? .semibold : .regular),
-                            design: .rounded
-                        ))
-                        .foregroundStyle(node?.textColor?.color ?? effectiveEditTextColor)
-                        .lineLimit(3)
-                }
-
-                if isEditingNote {
-                    InlineNoteEditorView(
-                        nodeID: id,
-                        initialNote: node?.note ?? "",
-                        fontSize: MapNodeStyle.noteFontSize * s,
-                        isRoot: isRoot,
-                        isDark: palette.isDark,
-                        textColor: isRoot ? palette.rootText : palette.text,
-                        onCommit: onCommitNoteEdit,
-                        onCancel: onCancelNoteEdit,
-                        onSwitchToTitle: { onSwitchToTitleEdit(id) }
-                    )
-                }
+            if isEditingNote {
+                InlineNoteEditorView(
+                    nodeID: id,
+                    initialNote: node?.note ?? "",
+                    fontSize: MapNodeStyle.noteFontSize * s,
+                    isRoot: isRoot,
+                    isDark: palette.isDark,
+                    textColor: isRoot ? palette.rootText : palette.text,
+                    onCommit: onCommitNoteEdit,
+                    onCancel: onCancelNoteEdit,
+                    onSwitchToTitle: { onSwitchToTitleEdit(id) }
+                )
             }
-            .padding(.horizontal, style.padding.width * s)
-            .padding(.vertical, style.padding.height * s)
-            .frame(width: cardWidth, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .background {
-                if isRoot {
-                    shape.fill(palette.rootFill)
-                } else if isCandyPrimary {
-                    shape.fill(branch)
-                } else if style.depth == 1 {
-                    shape.fill(palette.canvas)
-                        .overlay(shape.fill(branch.opacity(palette.topicFillOpacity)))
-                        .overlay(shape.strokeBorder(branch.opacity(0.85), lineWidth: 1.2))
-                } else {
-                    shape.fill(palette.boxFill)
-                        .overlay(shape.strokeBorder(branch.opacity(0.55), lineWidth: 1))
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: cr + 3, style: .continuous)
-                    .strokeBorder(Self.selectionSkyBlue, lineWidth: 2.2)
-                    .padding(-3)
-            }
-            .shadow(color: .black.opacity(palette.isDark ? 0.34 : 0.14), radius: 10, y: 4)
-            .position(x: (r.minX * s) + cardWidth * 0.5, y: r.midY * s)
-        } else {
-            let ringRadius = style.fullCapsule ? min(r.height * 0.5 + 3, 40) : (style.cornerRadius + 3)
-            Color.clear
-                .frame(width: r.width, height: r.height)
-                .overlay {
-                    RoundedRectangle(cornerRadius: ringRadius, style: .continuous)
-                        .strokeBorder(Self.selectionSkyBlue, lineWidth: 2.2)
-                        .padding(-3)
-                }
-                .overlay(alignment: .trailing) {
-                    if onCommitResizeWidth != nil {
-                        NodeWidthResizeHandle(
-                            nodeID: id,
-                            currentWidth: r.width,
-                            hasCustomWidth: node?.customWidth != nil,
-                            zoomScale: s,
-                            tint: Self.selectionSkyBlue,
-                            onLiveWidth: { onLiveResizeWidth?(id, $0) },
-                            onCommitWidth: { onCommitResizeWidth?(id, $0) }
-                        )
-                        .offset(x: 7)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    onSpatialTap?(CGPoint(x: r.midX, y: r.midY))
-                }
-                .contextMenu {
-                    if let menu = contextMenu { menu(id) }
-                }
-                .modifier(NodeDragDrop(id: id, label: label(id), tint: Self.selectionSkyBlue, onDrop: onDrop))
-                .scaleEffect(s, anchor: .center)
-                .position(x: r.midX * s, y: r.midY * s)
         }
+        .padding(.horizontal, style.padding.width * s)
+        .padding(.vertical, style.padding.height * s)
+        .frame(width: cardWidth, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if isRoot {
+                shape.fill(palette.rootFill)
+            } else if isCandyPrimary {
+                shape.fill(branch)
+            } else if style.depth == 1 {
+                shape.fill(palette.canvas)
+                    .overlay(shape.fill(branch.opacity(palette.topicFillOpacity)))
+                    .overlay(shape.strokeBorder(branch.opacity(0.85), lineWidth: 1.2))
+            } else {
+                shape.fill(palette.boxFill)
+                    .overlay(shape.strokeBorder(branch.opacity(0.55), lineWidth: 1))
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: cr + 3, style: .continuous)
+                .strokeBorder(Self.selectionSkyBlue, lineWidth: 2.2)
+                .padding(-3)
+        }
+        .shadow(color: .black.opacity(palette.isDark ? 0.34 : 0.14), radius: 10, y: 4)
+        .position(x: (r.minX * s) + cardWidth * 0.5, y: r.midY * s)
     }
 
     // MARK: GPU Canvas Drawing Passes
@@ -1312,7 +1341,7 @@ struct MindMapCanvas: View {
         ctx.fill(dots, with: .color(palette.dotGrid.opacity(0.68)))
     }
 
-    private func drawGroups(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect?) {
+    private func drawGroups(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGPoint, cullRect: CGRect?) {
         for group in groups {
             guard let box = groupBoundingRect(group, result: result, margin: m) else { continue }
             if let cullRect, !box.insetBy(dx: -40, dy: -20).intersects(cullRect) { continue }
@@ -1372,7 +1401,7 @@ struct MindMapCanvas: View {
         var direction: MindMapLayout.Direction
     }
 
-    private func drawEdges(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect?) {
+    private func drawEdges(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGPoint, cullRect: CGRect?) {
         var grouped: [ParentDirectionKey: [MindMapLayout.Edge]] = [:]
         var orderedKeys: [ParentDirectionKey] = []
         grouped.reserveCapacity(min(result.edges.count, 512))
@@ -1393,7 +1422,7 @@ struct MindMapCanvas: View {
             guard let edges = grouped[groupKey],
                   let firstEdge = edges.first,
                   let a = result.frames[firstEdge.from] else { continue }
-            let ra = a.rect.offsetBy(dx: m, dy: m)
+            let ra = a.rect.offsetBy(dx: m.x, dy: m.y)
             let parentUnder = isUnderline(a, key: firstEdge.from)
             let dir = groupKey.direction
 
@@ -1402,10 +1431,10 @@ struct MindMapCanvas: View {
             var maxTargetY = -CGFloat.greatestFiniteMagnitude
             var minChildNearX = CGFloat.greatestFiniteMagnitude
             var maxChildNearX = -CGFloat.greatestFiniteMagnitude
-            if isHorizontalFan && edges.count >= 4 {
+            if isHorizontalFan && edges.count >= 24 {
                 for e in edges {
                     guard let bf = result.frames[e.to] else { continue }
-                    let rb = bf.rect.offsetBy(dx: m, dy: m)
+                    let rb = bf.rect.offsetBy(dx: m.x, dy: m.y)
                     let ty = isUnderline(bf, key: e.to) ? rb.maxY : rb.midY
                     minTargetY = min(minTargetY, ty)
                     maxTargetY = max(maxTargetY, ty)
@@ -1413,7 +1442,8 @@ struct MindMapCanvas: View {
                     maxChildNearX = max(maxChildNearX, rb.maxX)
                 }
             }
-            let useSharedSpine = isHorizontalFan && edges.count >= 4 && (edges.count >= 7 || (maxTargetY - minTargetY) > 360)
+            // Reserve orthogonal bus spine strictly for ultra-dense 28+ sibling mega-fans so normal maps preserve fluid curves!
+            let useSharedSpine = isHorizontalFan && edges.count >= 28 && (maxTargetY - minTargetY) > 1200
 
             if useSharedSpine {
                 let parentY = parentUnder ? ra.maxY : ra.midY
@@ -1458,7 +1488,7 @@ struct MindMapCanvas: View {
 
                 for edge in edges {
                     guard let b = result.frames[edge.to] else { continue }
-                    let rb = b.rect.offsetBy(dx: m, dy: m)
+                    let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
                     let childUnder = isUnderline(b, key: edge.to)
                     let isThickPrimaryUnder = theme.isUnderlineTemplate && b.depth == 1 && childUnder
                     let ty = childUnder ? rb.maxY : rb.midY
@@ -1499,10 +1529,10 @@ struct MindMapCanvas: View {
                 continue
             }
 
-            // Standard organic curves / elbows for compact branches
+            // Standard organic curves / rounded elbows / tapered trunks
             for edge in edges {
                 guard let b = result.frames[edge.to] else { continue }
-                let rb = b.rect.offsetBy(dx: m, dy: m)
+                let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
                 if let cullRect, !ra.union(rb).intersects(cullRect) { continue }
 
                 let parentHasStem = a.depth > 0 && b.direction != .indent
@@ -1534,18 +1564,38 @@ struct MindMapCanvas: View {
                         var stemPath = Path()
                         stemPath.move(to: border)
                         stemPath.addLine(to: fork)
-                        ctx.stroke(stemPath, with: .color(connectorColor.opacity(0.9)), style: StrokeStyle(lineWidth: width * 1.3, lineCap: .round))
+                        ctx.stroke(stemPath, with: .color(connectorColor.opacity(0.92)), style: StrokeStyle(lineWidth: width * 1.35, lineCap: .round))
                     }
-                    let w0 = MindMapEdges.lineWidth(childDepth: max(b.depth - 1, 1)) * 2.0
-                    let path = MindMapEdges.tapered(fork, target, direction: b.direction, w0: w0, w1: width * 0.75)
-                    ctx.fill(path, with: .color(connectorColor.opacity(0.9)))
+                    let w0 = b.depth == 1 ? 5.2 : MindMapEdges.lineWidth(childDepth: max(b.depth - 1, 1)) * 1.9
+                    let path = MindMapEdges.tapered(fork, target, direction: b.direction, w0: w0, w1: width * 0.78)
+                    ctx.fill(path, with: .color(connectorColor.opacity(0.92)))
                 } else {
-                    let path = MindMapEdges.path(border: border, fork: fork, target: target, direction: b.direction, style: edgeStyle)
-                    ctx.stroke(
-                        path,
-                        with: .color(connectorColor.opacity(0.90)),
-                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-                    )
+                    var path = MindMapEdges.path(border: border, fork: fork, target: target, direction: b.direction, style: edgeStyle)
+                    if childUnder && !isThickPrimaryUnder && connectorColor == underlineColor {
+                        path.addLine(to: CGPoint(x: b.direction == .left ? rb.minX : rb.maxX, y: rb.maxY))
+                        ctx.stroke(
+                            path,
+                            with: .color(connectorColor.opacity(0.92)),
+                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                        )
+                    } else {
+                        ctx.stroke(
+                            path,
+                            with: .color(connectorColor.opacity(0.92)),
+                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                        )
+                        if childUnder {
+                            var line = Path()
+                            line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
+                            line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
+                            ctx.stroke(
+                                line,
+                                with: .color(underlineColor.opacity(isThickPrimaryUnder ? 1.0 : 0.92)),
+                                style: StrokeStyle(lineWidth: isThickPrimaryUnder ? 4.5 : width, lineCap: .round)
+                            )
+                        }
+                    }
+                    continue
                 }
 
                 if childUnder {
@@ -1554,7 +1604,7 @@ struct MindMapCanvas: View {
                     line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
                     ctx.stroke(
                         line,
-                        with: .color(underlineColor.opacity(isThickPrimaryUnder ? 1.0 : 0.90)),
+                        with: .color(underlineColor.opacity(isThickPrimaryUnder ? 1.0 : 0.92)),
                         style: StrokeStyle(lineWidth: isThickPrimaryUnder ? 4.5 : width, lineCap: .round)
                     )
                 }
@@ -1562,12 +1612,13 @@ struct MindMapCanvas: View {
         }
     }
 
-    private func drawNodes(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect?) {
+    private func drawNodes(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGPoint, cullRect: CGRect?) {
         for key in result.order {
             guard let frame = result.frames[key] else { continue }
-            let r = frame.rect.offsetBy(dx: m, dy: m)
+            let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
             if let cullRect, !r.intersects(cullRect) { continue }
-            // Skip static draw when the active inline editor overlay is rendering its live TextField surface
+            // Skip static draw while the active inline editor overlay is rendering its live native text surface
+            if key == nil && isEditingRootTitle { continue }
             if let id = key, (editing == id || noteEditing == id) { continue }
 
             let id = key
@@ -1575,7 +1626,9 @@ struct MindMapCanvas: View {
             let style = self.style(for: key, depth: frame.depth)
             let isRoot = frame.depth == 0
             let level = id.flatMap { mastery[$0] } ?? MasteryLevel.noCards
+            let isPrimarySelected = (id != nil && id == selected) || (id == nil && isRoot && isRootSelected)
             let isHighlighted = id.map { highlight.contains($0) } ?? false
+            let isArrowTargetHovered = (id != nil && id == hoveredArrowTargetID)
             let isMatched = id.map { searchMatches.contains($0) } ?? false
             let isActiveMatch = (id != nil && id == activeSearchMatch)
             let dimmedBySearch = isSearchActive && !searchMatches.isEmpty && !isMatched
@@ -1588,7 +1641,7 @@ struct MindMapCanvas: View {
                 nodeCtx.opacity = 0.26
             }
 
-            // 1. Node box background & border (supporting `.underline` & `.capsule` templates)
+            // 1. Node box background & border
             let effectiveRadius = style.fullCapsule ? min(r.height * 0.5, 42) : style.cornerRadius
             let shape = Path(roundedRect: r, cornerRadius: effectiveRadius)
             if isRoot {
@@ -1597,12 +1650,10 @@ struct MindMapCanvas: View {
                     layer.fill(shape, with: .color(palette.rootFill))
                 }
             } else if style.thickPrimaryUnderline {
-                // Template 1 (`image1.png`): unboxed bold primary topic sitting cleanly above the thick 4.5pt colored underline
                 if let heat {
                     nodeCtx.fill(shape, with: .color(heat.opacity(0.16)))
                 }
             } else if style.fullCapsule && style.depth == 1 {
-                // Template 2 (`image2.png`): solid vivid candy capsule primary topic
                 let tint = heat ?? branch
                 nodeCtx.fill(shape, with: .color(tint))
             } else if style.depth == 1 {
@@ -1620,14 +1671,20 @@ struct MindMapCanvas: View {
                 nodeCtx.stroke(shape, with: .color(tint.opacity(0.48)), lineWidth: 1.0)
             }
 
-            if isMatched {
+            // Selection / Marquee / Arrow-Target / Search Rings rendered directly on GPU Canvas
+            if isArrowTargetHovered {
+                let hoverRing = Path(roundedRect: r.insetBy(dx: -3.5, dy: -3.5), cornerRadius: effectiveRadius + 3.5)
+                nodeCtx.fill(hoverRing, with: .color(Color.orange.opacity(0.14)))
+                nodeCtx.stroke(hoverRing, with: .color(Color.orange), lineWidth: 2.4)
+            } else if isMatched {
                 let matchRing = Path(roundedRect: r.insetBy(dx: -3.5, dy: -3.5), cornerRadius: effectiveRadius + 3.5)
                 nodeCtx.fill(matchRing, with: .color(Color.orange.opacity(isActiveMatch ? 0.16 : 0.08)))
                 nodeCtx.stroke(matchRing, with: .color(Color.orange), lineWidth: isActiveMatch ? 2.6 : 1.7)
-            } else if isHighlighted && id != selected {
-                // Crisp sky-blue multi-selection / marquee selection frame (`image3.png`)
+            } else if isPrimarySelected || isHighlighted {
                 let ring = Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: effectiveRadius + 3)
-                nodeCtx.fill(ring, with: .color(Self.selectionSkyBlue.opacity(0.08)))
+                if isHighlighted && !isPrimarySelected {
+                    nodeCtx.fill(ring, with: .color(Self.selectionSkyBlue.opacity(0.08)))
+                }
                 nodeCtx.stroke(ring, with: .color(Self.selectionSkyBlue), lineWidth: 2.2)
             }
 
@@ -1653,7 +1710,6 @@ struct MindMapCanvas: View {
             let contentTop = r.minY + style.padding.height
             let contentMaxX = r.maxX - style.padding.width
 
-            // Done icon
             if style.isDone {
                 let check = nodeCtx.resolve(Image(systemName: "checkmark.circle.fill"))
                 var checkCopy = check
@@ -1662,7 +1718,6 @@ struct MindMapCanvas: View {
                 cursorX += 18
             }
 
-            // Markers & Stickers
             if let markers = node?.markerList, !markers.isEmpty {
                 for marker in markers {
                     drawMarkerBadge(nodeCtx, marker: marker, at: CGPoint(x: cursorX, y: contentTop + 1.5), size: 15.5)
@@ -1671,7 +1726,6 @@ struct MindMapCanvas: View {
                 cursorX += 2
             }
 
-            // Sequence Number Prefix
             if let prefix = style.numberPrefix, !prefix.isEmpty {
                 let prefixColor: Color = if isRoot {
                     palette.rootText.opacity(0.9)
@@ -1690,7 +1744,6 @@ struct MindMapCanvas: View {
                 cursorX += ceil(pSize.width) + 5
             }
 
-            // Primary Title Text
             let titleString = (isRoot && root == nil) ? rootTitle : (id.map(label) ?? rootTitle)
             let defaultNodeTextColor: Color = if isRoot {
                 palette.rootText
@@ -1725,7 +1778,6 @@ struct MindMapCanvas: View {
             let titleRowHeight = max(ceil(titleMeasured.height), style.markerCount > 0 ? 18 : 16)
             var bodyBottomY = contentTop + titleRowHeight
 
-            // 2b. Attached Image Thumbnail Preview
             if let firstImgName = style.imageFilenames.first {
                 let imgRect = CGRect(
                     x: r.minX + style.padding.width,
@@ -1773,7 +1825,6 @@ struct MindMapCanvas: View {
                 bodyBottomY = imgRect.maxY
             }
 
-            // 3. Inline Node Note Callout Box (visually separated from body text, capped cleanly)
             if let note = style.noteText, !note.isEmpty {
                 let noteTop = bodyBottomY + 5
                 let noteHeight = min(84, max(18, r.maxY - style.padding.height - noteTop))
@@ -1808,7 +1859,6 @@ struct MindMapCanvas: View {
                 )
             }
 
-            // 4. Card Indicator Badge on Top-Trailing Corner
             if let node, (!isRoot || root != nil) {
                 drawCardBadge(nodeCtx, node: node, level: level, nodeRect: r)
             }
@@ -1883,7 +1933,7 @@ struct MindMapCanvas: View {
         }
     }
 
-    private func drawCollapsePills(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect?) {
+    private func drawCollapsePills(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGPoint, cullRect: CGRect?) {
         for key in result.order {
             guard let id = key, let frame = result.frames[key], frame.depth > 0 else { continue }
             guard tree.hasChildren(id) && (frame.hasHiddenChildren || id == selected) else { continue }
@@ -1918,51 +1968,88 @@ struct MindMapCanvas: View {
         }
     }
 
-    private func drawRelations(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGFloat, cullRect: CGRect? = nil) {
+    private func drawRelations(_ ctx: GraphicsContext, result: MindMapLayout.Result, margin m: CGPoint, cullRect: CGRect? = nil) {
         for rel in relations {
             guard let a = result.frames[rel.fromNodeID], let b = result.frames[rel.toNodeID] else { continue }
-            let ra = a.rect.offsetBy(dx: m, dy: m)
-            let rb = b.rect.offsetBy(dx: m, dy: m)
-            let curve = MindMapEdges.relationCurve(
-                from: ra,
-                to: rb,
-                curvature: rel.curvature
-            )
-            if let cullRect {
-                let bounds = ra.union(rb).union(CGRect(x: curve.control.x - 16, y: curve.control.y - 16, width: 32, height: 32))
-                if !bounds.intersects(cullRect) { continue }
-            }
+            let ra = a.rect.offsetBy(dx: m.x, dy: m.y)
+            let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
+            let curve = CubicRelationGeometry.resolve(from: ra, to: rb, relation: rel)
+            if let cullRect, !curve.boundingBox.insetBy(dx: -32, dy: -32).intersects(cullRect) { continue }
+
+            let isSelectedRel = (selectedRelationID == rel.id)
             let c = rel.color.color
-            var path = Path()
-            path.move(to: curve.start)
-            path.addQuadCurve(to: curve.end, control: curve.control)
+            drawCubicArrow(ctx, curve: curve, color: c, isSelected: isSelectedRel)
+        }
+
+        // Live rubber-band preview curve while creating a new relationship arrow
+        if let sourceID = arrowSourceID,
+           let sourceFrame = result.frames[sourceID],
+           let hoverPt = arrowHoverPoint {
+            let ra = sourceFrame.rect.offsetBy(dx: m.x, dy: m.y)
+            let targetRect = hoveredArrowTargetID.flatMap { tid in
+                result.frames[tid]?.rect.offsetBy(dx: m.x, dy: m.y)
+            }
+            let previewCurve = CubicRelationGeometry.preview(from: ra, to: hoverPt, hoveredTargetRect: targetRect)
+            if cullRect == nil || previewCurve.boundingBox.insetBy(dx: -32, dy: -32).intersects(cullRect!) {
+                drawCubicArrow(ctx, curve: previewCurve, color: .orange, isSelected: false, isPreview: true)
+            }
+        }
+    }
+
+    private func drawCubicArrow(
+        _ ctx: GraphicsContext,
+        curve: CubicRelationGeometry,
+        color c: Color,
+        isSelected: Bool,
+        isPreview: Bool = false
+    ) {
+        var path = Path()
+        path.move(to: curve.start)
+        path.addCurve(to: curve.end, control1: curve.c1, control2: curve.c2)
+
+        if isSelected {
             ctx.stroke(
                 path,
-                with: .color(c.opacity(0.92)),
-                style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [6, 4])
+                with: .color(c.opacity(0.20)),
+                style: StrokeStyle(lineWidth: 6.5, lineCap: .round)
             )
-
-            let dotRect = CGRect(x: curve.start.x - 3, y: curve.start.y - 3, width: 6, height: 6)
-            ctx.fill(Path(ellipseIn: dotRect), with: .color(c))
-
-            let tx = curve.end.x - curve.control.x
-            let ty = curve.end.y - curve.control.y
-            let angle = atan2(ty, tx)
-            let headLength: CGFloat = 10
-            let spread: CGFloat = .pi / 6
-            var arrow = Path()
-            arrow.move(to: curve.end)
-            arrow.addLine(to: CGPoint(
-                x: curve.end.x - headLength * cos(angle - spread),
-                y: curve.end.y - headLength * sin(angle - spread)
-            ))
-            arrow.addLine(to: CGPoint(
-                x: curve.end.x - headLength * cos(angle + spread),
-                y: curve.end.y - headLength * sin(angle + spread)
-            ))
-            arrow.closeSubpath()
-            ctx.fill(arrow, with: .color(c))
+            // Dashed tangent guide lines connecting anchor points to draggable control points P1 & P2
+            var guides = Path()
+            guides.move(to: curve.start)
+            guides.addLine(to: curve.c1)
+            guides.move(to: curve.end)
+            guides.addLine(to: curve.c2)
+            ctx.stroke(
+                guides,
+                with: .color(Self.selectionSkyBlue.opacity(0.82)),
+                style: StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [4, 3])
+            )
         }
+
+        ctx.stroke(
+            path,
+            with: .color(c.opacity(isPreview ? 0.78 : 0.94)),
+            style: StrokeStyle(lineWidth: isSelected ? 2.4 : 2.0, lineCap: .round, dash: [7, 4])
+        )
+
+        let dotRect = CGRect(x: curve.start.x - 3.5, y: curve.start.y - 3.5, width: 7, height: 7)
+        ctx.fill(Path(ellipseIn: dotRect), with: .color(c))
+
+        let angle = curve.endTangentAngle
+        let headLength: CGFloat = isSelected ? 11.5 : 10.5
+        let spread: CGFloat = .pi / 6.2
+        var arrow = Path()
+        arrow.move(to: curve.end)
+        arrow.addLine(to: CGPoint(
+            x: curve.end.x - headLength * cos(angle - spread),
+            y: curve.end.y - headLength * sin(angle - spread)
+        ))
+        arrow.addLine(to: CGPoint(
+            x: curve.end.x - headLength * cos(angle + spread),
+            y: curve.end.y - headLength * sin(angle + spread)
+        ))
+        arrow.closeSubpath()
+        ctx.fill(arrow, with: .color(c))
     }
 
     @ViewBuilder
@@ -1994,29 +2081,303 @@ struct MindMapCanvas: View {
     }
 
     @ViewBuilder
-    private func relationPillView(rel: MindMapRelation, at mid: CGPoint) -> some View {
-        Button {
-            onSelectRelation?(rel)
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 8.5, weight: .bold))
-                if !rel.label.isEmpty {
-                    Text(rel.label)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .lineLimit(1)
+    private func relationInteractiveOverlay(
+        rel: MindMapRelation,
+        sourceRect: CGRect,
+        targetRect: CGRect,
+        curve: CubicRelationGeometry,
+        isSelected: Bool,
+        isEditingLabel: Bool,
+        scale s: CGFloat
+    ) -> some View {
+        RelationInteractiveControlOverlay(
+            relation: rel,
+            sourceRect: sourceRect,
+            targetRect: targetRect,
+            curve: curve,
+            isSelected: isSelected,
+            isEditingLabel: isEditingLabel,
+            canvasColor: palette.canvas,
+            isDarkCanvas: palette.isDark,
+            scale: s,
+            onTapPill: { onTapRelation?(rel) },
+            onRequestEditLabel: { onEditRelationLabel?(rel) },
+            onLiveUpdate: { onLiveUpdateRelation?($0) },
+            onCommit: { onCommitRelation?($0) },
+            onDelete: { onDeleteRelation?(rel.id) }
+        )
+    }
+}
+
+/// Type-erased `ViewModifier` wrapper so `MindMapCanvas` can toggle drag/drop modifiers cleanly without branching view identities.
+private struct AnyViewModifier: ViewModifier {
+    private let applyClosure: (AnyView) -> AnyView
+
+    init<M: ViewModifier>(_ modifier: M) {
+        self.applyClosure = { AnyView($0.modifier(modifier)) }
+    }
+
+    func body(content: Content) -> some View {
+        applyClosure(AnyView(content))
+    }
+}
+
+// MARK: - Interactive Cubic Bézier Relation Overlay (2 Draggable Control Points + Inline Text Description)
+
+private struct RelationInteractiveControlOverlay: View {
+    let relation: MindMapRelation
+    let sourceRect: CGRect
+    let targetRect: CGRect
+    let curve: CubicRelationGeometry
+    let isSelected: Bool
+    let isEditingLabel: Bool
+    let canvasColor: Color
+    let isDarkCanvas: Bool
+    let scale: CGFloat
+    let onTapPill: () -> Void
+    let onRequestEditLabel: () -> Void
+    let onLiveUpdate: (MindMapRelation) -> Void
+    let onCommit: (MindMapRelation) -> Void
+    let onDelete: () -> Void
+
+    @State private var draftLabel: String = ""
+    @FocusState private var labelFocused: Bool
+
+    var body: some View {
+        let midScaled = CGPoint(x: curve.mid.x * scale, y: curve.mid.y * scale)
+
+        Group {
+            // 1. Midpoint Text Description Capsule (Inline Editor or Clickable/Double-Clickable Label)
+            if isEditingLabel {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(relation.color.color)
+                    TextField("输入箭头文字描述…", text: $draftLabel)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(minWidth: 96, maxWidth: 180)
+                        .focused($labelFocused)
+                        .onSubmit {
+                            commitLabel()
+                        }
+                    Button {
+                        commitLabel()
+                    } label: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(relation.color.color)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(canvasColor))
+                .overlay(Capsule().strokeBorder(relation.color.color, lineWidth: 1.6))
+                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+                .position(midScaled)
+                .onAppear {
+                    draftLabel = relation.label
+                    DispatchQueue.main.async {
+                        labelFocused = true
+                    }
+                }
+            } else {
+                Button {
+                    if isSelected {
+                        onRequestEditLabel()
+                    } else {
+                        onTapPill()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 9, weight: .bold))
+                        if !relation.label.isEmpty {
+                            Text(relation.label)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                        } else if isSelected {
+                            Text("点击添加描述")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .opacity(0.8)
+                        }
+                    }
+                    .foregroundStyle(relation.color.color)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(canvasColor))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isSelected ? MindMapCanvas.selectionSkyBlue : relation.color.color.opacity(0.88),
+                            lineWidth: isSelected ? 1.8 : 1.2
+                        )
+                    )
+                    .shadow(color: .black.opacity(isSelected ? 0.16 : 0.08), radius: isSelected ? 4 : 2, y: 1)
+                }
+                .buttonStyle(.plain)
+                .help(isSelected ? "点击直接编辑箭头文字描述" : "点击选中箭头并调节控制点")
+                .position(midScaled)
+            }
+
+            // 2. Two Draggable Cubic Bézier Control Points (P1 & P2) + Compact Action Bar when Selected
+            if isSelected {
+                controlPointHandle(
+                    at: CGPoint(x: curve.c1.x * scale, y: curve.c1.y * scale),
+                    isControl1: true
+                )
+                controlPointHandle(
+                    at: CGPoint(x: curve.c2.x * scale, y: curve.c2.y * scale),
+                    isControl1: false
+                )
+
+                if !isEditingLabel {
+                    HStack(spacing: 6) {
+                        Button {
+                            onRequestEditLabel()
+                        } label: {
+                            Label("描述", systemImage: "character.cursor.ibeam")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().frame(height: 12)
+
+                        ForEach([NodeColor.orange, .red, .blue, .green, .purple, .gray], id: \.self) { c in
+                            Button {
+                                var updated = relation
+                                updated.color = c
+                                onCommit(updated)
+                            } label: {
+                                Circle()
+                                    .fill(c.color)
+                                    .frame(width: 13, height: 13)
+                                    .overlay {
+                                        if relation.color == c {
+                                            Circle().strokeBorder(Color.white, lineWidth: 1.5)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if relation.hasCustomControlPoints {
+                            Divider().frame(height: 12)
+                            Button {
+                                var updated = relation
+                                updated.resetControlPoints()
+                                onCommit(updated)
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 10.5, weight: .bold))
+                            }
+                            .buttonStyle(.plain)
+                            .help("重置箭头控制点弧度")
+                        }
+
+                        Divider().frame(height: 12)
+
+                        Button(role: .destructive) {
+                            onDelete()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.red)
+                        }
+                        .buttonStyle(.plain)
+                        .help("删除此箭头关联")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
+                    .position(x: midScaled.x, y: midScaled.y + 30)
                 }
             }
-            .foregroundStyle(rel.color.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(Capsule().fill(palette.canvas))
-            .overlay(Capsule().strokeBorder(rel.color.color.opacity(0.85), lineWidth: 1.2))
-            .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
         }
-        .buttonStyle(.plain)
-        .disabled(onSelectRelation == nil)
-        .position(mid)
+    }
+
+    private func controlPointHandle(at scaledPoint: CGPoint, isControl1: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color.white)
+                .frame(width: 13, height: 13)
+                .overlay(
+                    Circle()
+                        .strokeBorder(MindMapCanvas.selectionSkyBlue, lineWidth: 2.6)
+                )
+                .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+        }
+        .frame(width: 30, height: 30)
+        .contentShape(Circle())
+        .help("拖拽自由调节箭头曲线弧度（双击重置此控制点）")
+        .onTapGesture(count: 2) {
+            var updated = relation
+            if isControl1 {
+                updated.control1DX = nil
+                updated.control1DY = nil
+            } else {
+                updated.control2DX = nil
+                updated.control2DY = nil
+            }
+            onCommit(updated)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named("mindMapCanvasSpace"))
+                .onChanged { value in
+                    let unscaled = CGPoint(
+                        x: value.location.x / max(scale, 0.04),
+                        y: value.location.y / max(scale, 0.04)
+                    )
+                    var updated = relation
+                    // Lock both handles into explicit coordinates once dragged so the twin handle stays stable
+                    if updated.control1DX == nil || updated.control1DY == nil {
+                        updated.control1DX = Double(curve.c1.x - sourceRect.midX)
+                        updated.control1DY = Double(curve.c1.y - sourceRect.midY)
+                    }
+                    if updated.control2DX == nil || updated.control2DY == nil {
+                        updated.control2DX = Double(curve.c2.x - targetRect.midX)
+                        updated.control2DY = Double(curve.c2.y - targetRect.midY)
+                    }
+                    if isControl1 {
+                        updated.control1DX = Double(unscaled.x - sourceRect.midX)
+                        updated.control1DY = Double(unscaled.y - sourceRect.midY)
+                    } else {
+                        updated.control2DX = Double(unscaled.x - targetRect.midX)
+                        updated.control2DY = Double(unscaled.y - targetRect.midY)
+                    }
+                    onLiveUpdate(updated)
+                }
+                .onEnded { value in
+                    let unscaled = CGPoint(
+                        x: value.location.x / max(scale, 0.04),
+                        y: value.location.y / max(scale, 0.04)
+                    )
+                    var updated = relation
+                    if updated.control1DX == nil || updated.control1DY == nil {
+                        updated.control1DX = Double(curve.c1.x - sourceRect.midX)
+                        updated.control1DY = Double(curve.c1.y - sourceRect.midY)
+                    }
+                    if updated.control2DX == nil || updated.control2DY == nil {
+                        updated.control2DX = Double(curve.c2.x - targetRect.midX)
+                        updated.control2DY = Double(curve.c2.y - targetRect.midY)
+                    }
+                    if isControl1 {
+                        updated.control1DX = Double(unscaled.x - sourceRect.midX)
+                        updated.control1DY = Double(unscaled.y - sourceRect.midY)
+                    } else {
+                        updated.control2DX = Double(unscaled.x - targetRect.midX)
+                        updated.control2DY = Double(unscaled.y - targetRect.midY)
+                    }
+                    onCommit(updated)
+                }
+        )
+        .position(scaledPoint)
+    }
+
+    private func commitLabel() {
+        var updated = relation
+        updated.label = draftLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        onCommit(updated)
     }
 }
 
@@ -2132,22 +2493,25 @@ private struct NodeDragDrop: ViewModifier {
     }
 }
 
-// MARK: - Live Scroll Geometry & macOS Middle-Mouse Wheel Drag Panning
+// MARK: - Quantized Scroll Geometry Observer (Zero Overhead on Standard Maps)
 
 private struct ScrollVisibleRectObserver: ViewModifier {
+    let isEnabled: Bool
+    let quantizationStep: CGFloat
     let onVisibleRectChanged: (CGRect) -> Void
 
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, *) {
+        if isEnabled, #available(iOS 18.0, macOS 15.0, *) {
+            let step = max(quantizationStep, 32)
             content.onScrollGeometryChange(
                 for: CGRect.self,
                 of: { geo in
                     let r = geo.visibleRect
                     return CGRect(
-                        x: (r.origin.x / 32).rounded() * 32,
-                        y: (r.origin.y / 32).rounded() * 32,
-                        width: max(64, (r.size.width / 32).rounded(.up) * 32),
-                        height: max(64, (r.size.height / 32).rounded(.up) * 32)
+                        x: (r.origin.x / step).rounded() * step,
+                        y: (r.origin.y / step).rounded() * step,
+                        width: max(step, (r.size.width / step).rounded(.up) * step),
+                        height: max(step, (r.size.height / step).rounded(.up) * step)
                     )
                 },
                 action: { _, newRect in
@@ -2160,102 +2524,7 @@ private struct ScrollVisibleRectObserver: ViewModifier {
     }
 }
 
-#if os(macOS)
-import AppKit
-
-/// Enables pressing and dragging the middle mouse button / scroll wheel (`按住鼠标滚轮拖动移动`)
-/// to pan the Mind Map `NSScrollView` smoothly with a closed-hand cursor on macOS.
-private struct MiddleMouseScrollPanBridge: NSViewRepresentable {
-    func makeNSView(context: Context) -> MiddleMousePanNSView {
-        MiddleMousePanNSView()
-    }
-
-    func updateNSView(_ nsView: MiddleMousePanNSView, context: Context) {}
-}
-
-private final class MiddleMousePanNSView: NSView {
-    private nonisolated(unsafe) var monitor: Any?
-    private var isPanning = false
-    private var lastWindowLocation: NSPoint = .zero
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        tearDownMonitor()
-        guard window != nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]) { [weak self] event in
-            guard let self else { return event }
-            return self.handleMouseEvent(event)
-        }
-    }
-
-    deinit {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
-    }
-
-    private func tearDownMonitor() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-        if isPanning {
-            isPanning = false
-            NSCursor.arrow.set()
-        }
-    }
-
-    private func handleMouseEvent(_ event: NSEvent) -> NSEvent? {
-        guard let win = self.window,
-              event.window === win,
-              let scrollView = self.enclosingScrollView else {
-            return event
-        }
-        switch event.type {
-        case .otherMouseDown:
-            let ptInScroll = scrollView.convert(event.locationInWindow, from: nil)
-            guard scrollView.bounds.contains(ptInScroll) else { return event }
-            isPanning = true
-            lastWindowLocation = event.locationInWindow
-            NSCursor.closedHand.set()
-            return nil
-
-        case .otherMouseDragged:
-            guard isPanning, let docView = scrollView.documentView else { return event }
-            let nowPt = event.locationInWindow
-            let dx = nowPt.x - lastWindowLocation.x
-            let dy = nowPt.y - lastWindowLocation.y
-            lastWindowLocation = nowPt
-
-            let clip = scrollView.contentView
-            var newOrigin = clip.bounds.origin
-            newOrigin.x -= dx
-            newOrigin.y += clip.isFlipped ? dy : -dy
-
-            let maxX = max(0, docView.bounds.width - clip.bounds.width)
-            let maxY = max(0, docView.bounds.height - clip.bounds.height)
-            newOrigin.x = min(max(0, newOrigin.x), maxX)
-            newOrigin.y = min(max(0, newOrigin.y), maxY)
-
-            clip.scroll(to: newOrigin)
-            scrollView.reflectScrolledClipView(clip)
-            NSCursor.closedHand.set()
-            return nil
-
-        case .otherMouseUp:
-            guard isPanning else { return event }
-            isPanning = false
-            NSCursor.arrow.set()
-            return nil
-
-        default:
-            return event
-        }
-    }
-}
-#endif
-
-// MARK: - Interactive Mind Map View (Memoized Layout + Live Viewport Tracking + Instant Selection)
+// MARK: - Interactive Mind Map View (Memoized Layout + Focal Zoom + Direct Marquee + Cubic Arrows)
 
 private struct LayoutMemoKey: Equatable {
     var tree: OutlineTree
@@ -2269,44 +2538,53 @@ private struct LayoutMemoKey: Equatable {
     var noteEditing: RowID?
 }
 
-private struct CanvasScrollOffsetKey: PreferenceKey {
-    static let defaultValue: CGPoint = .zero
-    static func reduce(value: inout CGPoint, nextValue: () -> CGPoint) {
-        value = nextValue()
-    }
+private enum CanvasTapTarget: Equatable {
+    case node(RowID)
+    case virtualRoot
+    case relation(String)
 }
 
 struct MindMapView: View {
     @Environment(AppModel.self) private var app
     @Bindable var store: DocumentStore
 
+    @State private var viewportController = CanvasViewportController()
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
+    @State private var didInitialCenter = false
+
     @State private var selected: RowID?
-    /// Persistent marquee / Cmd-click multi-selection linked to boundary, summary brace, batch card & style actions (`image3.png`).
+    @State private var isRootSelected = false
+    /// Persistent marquee / Cmd-click multi-selection linked to boundary, summary brace, batch card & style actions.
     @State private var multiSelected: Set<RowID> = []
     @State private var editing: RowID?
+    @State private var isEditingRootTitle = false
     /// Direct inline note editing inside the Mind Map node (no modal sheet!).
     @State private var noteEditing: RowID?
     @State private var initialEditSeed: String?
     @State private var liveWidths: [RowID: CGFloat] = [:]
 
-    // Memoized layout & live scroll viewport rect so scrolling/zooming 3000+ nodes never clips or recomputes layout!
+    // Memoized layout & optional viewport rect (only active on >16-tile mega-maps or when minimap is open)
     @State private var memoKey: LayoutMemoKey?
     @State private var memoResult: MindMapLayout.Result?
-    @State private var scrollOrigin: CGPoint = .zero
     @State private var liveScrollVisibleRect: CGRect?
 
-    // Instant 1st-tap + fast double-tap detector
-    @State private var lastTappedID: RowID?
+    // Two-stage double-click detector: 1st click selects (0ms), 2nd click enters topic editing,
+    // and double-clicking inside the active native editor selects all node text!
+    @State private var lastTapTarget: CanvasTapTarget?
     @State private var lastTapTimestamp: TimeInterval = 0
 
-    // XMind Relationship Arrow mode & editor
+    // Cubic Bézier Relationship Arrows (control-point handles + inline description)
     @State private var arrowSourceID: RowID?
-    @State private var editingRelation: MindMapRelation?
+    @State private var arrowHoverPoint: CGPoint?
+    @State private var selectedRelationID: String?
+    @State private var editingRelationLabelID: String?
+    @State private var liveRelationOverride: MindMapRelation?
 
-    // XMind Marquee Box-Select & Group Boundary editor
+    // Marquee Box-Select (direct empty-canvas drag on macOS + 1-tap toggle for iOS/macOS) & Group Boundary editor
     @State private var isBoxSelecting = false
+    @State private var isDirectMarqueeDragging = false
+    @State private var marqueeAdditiveBase: Set<RowID> = []
     @State private var marqueeStart: CGPoint?
     @State private var marqueeCurrent: CGPoint?
     @State private var editingGroup: MindMapGroup?
@@ -2355,16 +2633,38 @@ struct MindMapView: View {
         )
     }
 
+    private var isAnyInlineEditorActive: Bool {
+        editing != nil || isEditingRootTitle || noteEditing != nil || editingRelationLabelID != nil
+    }
+
     var body: some View {
         let layout = currentLayout
+        let m = MindMapCanvas.workspaceMargin
         let natural = CGSize(
-            width: layout.bounds.width + MindMapCanvas.margin * 2,
-            height: layout.bounds.height + MindMapCanvas.margin * 2
+            width: layout.bounds.width + m.x * 2,
+            height: layout.bounds.height + m.y * 2
         )
         let s = max(scale, 0.04)
         let scaledSize = CGSize(width: natural.width * s, height: natural.height * s)
-        let liveMarqueeHits = marqueeSelectedNodes(in: layout)
-        let highlightedSet = isBoxSelecting ? liveMarqueeHits : multiSelected
+        let tileCols = max(1, Int(ceil(max(scaledSize.width, 1) / 2048)))
+        let tileRows = max(1, Int(ceil(max(scaledSize.height, 1) / 2048)))
+        let needsTileCulling = (tileCols * tileRows) > 16
+        let shouldTrackViewport = needsTileCulling || store.showMinimap
+
+        let isMarqueeActive = isDirectMarqueeDragging || isBoxSelecting
+        let liveMarqueeHits = isMarqueeActive
+            ? marqueeAdditiveBase.union(marqueeSelectedNodes(in: layout, active: isMarqueeActive))
+            : []
+        let highlightedSet = isMarqueeActive ? liveMarqueeHits : multiSelected
+        let effectiveRelations: [MindMapRelation] = if let override = liveRelationOverride {
+            store.mapRelations.map { $0.id == override.id ? override : $0 }
+        } else {
+            store.mapRelations
+        }
+        let hoveredTargetID = arrowSourceID != nil
+            ? hitNodeAt(arrowHoverPoint, in: layout, excluding: arrowSourceID)
+            : nil
+
         let isDarkCanvas = store.mapTheme.palette.isDark
         let searchQueryTrimmed = store.mapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let searchMatchesList = store.mapSearchMatches
@@ -2383,8 +2683,8 @@ struct MindMapView: View {
                 )
             } else {
                 CGRect(
-                    x: max(0, (-scrollOrigin.x - padX) / s),
-                    y: max(0, (-scrollOrigin.y - padY) / s),
+                    x: max(0, (natural.width * 0.5) - (geo.size.width / (2 * s))),
+                    y: max(0, (natural.height * 0.5) - (geo.size.height / (2 * s))),
                     width: geo.size.width / s,
                     height: geo.size.height / s
                 )
@@ -2394,9 +2694,60 @@ struct MindMapView: View {
                 ScrollView([.horizontal, .vertical]) {
                     ZStack(alignment: .topLeading) {
                         #if os(macOS)
-                        MiddleMouseScrollPanBridge()
-                            .frame(width: 1, height: 1)
-                            .allowsHitTesting(false)
+                        MacCanvasInteractionBridge(
+                            controller: viewportController,
+                            isActive: store.viewMode != .outline,
+                            scale: s,
+                            padX: padX,
+                            padY: padY,
+                            isEditingText: isAnyInlineEditorActive || store.isSearchingMap,
+                            isLinkingArrow: arrowSourceID != nil,
+                            canStartMarqueeAt: { canvasPt in
+                                canStartDirectMarquee(at: canvasPt, in: layout, relations: effectiveRelations)
+                            },
+                            onFocalZoomFactor: { factor, anchorInViewport in
+                                applyFocalZoom(
+                                    factor: factor,
+                                    anchorInViewport: anchorInViewport,
+                                    naturalSize: natural,
+                                    viewportSize: geo.size,
+                                    animated: false
+                                )
+                            },
+                            onMarqueeChanged: { origin, current, additive in
+                                if !isDirectMarqueeDragging {
+                                    isDirectMarqueeDragging = true
+                                    isRootSelected = false
+                                    selectedRelationID = nil
+                                    editingRelationLabelID = nil
+                                    if additive {
+                                        var seed = multiSelected
+                                        if seed.isEmpty, let sel = selected { seed.insert(sel) }
+                                        marqueeAdditiveBase = seed
+                                    } else {
+                                        marqueeAdditiveBase = []
+                                    }
+                                }
+                                marqueeStart = origin
+                                marqueeCurrent = current
+                            },
+                            onMarqueeEnded: { origin, current, additive in
+                                marqueeStart = origin
+                                marqueeCurrent = current
+                                let finalSet = marqueeAdditiveBase.union(marqueeSelectedNodes(in: layout, active: true))
+                                let hits = Array(finalSet).sorted()
+                                isDirectMarqueeDragging = false
+                                marqueeAdditiveBase = []
+                                marqueeStart = nil
+                                marqueeCurrent = nil
+                                commitMarqueeSelection(hits, additive: additive)
+                            },
+                            onArrowHover: { hoverPt in
+                                arrowHoverPoint = hoverPt
+                            }
+                        )
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
                         #endif
 
                         MindMapCanvas(
@@ -2408,13 +2759,14 @@ struct MindMapView: View {
                             edgeStyle: store.mapEdge,
                             uniformWidth: store.mapUniformWidth,
                             compact: store.mapCompact,
-                            relations: store.mapRelations,
+                            relations: effectiveRelations,
                             groups: store.mapGroups,
                             liveWidths: liveWidths,
                             mastery: store.mastery,
                             heatmap: store.heatmap,
                             showGrid: app.preferences.showCanvasGrid,
                             selected: multiSelected.count > 1 ? nil : selected,
+                            isRootSelected: isRootSelected && multiSelected.isEmpty && selected == nil,
                             highlight: highlightedSet,
                             isSearchActive: store.isSearchingMap && !searchQueryTrimmed.isEmpty,
                             searchMatches: Set(searchMatchesList),
@@ -2422,14 +2774,21 @@ struct MindMapView: View {
                             isRecallMode: store.isRecallMode,
                             revealedRecallNodes: store.revealedRecallNodes,
                             editing: editing,
+                            isEditingRootTitle: isEditingRootTitle,
                             noteEditing: noteEditing,
                             initialEditSeed: initialEditSeed,
+                            selectedRelationID: selectedRelationID,
+                            editingRelationLabelID: editingRelationLabelID,
+                            arrowSourceID: arrowSourceID,
+                            arrowHoverPoint: arrowHoverPoint,
+                            hoveredArrowTargetID: hoveredTargetID,
                             precomputedLayout: layout,
-                            visibleCanvasRect: visibleUnscaled,
+                            visibleCanvasRect: needsTileCulling ? visibleUnscaled : nil,
                             zoomScale: s,
+                            canvasMargin: m,
                             showQuickAddButtons: true,
                             onSpatialTap: { pt in
-                                handleCanvasSpatialTap(at: pt, in: layout)
+                                handleCanvasSpatialTap(at: pt, in: layout, relations: effectiveRelations)
                             },
                             onSelectNode: selectNodeInstant,
                             onToggleCollapse: {
@@ -2439,6 +2798,9 @@ struct MindMapView: View {
                             onQuickAddChild: { parentID in
                                 quickAddChildNode(under: parentID)
                             },
+                            onQuickAddRootChild: {
+                                quickAddRootChildNode()
+                            },
                             onQuickAddSibling: { siblingID in
                                 quickAddSiblingNode(after: siblingID)
                             },
@@ -2446,6 +2808,18 @@ struct MindMapView: View {
                             onCancelEdit: {
                                 initialEditSeed = nil
                                 editing = nil
+                                focused = true
+                            },
+                            onCommitRootTitleEdit: { newTitle, typedChars in
+                                let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmed.isEmpty {
+                                    store.rename(trimmed, precountedTypedChars: typedChars)
+                                }
+                                isEditingRootTitle = false
+                                focused = true
+                            },
+                            onCancelRootTitleEdit: {
+                                isEditingRootTitle = false
                                 focused = true
                             },
                             onCommitNoteEdit: commitInlineNoteEdit,
@@ -2474,9 +2848,37 @@ struct MindMapView: View {
                                 liveWidths.removeValue(forKey: id)
                                 store.setCustomWidth(width, ids: [id])
                             },
-                            onSelectRelation: { editingRelation = $0 },
+                            onTapRelation: { rel in
+                                selectRelation(rel)
+                            },
+                            onEditRelationLabel: { rel in
+                                isRootSelected = false
+                                selected = nil
+                                multiSelected.removeAll()
+                                selectedRelationID = rel.id
+                                editingRelationLabelID = rel.id
+                                focused = false
+                            },
+                            onLiveUpdateRelation: { rel in
+                                liveRelationOverride = rel
+                            },
+                            onCommitRelation: { rel in
+                                liveRelationOverride = nil
+                                store.upsertRelation(rel)
+                                if editingRelationLabelID == rel.id {
+                                    editingRelationLabelID = nil
+                                    focused = true
+                                }
+                            },
+                            onDeleteRelation: { id in
+                                liveRelationOverride = nil
+                                if selectedRelationID == id { selectedRelationID = nil }
+                                if editingRelationLabelID == id { editingRelationLabelID = nil }
+                                store.deleteRelation(id: id)
+                                focused = true
+                            },
                             onSelectGroup: { editingGroup = $0 },
-                            onDrop: (isBoxSelecting || arrowSourceID != nil) ? nil : { store.reparent($0, under: $1) },
+                            onDrop: (isMarqueeActive || arrowSourceID != nil) ? nil : { store.reparent($0, under: $1) },
                             contextMenu: { id in
                                 AnyView(
                                     Group {
@@ -2494,8 +2896,7 @@ struct MindMapView: View {
                                             Label("向此节点插入图片…", systemImage: "photo.badge.plus")
                                         }
                                         Button {
-                                            arrowSourceID = id
-                                            isBoxSelecting = false
+                                            startArrowLink(from: id)
                                         } label: {
                                             Label("从此节点引出箭头引用…", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
                                         }
@@ -2510,10 +2911,7 @@ struct MindMapView: View {
                                             Label("为此分支添加概要描述…", systemImage: "curlybraces")
                                         }
                                         Button {
-                                            editing = nil
-                                            noteEditing = nil
-                                            arrowSourceID = nil
-                                            isBoxSelecting = true
+                                            enableExplicitBoxSelect()
                                         } label: {
                                             Label("开启拖拽框选多节点…", systemImage: "selection.pin.in.out")
                                         }
@@ -2522,7 +2920,35 @@ struct MindMapView: View {
                             }
                         )
 
-                        // Interactive crisp sky-blue marquee box-select overlay (`image3.png`)
+                        #if !os(macOS)
+                        // Touch drag rubber-band preview & drop-to-connect while linking an arrow on iOS / iPadOS
+                        if arrowSourceID != nil {
+                            Color.clear
+                                .frame(width: scaledSize.width, height: scaledSize.height)
+                                .contentShape(Rectangle())
+                                .onTapGesture(coordinateSpace: .local) { location in
+                                    let pt = CGPoint(x: location.x / s, y: location.y / s)
+                                    handleCanvasSpatialTap(at: pt, in: layout, relations: effectiveRelations)
+                                }
+                                .gesture(
+                                    DragGesture(minimumDistance: 3)
+                                        .onChanged { value in
+                                            arrowHoverPoint = CGPoint(x: value.location.x / s, y: value.location.y / s)
+                                        }
+                                        .onEnded { value in
+                                            let endPt = CGPoint(x: value.location.x / s, y: value.location.y / s)
+                                            if let source = arrowSourceID,
+                                               let targetID = hitNodeAt(endPt, in: layout, excluding: source) {
+                                                completeArrowLink(from: source, to: targetID)
+                                            } else {
+                                                arrowHoverPoint = nil
+                                            }
+                                        }
+                                )
+                        }
+                        #endif
+
+                        // Explicit touch/button box-select drag layer (for iOS/iPadOS and 1-tap `框选` toggle)
                         if isBoxSelecting {
                             Color.black.opacity(0.001)
                                 .frame(width: scaledSize.width, height: scaledSize.height)
@@ -2534,73 +2960,57 @@ struct MindMapView: View {
                                             marqueeCurrent = CGPoint(x: value.location.x / s, y: value.location.y / s)
                                         }
                                         .onEnded { _ in
-                                            let hits = Array(marqueeSelectedNodes(in: layout)).sorted()
+                                            let hits = Array(marqueeSelectedNodes(in: layout, active: true)).sorted()
                                             marqueeStart = nil
                                             marqueeCurrent = nil
                                             isBoxSelecting = false
-                                            if hits.count == 1, let single = hits.first {
-                                                multiSelected.removeAll()
-                                                selectNodeInstant(single)
-                                            } else if hits.count > 1 {
-                                                Haptics.selection(enabled: app.preferences.enableHaptics)
-                                                selected = hits.first
-                                                multiSelected = Set(hits)
-                                            } else {
-                                                multiSelected.removeAll()
-                                            }
+                                            commitMarqueeSelection(hits, additive: false)
                                         }
                                 )
+                        }
 
-                            if let rect = marqueeRect {
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(MindMapCanvas.selectionSkyBlue.opacity(0.11))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .strokeBorder(MindMapCanvas.selectionSkyBlue, lineWidth: 1.5)
-                                    )
-                                    .frame(width: rect.width * s, height: rect.height * s)
-                                    .position(x: rect.midX * s, y: rect.midY * s)
-                                    .allowsHitTesting(false)
-                            }
+                        // Crisp sky-blue marquee rectangle rendered identically for direct drag & toggle mode
+                        if isMarqueeActive, let rect = marqueeRect {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(MindMapCanvas.selectionSkyBlue.opacity(0.11))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(MindMapCanvas.selectionSkyBlue, lineWidth: 1.5)
+                                )
+                                .frame(width: rect.width * s, height: rect.height * s)
+                                .position(x: rect.midX * s, y: rect.midY * s)
+                                .allowsHitTesting(false)
                         }
                     }
-                    .background(
-                        GeometryReader { innerGeo in
-                            Color.clear.preference(
-                                key: CanvasScrollOffsetKey.self,
-                                value: innerGeo.frame(in: .named("mindMapViewport")).origin
-                            )
-                        }
-                    )
                     .padding(.horizontal, padX)
                     .padding(.vertical, padY)
                 }
-                .coordinateSpace(name: "mindMapViewport")
-                .modifier(ScrollVisibleRectObserver { rect in
-                    if rect != liveScrollVisibleRect {
-                        liveScrollVisibleRect = rect
+                .modifier(
+                    ScrollVisibleRectObserver(
+                        isEnabled: shouldTrackViewport,
+                        quantizationStep: store.showMinimap ? 64 : 256
+                    ) { rect in
+                        if rect != liveScrollVisibleRect {
+                            liveScrollVisibleRect = rect
+                        }
                     }
-                })
-                .onPreferenceChange(CanvasScrollOffsetKey.self) { newOrigin in
-                    let quantized = CGPoint(
-                        x: (newOrigin.x / 24).rounded() * 24,
-                        y: (newOrigin.y / 24).rounded() * 24
-                    )
-                    if quantized != scrollOrigin {
-                        scrollOrigin = quantized
-                    }
-                }
-                .scrollDisabled(isBoxSelecting)
+                )
+                .scrollDisabled(isBoxSelecting || isDirectMarqueeDragging)
                 .background(store.mapTheme.palette.canvas)
+                #if !os(macOS)
                 .simultaneousGesture(
                     MagnifyGesture(minimumScaleDelta: 0.005)
                         .onChanged { value in
-                            scale = clamp(baseScale * value.magnification)
+                            let next = clamp(baseScale * value.magnification)
+                            scale = next
+                            store.mapZoomScale = next
                         }
                         .onEnded { _ in
                             baseScale = scale
+                            store.mapZoomScale = scale
                         }
                 )
+                #endif
                 .overlay(alignment: .top) {
                     if store.isSearchingMap || store.isRecallMode || arrowSourceID != nil || isBoxSelecting {
                         NativeGlassContainer(spacing: 8) {
@@ -2627,6 +3037,7 @@ struct MindMapView: View {
                             MindMapMinimapView(
                                 layout: layout,
                                 naturalSize: natural,
+                                margin: m,
                                 visibleRect: visibleUnscaled,
                                 palette: store.mapTheme.palette,
                                 selected: selected
@@ -2637,7 +3048,12 @@ struct MindMapView: View {
                         }
 
                         NativeGlassContainer(spacing: 6) {
-                            floatingZoomPill(viewportSize: geo.size, naturalSize: natural, isDarkCanvas: isDarkCanvas)
+                            floatingZoomPill(
+                                viewportSize: geo.size,
+                                naturalSize: natural,
+                                isDarkCanvas: isDarkCanvas,
+                                proxy: proxy
+                            )
                         }
                     }
                     .padding(.trailing, 14)
@@ -2663,25 +3079,19 @@ struct MindMapView: View {
                                         onToggleInlineTitle: toggleInlineTitleEditing,
                                         onToggleInlineNote: toggleInlineNoteEditing,
                                         onStartArrowLink: { id in
-                                            editing = nil
-                                            noteEditing = nil
-                                            isBoxSelecting = false
-                                            arrowSourceID = id
+                                            startArrowLink(from: id)
                                         },
                                         onCancelModes: {
-                                            arrowSourceID = nil
-                                            isBoxSelecting = false
-                                            marqueeStart = nil
-                                            marqueeCurrent = nil
-                                            multiSelected.removeAll()
+                                            cancelTransientModes(clearMultiSelect: true)
                                         },
                                         onToggleBoxSelect: {
-                                            editing = nil
-                                            noteEditing = nil
-                                            arrowSourceID = nil
-                                            isBoxSelecting.toggle()
-                                            marqueeStart = nil
-                                            marqueeCurrent = nil
+                                            if isBoxSelecting {
+                                                isBoxSelecting = false
+                                                marqueeStart = nil
+                                                marqueeCurrent = nil
+                                            } else {
+                                                enableExplicitBoxSelect()
+                                            }
                                         },
                                         onGroupCurrentBranch: createBranchGroup,
                                         onCreateSummaryBrace: createSummaryBrace,
@@ -2736,6 +3146,10 @@ struct MindMapView: View {
                 }
                 .onChange(of: store.focusRequest) { _, req in
                     guard let req else { return }
+                    isRootSelected = false
+                    isEditingRootTitle = false
+                    selectedRelationID = nil
+                    editingRelationLabelID = nil
                     multiSelected.removeAll()
                     selected = req.nodeID
                     if store.viewMode == .mindMap {
@@ -2751,6 +3165,7 @@ struct MindMapView: View {
                 }
                 .onChange(of: store.focusedNodeID) { _, id in
                     guard store.viewMode == .split, let id, id != selected else { return }
+                    isRootSelected = false
                     selected = id
                     DispatchQueue.main.async {
                         withAnimation { proxy.scrollTo("n\(id)", anchor: .center) }
@@ -2758,6 +3173,8 @@ struct MindMapView: View {
                 }
                 .onChange(of: store.scrollToNodeToken) { _, id in
                     guard let id else { return }
+                    isRootSelected = false
+                    selectedRelationID = nil
                     multiSelected.removeAll()
                     selected = id
                     DispatchQueue.main.async {
@@ -2772,7 +3189,7 @@ struct MindMapView: View {
                         DispatchQueue.main.async {
                             isSearchFieldFocused = true
                         }
-                    } else if editing == nil && noteEditing == nil {
+                    } else if !isAnyInlineEditorActive {
                         focused = true
                     }
                 }
@@ -2780,16 +3197,23 @@ struct MindMapView: View {
                     DispatchQueue.main.async { withAnimation { proxy.scrollTo("root", anchor: .center) } }
                 }
                 .onChange(of: store.centerRootToken) { _, _ in
-                    withAnimation { proxy.scrollTo("root", anchor: .center) }
+                    centerRootNode(in: layout, naturalSize: natural, viewportSize: geo.size, proxy: proxy)
                 }
                 .onChange(of: store.fitViewportToken) { _, _ in
-                    fitToViewport(viewportSize: geo.size, naturalSize: natural)
+                    fitToViewport(viewportSize: geo.size, layoutBounds: layout.bounds, naturalSize: natural, proxy: proxy)
                 }
                 .onChange(of: store.zoomTrigger) { _, _ in
+                    let centerAnchor = CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
                     if store.zoomByToken <= 0 {
-                        resetZoom()
+                        resetZoom(anchorInViewport: centerAnchor, naturalSize: natural, viewportSize: geo.size)
                     } else {
-                        zoom(store.zoomByToken)
+                        applyFocalZoom(
+                            factor: store.zoomByToken,
+                            anchorInViewport: centerAnchor,
+                            naturalSize: natural,
+                            viewportSize: geo.size,
+                            animated: true
+                        )
                     }
                 }
                 .onChange(of: store.exportPNGToken) { _, _ in
@@ -2802,16 +3226,24 @@ struct MindMapView: View {
                     sharePNG(layout: layout)
                 }
                 .onAppear {
+                    let savedScale = clamp(store.mapZoomScale)
+                    scale = savedScale
+                    baseScale = savedScale
+                    guard !didInitialCenter else { return }
+                    didInitialCenter = true
                     DispatchQueue.main.async {
                         if store.tree.nodes.count > 180, geo.size.width > 80, geo.size.height > 80 {
-                            let fit = min(geo.size.width / max(natural.width, 1), geo.size.height / max(natural.height, 1))
+                            let contentW = max(layout.bounds.width + 120, 1)
+                            let contentH = max(layout.bounds.height + 120, 1)
+                            let fit = min(geo.size.width / contentW, geo.size.height / contentH)
                             if fit < 0.85 {
                                 let initial = clamp(max(fit, 0.22))
                                 scale = initial
                                 baseScale = initial
+                                store.mapZoomScale = initial
                             }
                         }
-                        proxy.scrollTo("root", anchor: store.mapStructure == .balanced ? .center : .leading)
+                        proxy.scrollTo("root", anchor: .center)
                     }
                 }
             }
@@ -2836,25 +3268,29 @@ struct MindMapView: View {
                 }
             }
         }
-        // CRITICAL IME FIX: Disable outer `.focusable` while an inline native NSTextView/UITextView
-        // or search bar is active so SwiftUI never steals first responder or swallows CJK IME composition!
-        .focusable(editing == nil && noteEditing == nil && !store.isSearchingMap)
+        // CRITICAL IME FIX: Disable outer `.focusable` while in Outline mode or while an inline native NSTextView/UITextView,
+        // relation description field, or search bar is active so SwiftUI never steals CJK IME composition!
+        .focusable(store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap)
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { press in
-            handleKey(press, layout: layout)
+            guard store.viewMode != .outline else { return .ignored }
+            return handleKey(press, layout: layout)
         }
-        .onAppear {
-            if editing == nil && noteEditing == nil {
+        .onChange(of: store.viewMode) { _, mode in
+            if mode == .outline {
+                focused = false
+            } else if !isAnyInlineEditorActive && !store.isSearchingMap {
+                if let fid = store.focusedNodeID, store.tree[fid] != nil {
+                    selected = fid
+                }
                 focused = true
             }
         }
-        .sheet(item: $editingRelation) { rel in
-            RelationEditorSheet(
-                relation: rel,
-                onSave: { store.upsertRelation($0) },
-                onDelete: { store.deleteRelation(id: rel.id) }
-            )
+        .onAppear {
+            if store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap {
+                focused = true
+            }
         }
         .sheet(item: $editingGroup) { grp in
             GroupEditorSheet(
@@ -2875,19 +3311,98 @@ struct MindMapView: View {
 
     // MARK: Quick `+` Child & Sibling Creation
 
+    private func quickAddRootChildNode() {
+        Haptics.softTap(enabled: app.preferences.enableHaptics)
+        isRootSelected = false
+        isEditingRootTitle = false
+        multiSelected.removeAll()
+        store.insertChild(of: store.hoisted)
+    }
+
     private func quickAddChildNode(under parentID: RowID) {
         Haptics.softTap(enabled: app.preferences.enableHaptics)
+        isRootSelected = false
         multiSelected.removeAll()
         store.insertChild(of: parentID)
     }
 
     private func quickAddSiblingNode(after siblingID: RowID) {
         Haptics.softTap(enabled: app.preferences.enableHaptics)
+        isRootSelected = false
         multiSelected.removeAll()
         store.insertSibling(after: siblingID)
     }
 
-    // MARK: Instant 0ms Spatial Hit-Testing + iOS Haptics + Direct Tap-to-Write IME Activation
+    private func startArrowLink(from id: RowID) {
+        editing = nil
+        isEditingRootTitle = false
+        noteEditing = nil
+        editingRelationLabelID = nil
+        selectedRelationID = nil
+        isBoxSelecting = false
+        arrowHoverPoint = nil
+        arrowSourceID = id
+    }
+
+    private func completeArrowLink(from source: RowID, to targetID: RowID) {
+        arrowSourceID = nil
+        arrowHoverPoint = nil
+        guard targetID != source else { return }
+        Haptics.selection(enabled: app.preferences.enableHaptics)
+        let rel = MindMapRelation(fromNodeID: source, toNodeID: targetID, label: "", color: .orange)
+        store.upsertRelation(rel)
+        isRootSelected = false
+        selected = nil
+        multiSelected.removeAll()
+        selectedRelationID = rel.id
+        editingRelationLabelID = rel.id
+        focused = false
+    }
+
+    private func enableExplicitBoxSelect() {
+        editing = nil
+        isEditingRootTitle = false
+        noteEditing = nil
+        editingRelationLabelID = nil
+        selectedRelationID = nil
+        arrowSourceID = nil
+        arrowHoverPoint = nil
+        marqueeStart = nil
+        marqueeCurrent = nil
+        isBoxSelecting = true
+    }
+
+    private func cancelTransientModes(clearMultiSelect: Bool) {
+        arrowSourceID = nil
+        arrowHoverPoint = nil
+        isBoxSelecting = false
+        isDirectMarqueeDragging = false
+        marqueeAdditiveBase = []
+        marqueeStart = nil
+        marqueeCurrent = nil
+        if clearMultiSelect {
+            multiSelected.removeAll()
+        }
+    }
+
+    private func selectRelation(_ rel: MindMapRelation) {
+        Haptics.selection(enabled: app.preferences.enableHaptics)
+        editing = nil
+        isEditingRootTitle = false
+        noteEditing = nil
+        isRootSelected = false
+        selected = nil
+        multiSelected.removeAll()
+        if selectedRelationID != rel.id {
+            editingRelationLabelID = nil
+        }
+        selectedRelationID = rel.id
+        if editingRelationLabelID == nil && !store.isSearchingMap {
+            focused = true
+        }
+    }
+
+    // MARK: Direct Empty-Canvas Marquee Guard & Spatial Hit-Testing
 
     private func isNodeUnderlineInCurrentTheme(_ frame: MindMapLayout.Frame, id: RowID) -> Bool {
         let eligibleDepth = (frame.depth >= 2 && store.mapStructure.usesUnderlineTopics)
@@ -2901,16 +3416,49 @@ struct MindMapView: View {
         return true
     }
 
-    private func handleCanvasSpatialTap(at pt: CGPoint, in layout: MindMapLayout.Result) {
-        let m = MindMapCanvas.margin
+    private func hitNodeAt(_ pt: CGPoint?, in layout: MindMapLayout.Result, excluding excludedID: RowID? = nil) -> RowID? {
+        guard let pt else { return nil }
+        let m = MindMapCanvas.workspaceMargin
+        for key in layout.order.reversed() {
+            guard let id = key, id != excludedID, let frame = layout.frames[key] else { continue }
+            let rect = frame.rect.offsetBy(dx: m.x, dy: m.y)
+            if rect.insetBy(dx: -8, dy: -8).contains(pt) {
+                return id
+            }
+        }
+        return nil
+    }
 
-        // 0. Fallback hit-test for quick `+` child & sibling circles on the selected node
-        if editing == nil,
-           noteEditing == nil,
-           !store.isRecallMode,
-           multiSelected.count <= 1,
-           let selID = selected,
-           let selFrame = layout.frames[selID] {
+    /// Returns `true` when `canvasPt` lands on empty canvas (not on a node, quick `+` button,
+    /// collapse pill, resize handle, or arrow control handle/curve), allowing direct macOS left-drag box selection.
+    private func canStartDirectMarquee(
+        at pt: CGPoint,
+        in layout: MindMapLayout.Result,
+        relations: [MindMapRelation]
+    ) -> Bool {
+        guard !isAnyInlineEditorActive, !isBoxSelecting, arrowSourceID == nil else { return false }
+        let m = MindMapCanvas.workspaceMargin
+
+        // 1. Selected relation control handles (`P1`, `P2`) & midpoint pill / mini-toolbar
+        if let selRelID = selectedRelationID,
+           let selRel = relations.first(where: { $0.id == selRelID }),
+           let fa = layout.frames[selRel.fromNodeID],
+           let fb = layout.frames[selRel.toNodeID] {
+            let a = fa.rect.offsetBy(dx: m.x, dy: m.y)
+            let b = fb.rect.offsetBy(dx: m.x, dy: m.y)
+            let curve = CubicRelationGeometry.resolve(from: a, to: b, relation: selRel)
+            if hypot(pt.x - curve.c1.x, pt.y - curve.c1.y) <= 22 { return false }
+            if hypot(pt.x - curve.c2.x, pt.y - curve.c2.y) <= 22 { return false }
+            let pillArea = CGRect(x: curve.mid.x - 110, y: curve.mid.y - 22, width: 220, height: 76)
+            if pillArea.contains(pt) { return false }
+        }
+
+        // 2. Selected node / root quick `+` handles & width resize grip
+        if isRootSelected, store.hoisted == nil, let rootFrame = layout.frames[nil] {
+            let plusPt = MindMapCanvas.rootQuickAddChildCenter(frame: rootFrame, structure: store.mapStructure, margin: m)
+            if hypot(pt.x - plusPt.x, pt.y - plusPt.y) <= 18 { return false }
+        }
+        if multiSelected.count <= 1, let selID = selected, let selFrame = layout.frames[selID] {
             let under = isNodeUnderlineInCurrentTheme(selFrame, id: selID)
             let childPt = MindMapCanvas.quickAddChildCenter(
                 for: selID,
@@ -2920,57 +3468,156 @@ struct MindMapView: View {
                 isUnderline: under,
                 margin: m
             )
-            if hypot(pt.x - childPt.x, pt.y - childPt.y) <= 16 {
-                quickAddChildNode(under: selID)
-                return
-            }
+            if hypot(pt.x - childPt.x, pt.y - childPt.y) <= 18 { return false }
             if let sibPt = MindMapCanvas.quickAddSiblingCenter(frame: selFrame, margin: m),
-               hypot(pt.x - sibPt.x, pt.y - sibPt.y) <= 16 {
-                quickAddSiblingNode(after: selID)
-                return
+               hypot(pt.x - sibPt.x, pt.y - sibPt.y) <= 18 {
+                return false
+            }
+            let r = selFrame.rect.offsetBy(dx: m.x, dy: m.y)
+            let gripX = selFrame.direction == .left ? r.minX : r.maxX
+            if abs(pt.x - gripX) <= 16 && pt.y >= r.minY - 8 && pt.y <= r.maxY + 8 {
+                return false
             }
         }
 
-        // 1. Check collapse/expand pills first (generous 16pt radius)
+        // 3. Collapse / expand count pills
         for key in layout.order {
             guard let id = key, let frame = layout.frames[key], frame.depth > 0 else { continue }
             guard store.tree.hasChildren(id) && (frame.hasHiddenChildren || id == selected) else { continue }
             let underline = isNodeUnderlineInCurrentTheme(frame, id: id)
             let center = MindMapCanvas.collapsePillCenter(for: frame, isUnderline: underline, margin: m)
-            if hypot(pt.x - center.x, pt.y - center.y) <= 16 {
+            if hypot(pt.x - center.x, pt.y - center.y) <= 18 { return false }
+        }
+
+        // 4. All node frames (including Virtual Root)
+        for key in layout.order {
+            guard let frame = layout.frames[key] else { continue }
+            let rect = frame.rect.offsetBy(dx: m.x, dy: m.y)
+            if rect.insetBy(dx: -8, dy: -8).contains(pt) {
+                return false
+            }
+        }
+
+        // 5. Relationship curves & midpoint pills
+        for rel in relations {
+            guard let fa = layout.frames[rel.fromNodeID], let fb = layout.frames[rel.toNodeID] else { continue }
+            let a = fa.rect.offsetBy(dx: m.x, dy: m.y)
+            let b = fb.rect.offsetBy(dx: m.x, dy: m.y)
+            let curve = CubicRelationGeometry.resolve(from: a, to: b, relation: rel)
+            if !rel.label.isEmpty {
+                let pillRect = CGRect(x: curve.mid.x - 48, y: curve.mid.y - 16, width: 96, height: 32)
+                if pillRect.contains(pt) { return false }
+            }
+            if curve.hitTest(pt, tolerance: 12) { return false }
+        }
+
+        return true
+    }
+
+    private func handleCanvasSpatialTap(
+        at pt: CGPoint,
+        in layout: MindMapLayout.Result,
+        relations: [MindMapRelation]
+    ) {
+        let m = MindMapCanvas.workspaceMargin
+        let now = Date.timeIntervalSinceReferenceDate
+
+        // 0. Fallback hit-test for quick `+` child & sibling circles on selected Virtual Root or selected node
+        if !isAnyInlineEditorActive, !store.isRecallMode, multiSelected.count <= 1 {
+            if isRootSelected, store.hoisted == nil, let rootFrame = layout.frames[nil] {
+                let plusPt = MindMapCanvas.rootQuickAddChildCenter(frame: rootFrame, structure: store.mapStructure, margin: m)
+                if hypot(pt.x - plusPt.x, pt.y - plusPt.y) <= 18 {
+                    quickAddRootChildNode()
+                    return
+                }
+            }
+            if let selID = selected, let selFrame = layout.frames[selID] {
+                let under = isNodeUnderlineInCurrentTheme(selFrame, id: selID)
+                let childPt = MindMapCanvas.quickAddChildCenter(
+                    for: selID,
+                    frame: selFrame,
+                    tree: store.tree,
+                    structure: store.mapStructure,
+                    isUnderline: under,
+                    margin: m
+                )
+                if hypot(pt.x - childPt.x, pt.y - childPt.y) <= 18 {
+                    quickAddChildNode(under: selID)
+                    return
+                }
+                if let sibPt = MindMapCanvas.quickAddSiblingCenter(frame: selFrame, margin: m),
+                   hypot(pt.x - sibPt.x, pt.y - sibPt.y) <= 18 {
+                    quickAddSiblingNode(after: selID)
+                    return
+                }
+            }
+        }
+
+        // 1. Check collapse/expand pills first (generous 17pt radius)
+        for key in layout.order {
+            guard let id = key, let frame = layout.frames[key], frame.depth > 0 else { continue }
+            guard store.tree.hasChildren(id) && (frame.hasHiddenChildren || id == selected) else { continue }
+            let underline = isNodeUnderlineInCurrentTheme(frame, id: id)
+            let center = MindMapCanvas.collapsePillCenter(for: frame, isUnderline: underline, margin: m)
+            if hypot(pt.x - center.x, pt.y - center.y) <= 17 {
                 Haptics.softTap(enabled: app.preferences.enableHaptics)
                 store.toggleCollapsed(id)
                 return
             }
         }
 
-        // 2. Check node frames (top-most first, generous +6pt hit slop so single taps never miss!)
+        // 2. Check node frames (top-most first, generous +6pt hit slop)
+        // Single-click = instant 0ms selection; Double-click = enter inline topic editing;
+        // Double-click again inside active native editor = select full node text!
         for key in layout.order.reversed() {
             guard let frame = layout.frames[key] else { continue }
-            let rect = frame.rect.offsetBy(dx: m, dy: m)
+            let rect = frame.rect.offsetBy(dx: m.x, dy: m.y)
             if rect.insetBy(dx: -6, dy: -6).contains(pt) {
                 guard let id = key else {
-                    // Virtual root tapped
+                    // Virtual Root (`中心主题`) tapped!
+                    if arrowSourceID != nil {
+                        arrowSourceID = nil
+                        arrowHoverPoint = nil
+                        return
+                    }
+                    let isDoubleTap = (lastTapTarget == .virtualRoot && (now - lastTapTimestamp) < 0.42)
+                    lastTapTarget = .virtualRoot
+                    lastTapTimestamp = now
+
+                    editing = nil
+                    noteEditing = nil
+                    selectedRelationID = nil
+                    editingRelationLabelID = nil
                     multiSelected.removeAll()
-                    selectNodeInstant(nil)
-                    return
-                }
-                if let source = arrowSourceID {
-                    arrowSourceID = nil
-                    if id != source {
+                    selected = nil
+                    if !isRootSelected {
                         Haptics.selection(enabled: app.preferences.enableHaptics)
-                        let rel = MindMapRelation(fromNodeID: source, toNodeID: id, label: "关联", color: .orange)
-                        store.upsertRelation(rel)
-                        editingRelation = rel
+                        isRootSelected = true
+                    }
+                    if isDoubleTap {
+                        focused = false
+                        isEditingRootTitle = true
+                    } else if !store.isSearchingMap {
+                        isEditingRootTitle = false
+                        focused = true
                     }
                     return
                 }
 
+                if let source = arrowSourceID {
+                    completeArrowLink(from: source, to: id)
+                    return
+                }
+
                 #if os(macOS)
-                // Cmd+Click on macOS toggles multi-selection for boundary / summary / batch card actions
-                if NSEvent.modifierFlags.contains(.command) {
+                // Cmd+Click or Shift+Click on macOS toggles multi-selection
+                if NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty == false {
                     editing = nil
+                    isEditingRootTitle = false
                     noteEditing = nil
+                    isRootSelected = false
+                    selectedRelationID = nil
+                    editingRelationLabelID = nil
                     if multiSelected.isEmpty, let prev = selected, prev != id {
                         multiSelected.insert(prev)
                     }
@@ -2984,6 +3631,10 @@ struct MindMapView: View {
                 }
                 #endif
 
+                isRootSelected = false
+                isEditingRootTitle = false
+                selectedRelationID = nil
+                editingRelationLabelID = nil
                 multiSelected.removeAll()
 
                 // Recall Self-Test Mode: tapping a non-root node reveals/re-hides its content immediately!
@@ -2994,20 +3645,14 @@ struct MindMapView: View {
                     return
                 }
 
-                let wasAlreadySelected = (selected == id)
-                let now = Date.timeIntervalSinceReferenceDate
-                let isFastDoubleTap = (lastTappedID == id && (now - lastTapTimestamp) < 0.45)
-                lastTappedID = id
+                let isDoubleTap = (lastTapTarget == .node(id) && (now - lastTapTimestamp) < 0.42)
+                lastTapTarget = .node(id)
                 lastTapTimestamp = now
 
-                if !wasAlreadySelected {
-                    selectNodeInstant(id)
-                } else {
-                    Haptics.softTap(enabled: app.preferences.enableHaptics)
-                }
+                selectNodeInstant(id)
 
-                if wasAlreadySelected || isFastDoubleTap {
-                    if let node = store.tree[id], node.hasNote, pt.y > rect.minY + min(rect.height * 0.52, 42) {
+                if isDoubleTap {
+                    if let node = store.tree[id], node.hasNote, pt.y > rect.minY + min(rect.height * 0.54, 44) {
                         beginInlineNoteEditing(id)
                     } else {
                         beginEditing(id)
@@ -3017,21 +3662,47 @@ struct MindMapView: View {
             }
         }
 
-        // 3. Empty canvas tap: commit active inline editors and clear single & multi-selection
-        lastTappedID = nil
+        // 3. Check cubic Bézier relationship curves (1st click selects curve & reveals P1/P2 control points;
+        // 2nd click edits arrow description inline on the curve!)
+        for rel in relations.reversed() {
+            guard let fa = layout.frames[rel.fromNodeID], let fb = layout.frames[rel.toNodeID] else { continue }
+            let a = fa.rect.offsetBy(dx: m.x, dy: m.y)
+            let b = fb.rect.offsetBy(dx: m.x, dy: m.y)
+            let curve = CubicRelationGeometry.resolve(from: a, to: b, relation: rel)
+            if curve.hitTest(pt, tolerance: 13) {
+                let isDoubleTap = (lastTapTarget == .relation(rel.id) && (now - lastTapTimestamp) < 0.45)
+                lastTapTarget = .relation(rel.id)
+                lastTapTimestamp = now
+                selectRelation(rel)
+                if isDoubleTap {
+                    editingRelationLabelID = rel.id
+                    focused = false
+                }
+                return
+            }
+        }
+
+        // 4. Empty canvas tap: exit transient modes / active inline editors and clear selection
+        lastTapTarget = nil
+        arrowSourceID = nil
+        arrowHoverPoint = nil
+        isRootSelected = false
+        isEditingRootTitle = false
+        selectedRelationID = nil
+        editingRelationLabelID = nil
         multiSelected.removeAll()
         selectNodeInstant(nil)
     }
 
     private func jumpFromMinimap(to canvasPoint: CGPoint, in layout: MindMapLayout.Result, proxy: ScrollViewProxy) {
-        let m = MindMapCanvas.margin
+        let m = MindMapCanvas.workspaceMargin
         var bestKey: RowID? = nil
         var bestDist = CGFloat.greatestFiniteMagnitude
         var foundAny = false
 
         for key in layout.order {
             guard let frame = layout.frames[key] else { continue }
-            let r = frame.rect.offsetBy(dx: m, dy: m)
+            let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
             let d = hypot(r.midX - canvasPoint.x, r.midY - canvasPoint.y)
             if d < bestDist {
                 bestDist = d
@@ -3044,6 +3715,7 @@ struct MindMapView: View {
             if selected != id {
                 Haptics.selection(enabled: app.preferences.enableHaptics)
             }
+            isRootSelected = false
             multiSelected.removeAll()
             selected = id
             store.focusedNodeID = id
@@ -3067,9 +3739,15 @@ struct MindMapView: View {
         if noteEditing != nil && noteEditing != id {
             noteEditing = nil
         }
+        if id != nil {
+            isRootSelected = false
+            isEditingRootTitle = false
+            selectedRelationID = nil
+            editingRelationLabelID = nil
+        }
         let changed = (selected != id)
         selected = id
-        if editing == nil && noteEditing == nil && !store.isSearchingMap {
+        if !isAnyInlineEditorActive && !store.isSearchingMap {
             focused = true
         }
         if let id {
@@ -3105,7 +3783,12 @@ struct MindMapView: View {
     private func beginInlineNoteEditing(_ id: RowID) {
         guard store.tree[id] != nil else { return }
         arrowSourceID = nil
+        arrowHoverPoint = nil
         isBoxSelecting = false
+        isRootSelected = false
+        isEditingRootTitle = false
+        selectedRelationID = nil
+        editingRelationLabelID = nil
         multiSelected.removeAll()
         initialEditSeed = nil
         editing = nil
@@ -3120,7 +3803,7 @@ struct MindMapView: View {
         if noteEditing == id {
             noteEditing = nil
         }
-        if editing == nil && !store.isSearchingMap {
+        if !isAnyInlineEditorActive && !store.isSearchingMap {
             focused = true
         }
     }
@@ -3128,7 +3811,12 @@ struct MindMapView: View {
     private func beginEditing(_ id: RowID?, seed: String? = nil) {
         guard let id, store.tree[id] != nil else { return }
         arrowSourceID = nil
+        arrowHoverPoint = nil
         isBoxSelecting = false
+        isRootSelected = false
+        isEditingRootTitle = false
+        selectedRelationID = nil
+        editingRelationLabelID = nil
         multiSelected.removeAll()
         noteEditing = nil
         selected = id
@@ -3144,12 +3832,12 @@ struct MindMapView: View {
         if editing == id {
             editing = nil
         }
-        if noteEditing == nil && !store.isSearchingMap {
+        if !isAnyInlineEditorActive && !store.isSearchingMap {
             focused = true
         }
     }
 
-    // MARK: Floating Overlays (Search Bar, Recall Banner, Mode Banner & Zoom Pill)
+    // MARK: Floating Overlays (Search Bar, Recall Banner, Mode Banner & Zoom/Marquee Pill)
 
     private func mapSearchOverlay(matches: [RowID], isDarkCanvas: Bool) -> some View {
         let count = matches.count
@@ -3256,58 +3944,114 @@ struct MindMapView: View {
             Image(systemName: arrowSourceID != nil ? "point.topleft.down.curvedto.point.bottomright.up" : "selection.pin.in.out")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(arrowSourceID != nil ? .orange : MindMapCanvas.selectionSkyBlue)
-            Text(arrowSourceID != nil ? "请点击目标节点创建箭头引用" : "拖拽蓝色选框圈选多个节点（松开后可添加外框/概要或批量制卡）")
+            Text(arrowSourceID != nil
+                 ? "移动光标预览曲线，点击目标节点完成箭头连接（连接后可拖拽控制点并输入文字描述）"
+                 : "拖拽蓝色选框圈选多个节点（松开后可添加外框/概要或批量制卡）")
                 .font(.caption.weight(.semibold))
             Button("取消") {
-                arrowSourceID = nil
-                isBoxSelecting = false
-                marqueeStart = nil
-                marqueeCurrent = nil
+                cancelTransientModes(clearMultiSelect: false)
             }
             .font(.caption.weight(.bold))
             .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
-        .nativeGlassSurface(in: Capsule(), interactive: false, overDarkCanvas: isDarkCanvas)
+        .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
     }
 
-    private func floatingZoomPill(viewportSize: CGSize, naturalSize: CGSize, isDarkCanvas: Bool) -> some View {
-        HStack(spacing: 2) {
-            Button { zoom(1 / 1.2) } label: {
+    private func floatingZoomPill(
+        viewportSize: CGSize,
+        naturalSize: CGSize,
+        isDarkCanvas: Bool,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let centerAnchor = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
+        let layout = currentLayout
+        return HStack(spacing: 2) {
+            Button {
+                if isBoxSelecting {
+                    isBoxSelecting = false
+                    marqueeStart = nil
+                    marqueeCurrent = nil
+                } else {
+                    enableExplicitBoxSelect()
+                }
+            } label: {
+                Image(systemName: "selection.pin.in.out")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(isBoxSelecting ? MindMapCanvas.selectionSkyBlue : Color.primary.opacity(0.85))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        isBoxSelecting ? MindMapCanvas.selectionSkyBlue.opacity(0.18) : Color.clear,
+                        in: Circle()
+                    )
+                    .contentShape(Circle())
+            }
+            .help("框选多个节点（macOS 也可直接在空白画布按住左键拖拽框选）")
+
+            Divider().frame(height: 12)
+
+            Button {
+                applyFocalZoom(
+                    factor: 1 / 1.2,
+                    anchorInViewport: centerAnchor,
+                    naturalSize: naturalSize,
+                    viewportSize: viewportSize,
+                    animated: true
+                )
+            } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 11, weight: .bold))
                     .frame(width: 26, height: 28)
                     .contentShape(Circle())
             }
             .keyboardShortcut("-", modifiers: .command)
-            .help("缩小画布 (⌘-)")
+            .help("缩小画布 (⌘- / ⌘+滚轮)")
 
             Button {
-                resetZoom()
+                resetZoom(anchorInViewport: centerAnchor, naturalSize: naturalSize, viewportSize: viewportSize)
             } label: {
                 Text("\(Int((scale * 100).rounded()))%")
                     .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.primary.opacity(0.85))
+                    .foregroundStyle(Color.primary.opacity(0.85))
                     .frame(minWidth: 38, minHeight: 28)
                     .contentShape(Rectangle())
             }
             .keyboardShortcut("0", modifiers: .command)
             .help("重置 100% 缩放 (⌘0)")
 
-            Button { zoom(1.2) } label: {
+            Button {
+                applyFocalZoom(
+                    factor: 1.2,
+                    anchorInViewport: centerAnchor,
+                    naturalSize: naturalSize,
+                    viewportSize: viewportSize,
+                    animated: true
+                )
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .bold))
                     .frame(width: 26, height: 28)
                     .contentShape(Circle())
             }
             .keyboardShortcut("=", modifiers: .command)
-            .help("放大画布 (⌘+)")
+            .help("放大画布 (⌘+ / ⌘+滚轮)")
 
             Divider().frame(height: 12)
 
             Button {
-                fitToViewport(viewportSize: viewportSize, naturalSize: naturalSize)
+                centerRootNode(in: layout, naturalSize: naturalSize, viewportSize: viewportSize, proxy: proxy)
+            } label: {
+                Image(systemName: "scope")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("一键居中中心主题")
+
+            Button {
+                fitToViewport(viewportSize: viewportSize, layoutBounds: layout.bounds, naturalSize: naturalSize, proxy: proxy)
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 10.5, weight: .bold))
@@ -3329,26 +4073,105 @@ struct MindMapView: View {
         return store.title.isEmpty ? "未命名导图" : store.title
     }
 
-    /// Supports zooming down to `4%` (`0.04`) so 3,000+ node mind maps fit completely without clipping.
+    /// Supports zooming from `4%` (`0.04`) up to `300%` (`3.0`).
     private func clamp(_ s: CGFloat) -> CGFloat { min(max(s, 0.04), 3.0) }
 
-    private func zoom(_ factor: CGFloat) {
-        withAnimation(.easeOut(duration: 0.14)) { scale = clamp(scale * factor) }
-        baseScale = scale
-    }
-
-    private func resetZoom() {
-        withAnimation(.easeOut(duration: 0.14)) { scale = 1 }
-        baseScale = 1
-    }
-
-    private func fitToViewport(viewportSize: CGSize, naturalSize: CGSize) {
-        let usableW = max(viewportSize.width - 28, 80)
-        let usableH = max(viewportSize.height - 36, 80)
-        withAnimation(.easeOut(duration: 0.18)) {
-            scale = clamp(min(usableW / max(naturalSize.width, 1), usableH / max(naturalSize.height, 1), 1.15))
+    private func applyFocalZoom(
+        factor: CGFloat,
+        anchorInViewport: CGPoint,
+        naturalSize: CGSize,
+        viewportSize: CGSize,
+        animated: Bool
+    ) {
+        let oldScale = scale
+        let newScale = clamp(oldScale * factor)
+        guard abs(newScale - oldScale) > 0.0005 else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.12)) {
+                scale = newScale
+            }
+        } else {
+            scale = newScale
         }
-        baseScale = scale
+        baseScale = newScale
+        store.mapZoomScale = newScale
+        #if os(macOS)
+        viewportController.adjustScrollForFocalZoom(
+            from: oldScale,
+            to: newScale,
+            anchorInViewport: anchorInViewport,
+            naturalSize: naturalSize,
+            viewportSize: viewportSize
+        )
+        #endif
+    }
+
+    private func resetZoom(anchorInViewport: CGPoint, naturalSize: CGSize, viewportSize: CGSize) {
+        let oldScale = scale
+        let newScale: CGFloat = 1.0
+        withAnimation(.easeOut(duration: 0.12)) {
+            scale = newScale
+        }
+        baseScale = newScale
+        store.mapZoomScale = newScale
+        #if os(macOS)
+        viewportController.adjustScrollForFocalZoom(
+            from: oldScale,
+            to: newScale,
+            anchorInViewport: anchorInViewport,
+            naturalSize: naturalSize,
+            viewportSize: viewportSize
+        )
+        #endif
+    }
+
+    private func centerRootNode(
+        in layout: MindMapLayout.Result,
+        naturalSize: CGSize,
+        viewportSize: CGSize,
+        proxy: ScrollViewProxy
+    ) {
+        #if os(macOS)
+        if let rootFrame = layout.frames[store.hoisted] ?? layout.frames[nil] {
+            let m = MindMapCanvas.workspaceMargin
+            let rootCenter = CGPoint(x: rootFrame.rect.midX + m.x, y: rootFrame.rect.midY + m.y)
+            viewportController.centerOnCanvasPoint(rootCenter, scale: scale, naturalSize: naturalSize, viewportSize: viewportSize)
+            return
+        }
+        #endif
+        withAnimation(.easeOut(duration: 0.18)) {
+            proxy.scrollTo("root", anchor: .center)
+        }
+    }
+
+    private func fitToViewport(
+        viewportSize: CGSize,
+        layoutBounds: CGSize,
+        naturalSize: CGSize,
+        proxy: ScrollViewProxy
+    ) {
+        let usableW = max(viewportSize.width - 56, 80)
+        let usableH = max(viewportSize.height - 72, 80)
+        let contentW = max(layoutBounds.width + 96, 1)
+        let contentH = max(layoutBounds.height + 96, 1)
+        let targetScale = clamp(min(usableW / contentW, usableH / contentH, 1.25))
+        withAnimation(.easeOut(duration: 0.16)) {
+            scale = targetScale
+        }
+        baseScale = targetScale
+        store.mapZoomScale = targetScale
+        let newNatural = naturalSize
+        DispatchQueue.main.async {
+            #if os(macOS)
+            let m = MindMapCanvas.workspaceMargin
+            let mapCenter = CGPoint(x: m.x + layoutBounds.width * 0.5, y: m.y + layoutBounds.height * 0.5)
+            viewportController.centerOnCanvasPoint(mapCenter, scale: targetScale, naturalSize: newNatural, viewportSize: viewportSize)
+            #else
+            withAnimation(.easeOut(duration: 0.16)) {
+                proxy.scrollTo("root", anchor: .center)
+            }
+            #endif
+        }
     }
 
     // MARK: Marquee & Grouping Helpers
@@ -3363,17 +4186,37 @@ struct MindMapView: View {
         )
     }
 
-    private func marqueeSelectedNodes(in layout: MindMapLayout.Result) -> Set<RowID> {
-        guard isBoxSelecting, let rect = marqueeRect, rect.width > 4 || rect.height > 4 else { return [] }
-        let m = MindMapCanvas.margin
+    private func marqueeSelectedNodes(in layout: MindMapLayout.Result, active: Bool) -> Set<RowID> {
+        guard active, let rect = marqueeRect, rect.width > 4 || rect.height > 4 else { return [] }
+        let m = MindMapCanvas.workspaceMargin
         var hits = Set<RowID>()
         for key in layout.order {
             guard let id = key, let frame = layout.frames[key] else { continue }
-            if frame.rect.offsetBy(dx: m, dy: m).intersects(rect) {
+            if frame.rect.offsetBy(dx: m.x, dy: m.y).intersects(rect) {
                 hits.insert(id)
             }
         }
         return hits
+    }
+
+    private func commitMarqueeSelection(_ hits: [RowID], additive: Bool) {
+        if hits.count == 1, let single = hits.first {
+            multiSelected.removeAll()
+            selectNodeInstant(single)
+        } else if hits.count > 1 {
+            Haptics.selection(enabled: app.preferences.enableHaptics)
+            isRootSelected = false
+            selectedRelationID = nil
+            editingRelationLabelID = nil
+            selected = hits.first
+            multiSelected = Set(hits)
+            if !isAnyInlineEditorActive && !store.isSearchingMap {
+                focused = true
+            }
+        } else if !additive {
+            multiSelected.removeAll()
+            selectNodeInstant(nil)
+        }
     }
 
     private func createGroupForSelectedNodes(_ nodeIDs: [RowID], kind: MindMapGroup.Kind) {
@@ -3433,15 +4276,17 @@ struct MindMapView: View {
             heatmap: store.heatmap,
             showGrid: false,
             precomputedLayout: layout,
-            visibleCanvasRect: nil
+            visibleCanvasRect: nil,
+            canvasMargin: MindMapCanvas.compactMargin
         )
     }
 
     private func renderPNGData(layout: MindMapLayout.Result) -> Data? {
         let renderer = ImageRenderer(content: makeExportCanvas(layout: layout))
+        let cm = MindMapCanvas.compactMargin
         let naturalMax = max(
-            layout.bounds.width + MindMapCanvas.margin * 2,
-            layout.bounds.height + MindMapCanvas.margin * 2,
+            layout.bounds.width + cm.x * 2,
+            layout.bounds.height + cm.y * 2,
             1
         )
         renderer.scale = min(2.0, max(0.35, 12_000.0 / naturalMax))
@@ -3541,25 +4386,44 @@ struct MindMapView: View {
             }
             return .ignored
         }
-        if editing != nil || noteEditing != nil {
+        if isAnyInlineEditorActive {
             if press.key == .escape {
                 editing = nil
+                isEditingRootTitle = false
                 noteEditing = nil
+                editingRelationLabelID = nil
                 focused = true
                 return .handled
             }
             return .ignored
         }
-        if press.key == .escape, (arrowSourceID != nil || isBoxSelecting || !multiSelected.isEmpty || store.isSearchingMap || store.isRecallMode) {
-            arrowSourceID = nil
-            isBoxSelecting = false
-            marqueeStart = nil
-            marqueeCurrent = nil
-            multiSelected.removeAll()
+        if press.key == .escape,
+           (arrowSourceID != nil || isBoxSelecting || selectedRelationID != nil || isRootSelected || !multiSelected.isEmpty || store.isSearchingMap || store.isRecallMode) {
+            cancelTransientModes(clearMultiSelect: true)
+            selectedRelationID = nil
+            isRootSelected = false
             if store.isSearchingMap { store.isSearchingMap = false }
             else if store.isRecallMode { store.isRecallMode = false }
             return .handled
         }
+
+        // Keyboard actions when a cubic relationship arrow is selected
+        if let relID = selectedRelationID {
+            switch press.key {
+            case .delete, .deleteForward:
+                selectedRelationID = nil
+                editingRelationLabelID = nil
+                store.deleteRelation(id: relID)
+                return .handled
+            case .return, .space:
+                editingRelationLabelID = relID
+                focused = false
+                return .handled
+            default:
+                break
+            }
+        }
+
         let target = selected
         let command = press.modifiers.contains(.command)
 
@@ -3591,16 +4455,23 @@ struct MindMapView: View {
 
         switch press.key {
         case .tab:
+            isRootSelected = false
             store.insertChild(of: target ?? store.hoisted)
             return .handled
         case .return:
             if command, let t = target { store.toggleDone(ids: [t]); return .handled }
             if press.modifiers.contains(.shift), let t = target { toggleInlineNoteEditing(t); return .handled }
+            isRootSelected = false
             if let t = target { store.insertSibling(after: t) } else { store.insertChild(of: store.hoisted) }
             return .handled
         case .space:
             if store.isRecallMode, let t = target {
                 store.toggleRecallReveal(t)
+                return .handled
+            }
+            if isRootSelected && store.hoisted == nil {
+                focused = false
+                isEditingRootTitle = true
                 return .handled
             }
             beginEditing(target)
@@ -3623,7 +4494,10 @@ struct MindMapView: View {
             return .handled
         case .rightArrow:
             if let t = target { selected = horizontalNeighbour(of: t, towardsRight: true, layout: layout) }
-            else { selected = store.tree.children(of: store.hoisted).first }
+            else {
+                isRootSelected = false
+                selected = store.tree.children(of: store.hoisted).first
+            }
             return .handled
         case .upArrow:
             if let t = target { selected = store.tree.previousSibling(of: t) ?? t }
@@ -3632,18 +4506,21 @@ struct MindMapView: View {
             if let t = target { selected = store.tree.nextSibling(of: t) ?? t }
             return .handled
         case .escape:
+            isRootSelected = false
+            selectedRelationID = nil
             multiSelected.removeAll()
             selected = nil
             return .handled
         default:
-            if let t = target,
-               !command,
+            if !command,
                !press.modifiers.contains(.control),
                !press.modifiers.contains(.option),
                !press.characters.isEmpty,
                press.characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }) {
-                beginEditing(t, seed: press.characters)
-                return .handled
+                if let t = target {
+                    beginEditing(t, seed: press.characters)
+                    return .handled
+                }
             }
             break
         }
@@ -3666,6 +4543,7 @@ struct MindMapView: View {
 private struct MindMapMinimapView: View {
     let layout: MindMapLayout.Result
     let naturalSize: CGSize
+    let margin: CGPoint
     let visibleRect: CGRect
     let palette: MapPalette
     let selected: RowID?
@@ -3683,12 +4561,11 @@ private struct MindMapMinimapView: View {
         let fit = min(innerW / safeW, innerH / safeH)
         let offsetX = inset + (innerW - safeW * fit) * 0.5
         let offsetY = inset + (innerH - safeH * fit) * 0.5
-        let m = MindMapCanvas.margin
 
         Canvas { ctx, _ in
             for key in layout.order {
                 guard let frame = layout.frames[key] else { continue }
-                let r = frame.rect.offsetBy(dx: m, dy: m)
+                let r = frame.rect.offsetBy(dx: margin.x, dy: margin.y)
                 let miniRect = CGRect(
                     x: offsetX + r.minX * fit,
                     y: offsetY + r.minY * fit,
@@ -3740,71 +4617,7 @@ private struct MindMapMinimapView: View {
     }
 }
 
-// MARK: - XMind Relation & Group Editor Sheets
-
-private struct RelationEditorSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var relation: MindMapRelation
-    let onSave: (MindMapRelation) -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("箭头文字标注") {
-                    TextField("例如：因果、引用、对比…", text: $relation.label)
-                }
-                Section("箭头颜色") {
-                    HStack(spacing: 10) {
-                        ForEach(NodeColor.allCases, id: \.self) { c in
-                            Button {
-                                relation.color = c
-                            } label: {
-                                Circle()
-                                    .fill(c.color)
-                                    .frame(width: 26, height: 26)
-                                    .overlay {
-                                        if relation.color == c {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                Section("弧度方向") {
-                    Slider(value: $relation.curvature, in: -0.55...0.55, step: 0.05)
-                }
-                Section {
-                    Button("删除此箭头引用", role: .destructive) {
-                        onDelete()
-                        dismiss()
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("编辑箭头引用")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("存储") {
-                        onSave(relation)
-                        dismiss()
-                    }
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 300)
-        #endif
-    }
-}
+// MARK: - XMind Group Boundary / Summary Brace Editor Sheet
 
 private struct GroupEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
