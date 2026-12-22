@@ -298,8 +298,8 @@ final class TransferController {
 
     nonisolated static func describe(_ error: any Error) -> String {
         if let localized = (error as? any LocalizedError)?.errorDescription { return localized }
-        if !(Swift.type(of: error) is NSError.Type), let described = error as? any CustomStringConvertible {
-            return described.description
+        if !(Swift.type(of: error) is NSError.Type) {
+            return String(describing: error)
         }
         return error.localizedDescription
     }

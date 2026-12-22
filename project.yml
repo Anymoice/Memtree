@@ -112,6 +112,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST[sdk=macosx*]: $(BUILT_PRODUCTS_DIR)/Memtree.app/Contents/MacOS/Memtree
 
 schemes:
   Memtree:

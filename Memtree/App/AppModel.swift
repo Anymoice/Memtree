@@ -1,7 +1,11 @@
 import Foundation
 import MindAnkiCore
+import MindAnkiModels
 import Observation
 import SwiftUI
+
+/// Disambiguates our domain `Document` model from Xcode 26/27's `SwiftUI.Document`.
+typealias Document = MindAnkiModels.Document
 
 /// Snapshot of the library observed from the database.
 struct LibrarySnapshot: Sendable, Equatable {

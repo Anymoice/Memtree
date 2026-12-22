@@ -116,7 +116,7 @@ private struct NativeGlassSurfaceModifier<S: Shape>: ViewModifier {
             base
                 .background(.regularMaterial, in: shape)
                 .overlay {
-                    shape.strokeBorder(
+                    shape.stroke(
                         effectiveScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
                         lineWidth: 0.7
                     )
