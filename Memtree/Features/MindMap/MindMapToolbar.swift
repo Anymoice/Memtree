@@ -417,6 +417,8 @@ struct MindMapBottomBar: View {
     let onCancelModes: () -> Void
     let onToggleBoxSelect: () -> Void
     let onGroupCurrentBranch: (RowID) -> Void
+    let onCreateSummaryBrace: (RowID) -> Void
+    let onPickImage: (RowID) -> Void
     let onDelete: (RowID) -> Void
 
     @State private var showStylePopover = false
@@ -596,7 +598,7 @@ struct MindMapBottomBar: View {
                 .help("将此节点及其下属分支制作成一张闪卡 (⌘K)")
 
                 // =========================================================
-                // 4. TOPIC STRUCTURE & XMIND ANNOTATIONS (分组胶囊槽)
+                // 4. TOPIC STRUCTURE, MEDIA & XMIND ANNOTATIONS (分组胶囊槽)
                 // =========================================================
                 HStack(spacing: 3) {
                     dockButton(
@@ -614,6 +616,15 @@ struct MindMapBottomBar: View {
                         help: "添加同级主题 (Return)"
                     ) {
                         if let selected { store.insertSibling(after: selected) }
+                    }
+                    .disabled(selected == nil)
+
+                    dockButton(
+                        title: "插图",
+                        symbol: "photo.badge.plus",
+                        help: "向节点插入图片（与闪卡及 Anki .apkg 媒体互通）"
+                    ) {
+                        if let selected { onPickImage(selected) }
                     }
                     .disabled(selected == nil)
 
@@ -682,12 +693,17 @@ struct MindMapBottomBar: View {
                             Button {
                                 onGroupCurrentBranch(selected)
                             } label: {
-                                Label("为当前分支添加外框标注", systemImage: "rectangle.dashed")
+                                Label("为当前分支添加虚线外框", systemImage: "rectangle.dashed")
+                            }
+                            Button {
+                                onCreateSummaryBrace(selected)
+                            } label: {
+                                Label("为当前同级/分支添加大括号概要", systemImage: "curlybraces")
                             }
                         }
                     } label: {
                         dockItemSurface(
-                            title: isBoxSelecting ? "框选中" : "打组",
+                            title: isBoxSelecting ? "框选中" : "打组/概要",
                             symbol: "rectangle.dashed",
                             tint: isBoxSelecting ? activeOnInk : .primary,
                             activeBackground: isBoxSelecting ? activeInk : nil,
@@ -697,7 +713,7 @@ struct MindMapBottomBar: View {
                     }
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
-                    .help("框选打组或添加分支外框标注")
+                    .help("框选打组、虚线外框或右侧大括号概要总结")
 
                     if hasChildren, let selected {
                         dockButton(

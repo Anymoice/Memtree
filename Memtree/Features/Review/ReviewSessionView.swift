@@ -1,8 +1,20 @@
 import MindAnkiCore
 import SwiftUI
 
+private extension View {
+    @ViewBuilder
+    func bareReviewShortcut(_ key: KeyEquivalent, enabled: Bool) -> some View {
+        if enabled {
+            self.keyboardShortcut(key, modifiers: [])
+        } else {
+            self
+        }
+    }
+}
+
 /// Apple-native focused flashcard review screen with 3-tier options ("困难", "一般", "简单"),
-/// quick star ("收藏"), category flags ("分类旗标"), and permanent familiar ("熟悉 · 不再安排复习").
+/// quick star ("收藏"), category flags ("分类旗标"), permanent familiar ("熟悉 · 不再安排复习"),
+/// progressive branch unveiling, offline TTS, type-in recall check, and swipe-to-grade gestures.
 struct ReviewSessionView: View {
     @Bindable var session: ReviewSession
     @Environment(AppModel.self) private var app
@@ -12,6 +24,22 @@ struct ReviewSessionView: View {
     @State private var prevEditContent = ""
     @State private var prevEditNote = ""
     @State private var editTypedChars = 0
+    @State private var swipeOffset: CGSize = .zero
+    @FocusState private var isScratchpadFocused: Bool
+
+    private var speech: SpeechManager { SpeechManager.shared }
+
+    private var canSwipeToGrade: Bool {
+        session.revealed && !session.hasMoreBranchItemsToReveal
+    }
+
+    private var swipePreviewGrade: CardGrade? {
+        guard canSwipeToGrade else { return nil }
+        if swipeOffset.width <= -72 { return .hard }
+        if swipeOffset.width >= 72 { return .easy }
+        if swipeOffset.height <= -68, abs(swipeOffset.width) < 70 { return .normal }
+        return nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,7 +50,62 @@ struct ReviewSessionView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         breadcrumbRow(projection)
-                        CardFace(projection: projection, revealed: session.revealed)
+
+                        CardFace(
+                            projection: projection,
+                            revealed: session.revealed,
+                            visibleBranchLimit: session.revealedBranchCount
+                        )
+                        .overlay(alignment: .top) {
+                            if let preview = swipePreviewGrade {
+                                HStack(spacing: 6) {
+                                    Image(systemName: preview == .hard ? "arrow.left" : (preview == .easy ? "arrow.right" : "arrow.up"))
+                                    Text("松手评为「\(preview.title)」")
+                                }
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(preview.tint))
+                                .padding(.top, 12)
+                                .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .offset(x: swipeOffset.width * 0.58, y: min(0, swipeOffset.height * 0.42))
+                        .rotationEffect(.degrees(Double(swipeOffset.width) / 34.0))
+                        .gesture(
+                            DragGesture(minimumDistance: 22)
+                                .onChanged { value in
+                                    guard canSwipeToGrade else { return }
+                                    swipeOffset = value.translation
+                                }
+                                .onEnded { value in
+                                    guard canSwipeToGrade else {
+                                        swipeOffset = .zero
+                                        return
+                                    }
+                                    swipeOffset = value.translation
+                                    let chosen = swipePreviewGrade
+                                    withAnimation(.spring(duration: 0.24)) {
+                                        swipeOffset = .zero
+                                    }
+                                    if let chosen {
+                                        session.grade(chosen)
+                                    }
+                                }
+                        )
+
+                        if !session.revealed && session.isScratchpadEnabled {
+                            scratchpadInputCard
+                        } else if session.revealed,
+                                  !session.scratchpadInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                  !session.expectedAnswerPlainText.isEmpty {
+                            RecallDiffResultBox(
+                                typed: session.scratchpadInput,
+                                expected: session.expectedAnswerPlainText
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
@@ -39,9 +122,16 @@ struct ReviewSessionView: View {
         }
         .background(Theme.groupedBackground)
         .animation(.spring(duration: 0.28), value: session.revealed)
+        .animation(.spring(duration: 0.24), value: session.revealedBranchCount)
         .animation(.spring(duration: 0.28), value: session.showContext)
         .sensoryFeedback(trigger: session.gradeTick) { _, _ in
             app.preferences.enableHaptics ? session.lastGrade?.sensoryFeedback : nil
+        }
+        .onChange(of: session.position) { _, _ in
+            swipeOffset = .zero
+        }
+        .onDisappear {
+            SpeechManager.shared.stop()
         }
         .sheet(isPresented: $session.isEditing) { editSheet }
         #if os(macOS)
@@ -49,11 +139,48 @@ struct ReviewSessionView: View {
         #endif
     }
 
+    // MARK: Scratchpad Input Card ("默写校验")
+
+    private var scratchpadInputCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("默写校验", systemImage: "character.textbox")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if !session.scratchpadInput.isEmpty {
+                    Button("清空") {
+                        session.scratchpadInput = ""
+                    }
+                    .font(.caption)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            TextField("在此默写答案，按回车或翻面后自动逐字比对…", text: $session.scratchpadInput, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.body)
+                .lineLimit(1...4)
+                .focused($isScratchpadFocused)
+                .onSubmit {
+                    isScratchpadFocused = false
+                    session.reveal()
+                }
+        }
+        .padding(14)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
+        )
+    }
+
     // MARK: Top Bar
 
     private var topBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
+        let shortcutsActive = !isScratchpadFocused
+        return VStack(spacing: 10) {
+            HStack(spacing: 10) {
                 Button {
                     close()
                 } label: {
@@ -79,6 +206,33 @@ struct ReviewSessionView: View {
                 Spacer()
 
                 if let card = session.card, !session.finished {
+                    // 0a. 离线语音朗读 (Native Offline TTS)
+                    Button {
+                        speech.toggleSpeak(session.speechText)
+                    } label: {
+                        Image(systemName: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2")
+                            .foregroundStyle(.primary)
+                            .symbolEffect(.bounce, value: speech.isSpeaking)
+                    }
+                    .bareReviewShortcut("v", enabled: shortcutsActive)
+                    .help(speech.isSpeaking ? "停止朗读 (V)" : "离线语音朗读 (V)")
+
+                    // 0b. 默写校验开关 (Type-in Recall Check)
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            session.isScratchpadEnabled.toggle()
+                            if session.isScratchpadEnabled && !session.revealed {
+                                DispatchQueue.main.async { isScratchpadFocused = true }
+                            } else {
+                                isScratchpadFocused = false
+                            }
+                        }
+                    } label: {
+                        Image(systemName: session.isScratchpadEnabled ? "character.textbox" : "rectangle.and.pencil.and.ellipsis")
+                            .foregroundStyle(session.isScratchpadEnabled ? .orange : .primary)
+                    }
+                    .help(session.isScratchpadEnabled ? "关闭默写校验输入框" : "开启默写校验（输入答案逐字对比）")
+
                     // 1. 收藏 (Star)
                     Button {
                         session.toggleStar()
@@ -87,7 +241,7 @@ struct ReviewSessionView: View {
                             .foregroundStyle(card.isStarred ? .yellow : .primary)
                             .font(.body.weight(.medium))
                     }
-                    .keyboardShortcut("s", modifiers: [])
+                    .bareReviewShortcut("s", enabled: shortcutsActive)
                     .help(card.isStarred ? "取消收藏 (S)" : "收藏卡片 (S)")
 
                     // 2. 分类旗标 (Multi-color Category Flag)
@@ -129,7 +283,7 @@ struct ReviewSessionView: View {
                             .background(Color.green.opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut("f", modifiers: [])
+                    .bareReviewShortcut("f", enabled: shortcutsActive)
                     .help("标记为已熟悉，后续不再安排复习 (F)")
                 }
 
@@ -205,36 +359,76 @@ struct ReviewSessionView: View {
                 }
             }
             Spacer(minLength: 4)
+            if let card = session.card, card.lapses >= 2 {
+                Pill(text: "难点 · 遗忘\(card.lapses)次", tint: .red)
+            }
             if let card = session.card {
                 Pill(text: card.cardType.label, tint: card.cardType == .cloze ? Theme.clozeOrange : .primary)
             }
         }
     }
 
-    // MARK: Bottom Bar (3-Option Grading: 困难 / 一般 / 简单)
+    // MARK: Bottom Bar (Progressive Branch Reveal + 3-Option Grading: 困难 / 一般 / 简单)
 
     @ViewBuilder
     private var bottomBar: some View {
+        let shortcutsActive = !isScratchpadFocused
         VStack(spacing: 10) {
             if session.revealed {
                 HStack(spacing: 12) {
                     Button { session.showContext.toggle() } label: {
                         Label("导图定位", systemImage: "point.3.connected.trianglepath.dotted")
                     }
-                    .keyboardShortcut("m", modifiers: [])
+                    .bareReviewShortcut("m", enabled: shortcutsActive)
                     .help("查看局部思维导图脉络 (M)")
 
                     Button { beginEdit() } label: {
                         Label("编辑", systemImage: "pencil")
                     }
-                    .keyboardShortcut("e", modifiers: [])
+                    .bareReviewShortcut("e", enabled: shortcutsActive)
                     .help("原地修改节点内容 (E)")
 
                     Spacer()
+
+                    if canSwipeToGrade {
+                        Text("可左滑困难 · 上滑一般 · 右滑简单")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 .buttonStyle(.borderless)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.primary)
+
+                if session.hasMoreBranchItemsToReveal {
+                    HStack(spacing: 10) {
+                        Button {
+                            Haptics.softTap(enabled: app.preferences.enableHaptics)
+                            session.stepBranchReveal()
+                        } label: {
+                            Label(
+                                "揭晓下一条 (\(session.revealedBranchCount)/\(session.totalBranchItems))",
+                                systemImage: "chevron.down.circle.fill"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                        }
+                        .nativeGlassButton(prominent: true)
+                        .bareReviewShortcut(.space, enabled: shortcutsActive)
+                        .help("逐条揭晓下一分支条目 (Space)")
+
+                        Button {
+                            session.revealAllBranchItems()
+                        } label: {
+                            Text("全部展开")
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                        }
+                        .nativeGlassButton()
+                    }
+                }
 
                 // Exact 3 grading tabs/buttons: 困难 · 一般 · 简单
                 HStack(spacing: 12) {
@@ -245,17 +439,23 @@ struct ReviewSessionView: View {
                         ) {
                             session.grade(grade)
                         }
-                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [])
+                        .bareReviewShortcut(KeyEquivalent(Character("\(index + 1)")), enabled: shortcutsActive)
                     }
                 }
-                // Space = 一般 (normal) once answer is revealed
-                Button("") { session.grade(.normal) }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .frame(width: 0, height: 0)
-                    .opacity(0)
-                    .accessibilityHidden(true)
+
+                if !session.hasMoreBranchItemsToReveal && shortcutsActive {
+                    // Space = 一般 (normal) once full answer is revealed
+                    Button("") { session.grade(.normal) }
+                        .keyboardShortcut(.space, modifiers: [])
+                        .frame(width: 0, height: 0)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
             } else {
-                Button { session.reveal() } label: {
+                Button {
+                    isScratchpadFocused = false
+                    session.reveal()
+                } label: {
                     Text("显示答案")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
@@ -263,7 +463,7 @@ struct ReviewSessionView: View {
                 }
                 .nativeGlassButton(prominent: true)
                 .controlSize(.large)
-                .keyboardShortcut(.space, modifiers: [])
+                .bareReviewShortcut(.space, enabled: shortcutsActive)
                 .help("显示答案 (Space)")
             }
         }
@@ -373,7 +573,7 @@ struct ReviewSessionView: View {
     private var editSheet: some View {
         NavigationStack {
             Form {
-                Section("节点正文（支持 {{c1::挖空}} 与 #标签）") {
+                Section("节点正文（支持 {{c1::挖空}}、$公式$ 与 #标签）") {
                     TextField("内容", text: $editContent, axis: .vertical)
                         .lineLimit(2...8)
                         .onChange(of: editContent) { _, newValue in
@@ -414,8 +614,63 @@ struct ReviewSessionView: View {
     }
 
     private func close() {
+        SpeechManager.shared.stop()
         app.session = nil
         dismiss()
+    }
+}
+
+// MARK: - Type-in Recall Character Diff Box ("默写校验结果")
+
+private struct RecallDiffResultBox: View {
+    let typed: String
+    let expected: String
+
+    var body: some View {
+        let diff = MathAndMediaFormatter.diffRecall(typed: typed, expected: expected)
+        let pct = Int((diff.accuracy * 100).rounded())
+        let accent: Color = pct >= 90 ? .green : (pct >= 60 ? .orange : .red)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("默写比对", systemImage: pct >= 90 ? "checkmark.circle.fill" : "character.textbox")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                Spacer()
+                Text("吻合度 \(pct)%")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(accent.opacity(0.14), in: Capsule())
+            }
+
+            diff.segments.reduce(Text("")) { acc, seg in
+                switch seg.kind {
+                case .matched:
+                    return acc + Text(seg.text).foregroundColor(.green).fontWeight(.medium)
+                case .missing:
+                    return acc + Text(seg.text).foregroundColor(.red).underline().fontWeight(.semibold)
+                case .extra:
+                    return acc + Text(seg.text).foregroundColor(.secondary).strikethrough()
+                }
+            }
+            .font(.callout)
+
+            HStack(spacing: 12) {
+                Label("绿字：正确", systemImage: "circle.fill").foregroundStyle(.green)
+                Label("红下划线：漏写", systemImage: "circle.fill").foregroundStyle(.red)
+                Label("删除线：多写", systemImage: "circle.fill").foregroundStyle(.secondary)
+            }
+            .font(.system(size: 10.5))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(accent.opacity(0.28), lineWidth: 1)
+        )
     }
 }
 
@@ -457,6 +712,7 @@ struct FlagPickerMenuContent: View {
 struct CardFace: View {
     let projection: CardProjection
     let revealed: Bool
+    var visibleBranchLimit: Int? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -517,20 +773,38 @@ struct CardFace: View {
                     .foregroundStyle(.secondary)
             }
         case .qaChildren:
+            let totalCount = projection.branch.count
+            let shownCount = min(visibleBranchLimit ?? totalCount, totalCount)
+            let hiddenCount = max(0, totalCount - shownCount)
+
             VStack(alignment: .leading, spacing: 10) {
                 if let note = projection.note, !note.isEmpty {
                     NoteCalloutBox(note: note)
                 }
                 if !projection.branch.isEmpty {
-                    Text("下属分支")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, projection.note == nil ? 0 : 2)
+                    HStack {
+                        Text("下属分支")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        if hiddenCount > 0 {
+                            Text("已展示 \(shownCount)/\(totalCount)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .padding(.top, projection.note == nil ? 0 : 2)
                 }
-                ForEach(Array(projection.branch.enumerated()), id: \.offset) { _, item in
+                ForEach(Array(projection.branch.prefix(shownCount).enumerated()), id: \.offset) { _, item in
                     BranchLine(item: item)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                if projection.branchTruncated {
+                if hiddenCount > 0 {
+                    Text("还有 \(hiddenCount) 条下属分支待揭晓（按空格或点击下方「揭晓下一条」）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
+                if projection.branchTruncated && hiddenCount == 0 {
                     Text("…（分支过长，仅显示前 \(CardProjection.maxBranchItems) 行）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

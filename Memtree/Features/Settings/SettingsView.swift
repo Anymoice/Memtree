@@ -20,6 +20,7 @@ struct SettingsView: View {
         ScrollView {
             Form {
                 GeneralSettingsSection()
+                SystemAndPrivacySettingsSection()
                 CloudSyncOverviewSection()
                 AboutAndUpdateSection()
             }
@@ -35,6 +36,7 @@ struct SettingsView: View {
         #else
         Form {
             GeneralSettingsSection()
+            SystemAndPrivacySettingsSection()
             CloudSyncOverviewSection()
             AboutAndUpdateSection()
         }
@@ -77,14 +79,110 @@ private struct GeneralSettingsSection: View {
             NavigationLink {
                 ShortcutsGuideSubpage()
             } label: {
-                SettingsRowLabel(title: "键盘快捷键", systemImage: "keyboard")
+                SettingsRowLabel(title: "键盘快捷键与快捷指令", systemImage: "keyboard")
             }
 
             NavigationLink {
                 BackupAndMaintenanceSubpage()
             } label: {
-                SettingsRowLabel(title: "备份与维护", systemImage: "wrench.and.screwdriver")
+                SettingsRowLabel(title: "备份与快照保险箱", systemImage: "wrench.and.screwdriver")
             }
+        }
+        .tint(Theme.monoToggleTint(colorScheme))
+    }
+}
+
+// MARK: - 1b. Privacy Lock, Smart Daily Reminder & Spotlight Integration
+
+private struct SystemAndPrivacySettingsSection: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        @Bindable var prefs = app.preferences
+        @Bindable var lock = app.biometricLock
+        let reminders = app.reminders
+
+        Section {
+            Toggle(
+                isOn: Binding(
+                    get: { lock.isEnabled },
+                    set: { target in
+                        Task { await lock.setEnabled(target) }
+                    }
+                )
+            ) {
+                SettingsRowLabel(
+                    title: "\(lock.biometryDisplayName)隐私锁",
+                    systemImage: lock.biometrySymbolName
+                )
+            }
+
+            if lock.isEnabled {
+                Picker(selection: $lock.lockDelay) {
+                    ForEach(BiometricLockController.LockDelay.allCases) { delay in
+                        Text(delay.title).tag(delay)
+                    }
+                } label: {
+                    SettingsRowLabel(title: "自动锁定时机", systemImage: "lock.rotation")
+                }
+
+                Button {
+                    lock.lockNow()
+                } label: {
+                    SettingsRowLabel(title: "立即锁定 Memtree", systemImage: "lock")
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let err = lock.errorMessage, !err.isEmpty {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            Toggle(
+                isOn: Binding(
+                    get: { reminders.isEnabled },
+                    set: { target in
+                        Task { await reminders.setEnabled(target, dueCount: app.totalDue) }
+                    }
+                )
+            ) {
+                SettingsRowLabel(title: "每日智能复习提醒", systemImage: "bell.badge")
+            }
+
+            if reminders.isEnabled {
+                DatePicker(
+                    selection: Binding(
+                        get: { reminders.timeDate },
+                        set: { newTime in
+                            reminders.timeDate = newTime
+                            reminders.reschedule(dueCount: app.totalDue)
+                        }
+                    ),
+                    displayedComponents: .hourAndMinute
+                ) {
+                    SettingsRowLabel(title: "每日提醒时间", systemImage: "clock")
+                }
+            }
+
+            if reminders.authorizationDenied {
+                Text("系统通知权限未开启，请在系统设置中允许 Memtree 发送本地通知。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Toggle(isOn: $prefs.enableSpotlightIndexing) {
+                SettingsRowLabel(title: "Spotlight 系统聚焦搜索索引", systemImage: "magnifyingglass")
+            }
+            .onChange(of: prefs.enableSpotlightIndexing) { _, _ in
+                app.refreshSpotlightIndex()
+            }
+        } header: {
+            Text("隐私与系统能力")
+        } footer: {
+            Text("智能提醒仅在本地运行，当日复习清零后自动顺延至次日不打扰；开启聚焦搜索后可通过系统全局搜索直接定位导图节点。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }
@@ -346,19 +444,94 @@ struct BaiduPanSyncSubpage: View {
     }
 }
 
-// MARK: - Backup & Maintenance Subpage
+// MARK: - Backup, Automatic Rolling Snapshots Vault & Maintenance Subpage
 
 private struct BackupAndMaintenanceSubpage: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @State private var confirmSample = false
+    @State private var pendingRollbackItem: LocalSnapshotItem?
 
     var body: some View {
+        @Bindable var snapshots = app.snapshots
         Form {
             Section {
+                Toggle(isOn: $snapshots.autoDailyEnabled) {
+                    SettingsRowLabel(title: "每日启动自动创建快照", systemImage: "clock.arrow.2.circlepath")
+                }
+
+                Button {
+                    guard let db = app.database else { return }
+                    app.perform {
+                        _ = try snapshots.createSnapshot(database: db, tag: "manual")
+                        app.info("已创建新的本地全库快照")
+                    }
+                } label: {
+                    SettingsRowLabel(title: "立即创建本地全库快照", systemImage: "plus.square.on.square")
+                }
+                .buttonStyle(.plain)
+
+                if snapshots.snapshots.isEmpty {
+                    Text("暂无本地快照记录")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(snapshots.snapshots) { item in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.createdAt.formatted(date: .abbreviated, time: .standard))
+                                    .font(.subheadline.weight(.medium))
+                                    .monospacedDigit()
+                                Text("\(item.tagLabel) · \(ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            ShareLink(item: item.url) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.subheadline)
+                            }
+                            .buttonStyle(.plain)
+                            .help("分享或导出此快照文件")
+
+                            Button("回滚") {
+                                pendingRollbackItem = item
+                            }
+                            .nativeGlassButton()
+                            .controlSize(.small)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                snapshots.deleteSnapshot(item)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button("回滚到此时间点") {
+                                pendingRollbackItem = item
+                            }
+                            ShareLink(item: item.url) {
+                                Label("导出快照文件", systemImage: "square.and.arrow.up")
+                            }
+                            Divider()
+                            Button("删除此快照", role: .destructive) {
+                                snapshots.deleteSnapshot(item)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("本地自动滚动快照保险箱（保留最近 \(LocalSnapshotManager.maxRetainedSnapshots) 份）")
+            } footer: {
+                Text("快照完整保存文件夹、导图节点树、XMind 标注、闪卡排期与复习流水；回滚前会自动保存一份保护快照，确保零数据丢失。")
+            }
+
+            Section("Anki 全库备份与维护") {
                 Button {
                     app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
                 } label: {
-                    SettingsRowLabel(title: "导出全库本地备份 (.apkg)…", systemImage: "externaldrive.badge.timemachine")
+                    SettingsRowLabel(title: "导出全库 Anki 备份 (.apkg)…", systemImage: "externaldrive.badge.timemachine")
                 }
                 .buttonStyle(.plain)
                 .disabled(app.library.documents.isEmpty)
@@ -392,7 +565,11 @@ private struct BackupAndMaintenanceSubpage: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("备份与维护")
+        .tint(Theme.monoToggleTint(colorScheme))
+        .navigationTitle("备份与快照保险箱")
+        .onAppear {
+            snapshots.refreshList()
+        }
         .confirmationDialog("在「示例」文件夹中重新添加示例导图文档？", isPresented: $confirmSample, titleVisibility: .visible) {
             Button("添加") {
                 app.perform {
@@ -401,23 +578,46 @@ private struct BackupAndMaintenanceSubpage: View {
                 }
             }
         }
+        .confirmationDialog(
+            "确认将全库回滚到所选快照时间点？",
+            isPresented: Binding(
+                get: { pendingRollbackItem != nil },
+                set: { if !$0 { pendingRollbackItem = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let item = pendingRollbackItem {
+                Button("回滚全库（自动创建回滚前保护点）", role: .destructive) {
+                    pendingRollbackItem = nil
+                    guard let db = app.database else { return }
+                    app.perform {
+                        try snapshots.restoreSnapshot(item, into: db)
+                        app.refreshSpotlightIndex()
+                        app.info("已成功回滚至 \(item.createdAt.formatted(date: .abbreviated, time: .shortened)) 快照")
+                    }
+                }
+            }
+        }
     }
 }
 
-// MARK: - Keyboard Shortcuts Subpage
+// MARK: - Keyboard Shortcuts & System App Intents Subpage
 
 private struct ShortcutsGuideSubpage: View {
     private let items: [(String, String, String)] = [
         ("切换四个主页面", "square.grid.2x2", "⌘1 · ⌘2 · ⌘3 · ⌘4"),
         ("新建思维导图", "doc.badge.plus", "⌘N"),
+        ("多步撤销 / 重做（含恢复已删分支与闪卡）", "arrow.uturn.backward", "⌘Z / ⇧⌘Z"),
+        ("导图内实时搜索定位", "magnifyingglass", "⌘F"),
         ("添加子主题 / 同级主题", "arrow.turn.down.right", "Tab / Return"),
         ("节点一键制卡（含下属分支）", "rectangle.stack.badge.plus", "⌘K"),
         ("选中文字挖空", "rectangle.dashed", "⌘⇧C"),
         ("节点内直接编辑备注", "note.text", "⇧Return"),
         ("节点折叠 / 展开", "chevron.down.circle", "⌘."),
         ("标记节点完成", "checkmark.circle", "⌘Return"),
-        ("复习翻面 / 评为「一般」", "space", "Space"),
+        ("复习翻面 / 逐条揭晓分支 / 评为「一般」", "space", "Space"),
         ("复习选择「困难 / 一般 / 简单」", "1.circle", "1 / 2 / 3"),
+        ("复习离线语音朗读", "speaker.wave.2", "V"),
         ("复习中收藏 / 标为熟悉", "star", "S / F"),
         ("复习中展开导图脉络 / 编辑", "point.3.connected.trianglepath.dotted", "M / E"),
     ]
@@ -435,9 +635,31 @@ private struct ShortcutsGuideSubpage: View {
                     }
                 }
             }
+
+            Section {
+                LabeledContent {
+                    Text("Siri / 快捷指令")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    SettingsRowLabel(title: "开始今日卡片复习", systemImage: "play.circle")
+                }
+
+                LabeledContent {
+                    Text("Siri / 快捷指令")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    SettingsRowLabel(title: "新建思维导图", systemImage: "doc.badge.plus")
+                }
+            } header: {
+                Text("Apple 系统「快捷指令」与 Siri 动作")
+            } footer: {
+                Text("可在苹果原生「快捷指令」App 中将 Memtree 动作加入自动化或桌面控制组件。")
+            }
         }
         .formStyle(.grouped)
-        .navigationTitle("键盘快捷键")
+        .navigationTitle("键盘快捷键与快捷指令")
     }
 }
 

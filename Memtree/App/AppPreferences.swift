@@ -76,6 +76,21 @@ final class AppPreferences {
         didSet { defaults.set(showCanvasGrid, forKey: Keys.showCanvasGrid) }
     }
 
+    /// Reveals multi-item branch cards item-by-item on Space / tap before grading.
+    var progressiveBranchReveal: Bool {
+        didSet { defaults.set(progressiveBranchReveal, forKey: Keys.progressiveBranchReveal) }
+    }
+
+    /// Automatically speaks the card via offline `AVSpeechSynthesizer` upon flipping.
+    var autoSpeakOnReveal: Bool {
+        didSet { defaults.set(autoSpeakOnReveal, forKey: Keys.autoSpeakOnReveal) }
+    }
+
+    /// Indexes documents and key mind-map nodes into system `CoreSpotlight`.
+    var enableSpotlightIndexing: Bool {
+        didSet { defaults.set(enableSpotlightIndexing, forKey: Keys.enableSpotlightIndexing) }
+    }
+
     private var customFlagNames: [Int: String] {
         didSet {
             let dict = Dictionary(uniqueKeysWithValues: customFlagNames.map { ("\($0.key)", $0.value) })
@@ -93,6 +108,9 @@ final class AppPreferences {
         static let showIntervalPreview = "review.showIntervalPreview"
         static let enableHaptics = "review.enableHaptics"
         static let showCanvasGrid = "mindmap.showCanvasGrid"
+        static let progressiveBranchReveal = "review.progressiveBranchReveal"
+        static let autoSpeakOnReveal = "review.autoSpeakOnReveal"
+        static let enableSpotlightIndexing = "system.enableSpotlightIndexing"
         static let flagNames = "cards.flagNames"
     }
 
@@ -109,6 +127,9 @@ final class AppPreferences {
         showIntervalPreview = (defaults.object(forKey: Keys.showIntervalPreview) as? Bool) ?? true
         enableHaptics = (defaults.object(forKey: Keys.enableHaptics) as? Bool) ?? true
         showCanvasGrid = (defaults.object(forKey: Keys.showCanvasGrid) as? Bool) ?? true
+        progressiveBranchReveal = (defaults.object(forKey: Keys.progressiveBranchReveal) as? Bool) ?? true
+        autoSpeakOnReveal = (defaults.object(forKey: Keys.autoSpeakOnReveal) as? Bool) ?? false
+        enableSpotlightIndexing = (defaults.object(forKey: Keys.enableSpotlightIndexing) as? Bool) ?? true
         if let raw = defaults.dictionary(forKey: Keys.flagNames) as? [String: String] {
             var parsed: [Int: String] = [:]
             for (k, v) in raw {

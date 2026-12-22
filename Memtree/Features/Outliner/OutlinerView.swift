@@ -375,6 +375,13 @@ struct NodeContextMenu: View {
                 Label("取消制卡", systemImage: "rectangle.stack.badge.minus")
             }
         }
+        if store.tree.hasChildren(nodeID) {
+            Button {
+                store.batchMakeCards(under: nodeID)
+            } label: {
+                Label("批量制卡（本分支下所有章节与备注节点）", systemImage: "rectangle.stack.fill.badge.plus")
+            }
+        }
         Menu {
             Button { store.setQAMode(nodeID, .children) } label: {
                 cardModeLabel("分支卡：答案 = 整个分支", node?.qaCardMode == .children)

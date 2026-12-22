@@ -22,6 +22,8 @@ public enum ReviewScope: Sendable, Hashable, Codable {
     case flagged(CardFlag?)
     /// Cards in one 3-tier difficulty bucket (`困难` / `一般` / `简单`).
     case grade(CardGrade)
+    /// Explicit multi-selected card IDs from the card browser.
+    case custom([RowID])
 
     public var isDaily: Bool { if case .daily = self { true } else { false } }
 }
@@ -223,6 +225,11 @@ public struct ReviewRepository: Sendable {
             return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE flag > 0 AND is_suspended = 0 AND is_familiar = 0 ORDER BY flag, due_at, id")
         case .grade(let grade):
             return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c WHERE \(Self.gradePredicate(for: grade)) AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.due_at, c.id")
+        case .custom(let ids):
+            guard !ids.isEmpty else { return [] }
+            let fetched = try Flashcard.filter(ids.contains(Column("id"))).fetchAll(db)
+            let byID = Dictionary(uniqueKeysWithValues: fetched.compactMap { c in c.id.map { ($0, c) } })
+            return ids.compactMap { byID[$0] }
         }
     }
 

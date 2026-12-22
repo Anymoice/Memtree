@@ -1,3 +1,4 @@
+import CoreSpotlight
 import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,25 +18,62 @@ enum MacSidebarItem: Hashable {
 /// Chooses the platform-appropriate Apple-native shell once the database is ready.
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Group {
-            switch app.launchState {
-            case .launching:
-                ProgressView("正在打开资料库…")
-            case let .failed(message):
-                ContentUnavailableView(
-                    "无法打开本地数据库",
-                    systemImage: "externaldrive.badge.exclamationmark",
-                    description: Text(message)
-                )
-            case .ready:
-                platformShell
-                    .modifier(SessionPresenter())
-                    .modifier(TransferPresenter())
+        ZStack {
+            Group {
+                switch app.launchState {
+                case .launching:
+                    ProgressView("正在打开资料库…")
+                case let .failed(message):
+                    ContentUnavailableView(
+                        "无法打开本地数据库",
+                        systemImage: "externaldrive.badge.exclamationmark",
+                        description: Text(message)
+                    )
+                case .ready:
+                    platformShell
+                        .modifier(SessionPresenter())
+                        .modifier(TransferPresenter())
+                }
+            }
+            .overlay(alignment: .top) { BannerOverlay() }
+
+            if app.biometricLock.isLocked {
+                BiometricLockShieldView(controller: app.biometricLock)
+                    .transition(.opacity)
+                    .zIndex(999)
             }
         }
-        .overlay(alignment: .top) { BannerOverlay() }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .background:
+                app.biometricLock.handleSceneBackground()
+            case .active:
+                app.biometricLock.handleSceneActive()
+            case .inactive:
+                break
+            @unknown default:
+                break
+            }
+        }
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            if let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String {
+                app.handleSpotlightActivity(identifier)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .memtreeShortcutStartReview)) { _ in
+            guard !app.biometricLock.isLocked else { return }
+            app.tab = .cards
+            app.startReview(.daily(documentID: nil))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .memtreeShortcutCreateMap)) { note in
+            guard !app.biometricLock.isLocked else { return }
+            let rawTitle = (note.userInfo?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = (rawTitle?.isEmpty == false) ? rawTitle! : "新建思维导图"
+            _ = app.createDocument(in: nil, title: finalTitle)
+        }
     }
 
     @ViewBuilder
@@ -449,14 +487,24 @@ struct SessionPresenter: ViewModifier {
         content
         #if os(iOS)
             .fullScreenCover(item: $app.session) { session in
-                ReviewSessionView(session: session)
-                    .environment(app)
+                ZStack {
+                    ReviewSessionView(session: session)
+                        .environment(app)
+                    if app.biometricLock.isLocked {
+                        BiometricLockShieldView(controller: app.biometricLock)
+                    }
+                }
             }
         #else
             .sheet(item: $app.session) { session in
-                ReviewSessionView(session: session)
-                    .environment(app)
-                    .frame(minWidth: 720, idealWidth: 860, minHeight: 600, idealHeight: 720)
+                ZStack {
+                    ReviewSessionView(session: session)
+                        .environment(app)
+                    if app.biometricLock.isLocked {
+                        BiometricLockShieldView(controller: app.biometricLock)
+                    }
+                }
+                .frame(minWidth: 720, idealWidth: 860, minHeight: 600, idealHeight: 720)
             }
         #endif
     }

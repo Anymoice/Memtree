@@ -238,4 +238,100 @@ struct SettingsHelperTests {
         #expect(model.transfer.pendingExportSummaryTitle.contains("导出提示测试"))
         model.transfer.isShowingApkgExportPrompt = false
     }
+
+    @Test("SpotlightIndexer builds and parses deep-link identifiers cleanly")
+    func spotlightIdentifierRoundTrip() {
+        let docOnly = SpotlightIndexer.makeIdentifier(documentID: 42)
+        #expect(docOnly == "memtree://open?doc=42")
+        let parsedDoc = SpotlightIndexer.parseIdentifier(docOnly)
+        #expect(parsedDoc?.documentID == 42)
+        #expect(parsedDoc?.nodeID == nil)
+
+        let withNode = SpotlightIndexer.makeIdentifier(documentID: 42, nodeID: 108)
+        #expect(withNode == "memtree://open?doc=42&node=108")
+        let parsedNode = SpotlightIndexer.parseIdentifier(withNode)
+        #expect(parsedNode?.documentID == 42)
+        #expect(parsedNode?.nodeID == 108)
+
+        #expect(SpotlightIndexer.parseIdentifier("https://example.com") == nil)
+    }
+
+    @Test @MainActor
+    func localSnapshotManagerCreatesPrunesAndRestoresLibraryAtomically() throws {
+        let suiteName = "test.snapshots.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("memtree-snap-\(UUID().uuidString)")
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let db = try AppDatabase.inMemory()
+        let outline = OutlineRepository(db)
+        let original = try outline.createDocument(title: "快照基线导图")
+        _ = try outline.insertNode(documentID: original.id!, .lastChild(of: nil), content: "核心分支")
+
+        let manager = LocalSnapshotManager(defaults: defaults, directory: tempDir)
+        #expect(manager.autoDailyEnabled == true)
+
+        let baselineSnap = try manager.createSnapshot(database: db, tag: "manual", now: Date(timeIntervalSince1970: 1_760_000_000))
+        #expect(manager.snapshots.count == 1)
+
+        // Mutate database after snapshot
+        _ = try outline.createDocument(title: "快照后临时导图")
+        #expect(try outline.documents().count == 2)
+
+        // Roll back to baseline snapshot
+        try manager.restoreSnapshot(baselineSnap, into: db)
+        let docsAfterRestore = try outline.documents()
+        #expect(docsAfterRestore.count == 1)
+        #expect(docsAfterRestore.first?.title == "快照基线导图")
+
+        // Exceed maxRetainedSnapshots (10) and verify automatic pruning
+        for idx in 1...13 {
+            _ = try manager.createSnapshot(
+                database: db,
+                tag: "manual",
+                now: Date(timeIntervalSince1970: 1_760_010_000 + Double(idx * 10))
+            )
+        }
+        #expect(manager.snapshots.count == LocalSnapshotManager.maxRetainedSnapshots)
+    }
+
+    @Test @MainActor
+    func reviewSessionSupportsProgressiveBranchRevealAndRecallExpectedText() throws {
+        let model = AppModel.preview()
+        model.preferences.progressiveBranchReveal = true
+        model.preferences.autoSpeakOnReveal = false
+
+        let doc = try #require(model.createDocument(title: "渐进揭晓测试"))
+        let docID = doc.id!
+        let parent = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "三大特性")
+        _ = try model.outline.insertNode(documentID: docID, .lastChild(of: parent.id), content: "封装")
+        _ = try model.outline.insertNode(documentID: docID, .lastChild(of: parent.id), content: "继承")
+        _ = try model.outline.insertNode(documentID: docID, .lastChild(of: parent.id), content: "多态")
+        try model.outline.setQAMode(parent.id!, .children)
+
+        let cards = try model.review.queue(.document(docID))
+        let cardID = try #require(cards.first?.id)
+        model.startReview(.custom([cardID]), updatesSchedule: false)
+
+        let session = try #require(model.session)
+        #expect(session.title == "批量所选卡片")
+        #expect(session.revealed == false)
+        #expect(session.expectedAnswerPlainText.contains("封装"))
+
+        session.reveal()
+        #expect(session.revealed == true)
+        #expect(session.totalBranchItems == 3)
+        #expect(session.revealedBranchCount == 1)
+        #expect(session.hasMoreBranchItemsToReveal == true)
+
+        session.stepBranchReveal()
+        #expect(session.revealedBranchCount == 2)
+
+        session.revealAllBranchItems()
+        #expect(session.revealedBranchCount == 3)
+        #expect(session.hasMoreBranchItemsToReveal == false)
+    }
 }

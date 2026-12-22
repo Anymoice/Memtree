@@ -213,26 +213,283 @@ public struct MindMapRelation: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// Rounded boundary callout grouping one or more nodes/subtrees (XMind Boundary).
+/// Rounded boundary callout OR XMind-style curly summary brace grouping one or more nodes/subtrees.
 public struct MindMapGroup: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable, CaseIterable, Hashable {
+        /// Dashed rounded boundary rectangle around nodes/subtrees.
+        case boundary
+        /// XMind-style outer curly summary brace `}` with conclusion badge.
+        case summary
+    }
+
     public var id: String
     public var nodeIDs: [RowID]
     public var includeSubtrees: Bool
     public var title: String
     public var color: NodeColor
+    public var kind: Kind
 
     public init(
         id: String = UUID().uuidString,
         nodeIDs: [RowID],
         includeSubtrees: Bool = true,
         title: String = "",
-        color: NodeColor = .blue
+        color: NodeColor = .blue,
+        kind: Kind = .boundary
     ) {
         self.id = id
         self.nodeIDs = nodeIDs
         self.includeSubtrees = includeSubtrees
         self.title = title
         self.color = color
+        self.kind = kind
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, nodeIDs, includeSubtrees, title, color, kind
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        nodeIDs = try c.decode([RowID].self, forKey: .nodeIDs)
+        includeSubtrees = try c.decodeIfPresent(Bool.self, forKey: .includeSubtrees) ?? true
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        color = try c.decodeIfPresent(NodeColor.self, forKey: .color) ?? .blue
+        kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .boundary
+    }
+}
+
+// MARK: - Inline Math, Node Image Media & Recall Diff Utilities
+
+public struct RecallDiffSegment: Sendable, Hashable, Identifiable {
+    public enum Kind: String, Sendable, Hashable {
+        case matched
+        case missing
+        case extra
+    }
+
+    public var id = UUID()
+    public var kind: Kind
+    public var text: String
+
+    public init(kind: Kind, text: String) {
+        self.kind = kind
+        self.text = text
+    }
+
+    public static func == (lhs: RecallDiffSegment, rhs: RecallDiffSegment) -> Bool {
+        lhs.kind == rhs.kind && lhs.text == rhs.text
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(text)
+    }
+}
+
+/// Pure-Swift utilities for extracting local node media (`![](filename.png)`),
+/// typesetting inline LaTeX formulas (`$...$` / `\(...\)`) into legible Unicode math,
+/// and computing character-level diff feedback for type-in flashcard recall.
+public enum MathAndMediaFormatter {
+    private static let imagePattern = #"!\[[^\]]*\]\(([^)\r\n]+)\)"#
+
+    /// Extracts safe single-component media filenames referenced by `![alt](filename)` in `text`.
+    public static func extractImageFilenames(_ text: String) -> [String] {
+        guard text.contains("!["),
+              let regex = try? NSRegularExpression(pattern: imagePattern) else { return [] }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        var seen = Set<String>()
+        var out: [String] = []
+        for match in regex.matches(in: text, range: nsRange) {
+            guard match.numberOfRanges > 1,
+                  let r = Range(match.range(at: 1), in: text) else { continue }
+            let raw = String(text[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let decoded = raw.removingPercentEncoding ?? raw
+            guard !decoded.isEmpty,
+                  !decoded.contains("/"),
+                  !decoded.contains("\\"),
+                  !decoded.contains("..") else { continue }
+            if seen.insert(decoded).inserted {
+                out.append(decoded)
+            }
+        }
+        return out
+    }
+
+    /// Removes `![alt](filename)` tokens so plain-text labels and TTS speech don't read raw filenames.
+    public static func stripImageMarkdown(_ text: String) -> String {
+        guard text.contains("![") else { return text }
+        return text
+            .replacingOccurrences(of: imagePattern, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "  +", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Converts inline LaTeX (`$$...$$`, `$...$`, `\(...\)`, `\[...\]`) into crisp Unicode math symbols.
+    public static func formatInlineMath(_ text: String) -> String {
+        guard text.contains("$") || text.contains("\\(") || text.contains("\\[") else { return text }
+        var result = text
+        let delimiters = [
+            #"\$\$([^$\r\n]+)\$\$"#,
+            #"\\\(([^\r\n]+?)\\\)"#,
+            #"\\\[([^\r\n]+?)\\\]"#,
+            #"(?<!\$)\$([^$\s][^$\r\n]*?)\$(?!\$)"#,
+        ]
+        for pattern in delimiters {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let matches = regex.matches(in: result, range: NSRange(result.startIndex..<result.endIndex, in: result))
+            for match in matches.reversed() {
+                guard match.numberOfRanges > 1,
+                      let full = Range(match.range(at: 0), in: result),
+                      let inner = Range(match.range(at: 1), in: result) else { continue }
+                let converted = convertLatexBody(String(result[inner]))
+                result.replaceSubrange(full, with: converted)
+            }
+        }
+        return result
+    }
+
+    private static func convertLatexBody(_ raw: String) -> String {
+        var s = raw
+        // `\frac{a}{b}` -> `(a)/(b)` or `a/b`
+        if let fracRegex = try? NSRegularExpression(pattern: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#) {
+            let matches = fracRegex.matches(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s))
+            for m in matches.reversed() {
+                if let full = Range(m.range(at: 0), in: s),
+                   let num = Range(m.range(at: 1), in: s),
+                   let den = Range(m.range(at: 2), in: s) {
+                    let a = String(s[num]), b = String(s[den])
+                    let lhs = a.count > 1 ? "(\(a))" : a
+                    let rhs = b.count > 1 ? "(\(b))" : b
+                    s.replaceSubrange(full, with: "\(lhs)⁄\(rhs)")
+                }
+            }
+        }
+        if let sqrtRegex = try? NSRegularExpression(pattern: #"\\sqrt\{([^{}]+)\}"#) {
+            let matches = sqrtRegex.matches(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s))
+            for m in matches.reversed() {
+                if let full = Range(m.range(at: 0), in: s),
+                   let arg = Range(m.range(at: 1), in: s) {
+                    let inner = String(s[arg])
+                    s.replaceSubrange(full, with: inner.count > 1 ? "√(\(inner))" : "√\(inner)")
+                }
+            }
+        }
+
+        let symbolTable: [(String, String)] = [
+            ("\\Rightarrow", "⇒"), ("\\Leftarrow", "⇐"), ("\\Leftrightarrow", "⇔"),
+            ("\\rightarrow", "→"), ("\\leftarrow", "←"), ("\\leftrightarrow", "↔"), ("\\to", "→"),
+            ("\\leq", "≤"), ("\\le", "≤"), ("\\geq", "≥"), ("\\ge", "≥"),
+            ("\\neq", "≠"), ("\\ne", "≠"), ("\\approx", "≈"), ("\\equiv", "≡"),
+            ("\\pm", "±"), ("\\mp", "∓"), ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"),
+            ("\\infty", "∞"), ("\\partial", "∂"), ("\\nabla", "∇"), ("\\forall", "∀"), ("\\exists", "∃"),
+            ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
+            ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"),
+            ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"),
+            ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"), ("\\Delta", "Δ"),
+            ("\\epsilon", "ε"), ("\\theta", "θ"), ("\\Theta", "Θ"), ("\\lambda", "λ"), ("\\Lambda", "Λ"),
+            ("\\mu", "μ"), ("\\pi", "π"), ("\\Pi", "Π"), ("\\rho", "ρ"),
+            ("\\sigma", "σ"), ("\\Sigma", "Σ"), ("\\tau", "τ"), ("\\phi", "φ"), ("\\Phi", "Φ"),
+            ("\\omega", "ω"), ("\\Omega", "Ω"),
+        ]
+        for (cmd, glyph) in symbolTable {
+            s = s.replacingOccurrences(of: cmd, with: glyph)
+        }
+
+        let superscripts: [Character: Character] = [
+            "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+            "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+            "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+            "n": "ⁿ", "i": "ⁱ", "x": "ˣ",
+        ]
+        let subscripts: [Character: Character] = [
+            "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+            "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+            "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎",
+            "a": "ₐ", "e": "ₑ", "i": "ᵢ", "j": "ⱼ", "k": "ₖ",
+            "m": "ₘ", "n": "ₙ", "o": "ₒ", "p": "ₚ", "r": "ᵣ",
+            "s": "ₛ", "t": "ₜ", "u": "ᵤ", "v": "ᵥ", "x": "ₓ",
+        ]
+        s = applyScriptMap(s, trigger: "^", table: superscripts)
+        s = applyScriptMap(s, trigger: "_", table: subscripts)
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func applyScriptMap(_ input: String, trigger: Character, table: [Character: Character]) -> String {
+        var chars = Array(input)
+        var out: [Character] = []
+        var i = 0
+        while i < chars.count {
+            if chars[i] == trigger, i + 1 < chars.count {
+                if chars[i + 1] == "{", let close = chars[(i + 2)...].firstIndex(of: "}") {
+                    let slice = chars[(i + 2)..<close]
+                    if !slice.isEmpty, slice.allSatisfy({ table[$0] != nil }) {
+                        out.append(contentsOf: slice.compactMap { table[$0] })
+                        i = close + 1
+                        continue
+                    }
+                } else if let mapped = table[chars[i + 1]] {
+                    out.append(mapped)
+                    i += 2
+                    continue
+                }
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return String(out)
+    }
+
+    /// Character-level LCS comparison between user's typed recall and the card's target answer.
+    public static func diffRecall(typed: String, expected: String) -> (segments: [RecallDiffSegment], accuracy: Double) {
+        let a = Array(typed.trimmingCharacters(in: .whitespacesAndNewlines))
+        let b = Array(expected.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !b.isEmpty else { return ([], a.isEmpty ? 1 : 0) }
+        if a.count > 240 || b.count > 240 {
+            let exact = String(a).caseInsensitiveCompare(String(b)) == .orderedSame
+            return ([RecallDiffSegment(kind: exact ? .matched : .missing, text: String(b))], exact ? 1 : 0)
+        }
+        let m = a.count, n = b.count
+        var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for i in stride(from: m - 1, through: 0, by: -1) {
+            for j in stride(from: n - 1, through: 0, by: -1) {
+                if String(a[i]).lowercased() == String(b[j]).lowercased() {
+                    dp[i][j] = 1 + dp[i + 1][j + 1]
+                } else {
+                    dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+        var raw: [(RecallDiffSegment.Kind, Character)] = []
+        var i = 0, j = 0
+        var matchedCount = 0
+        while i < m && j < n {
+            if String(a[i]).lowercased() == String(b[j]).lowercased() {
+                raw.append((.matched, b[j]))
+                matchedCount += 1
+                i += 1; j += 1
+            } else if dp[i + 1][j] >= dp[i][j + 1] {
+                raw.append((.extra, a[i]))
+                i += 1
+            } else {
+                raw.append((.missing, b[j]))
+                j += 1
+            }
+        }
+        while i < m { raw.append((.extra, a[i])); i += 1 }
+        while j < n { raw.append((.missing, b[j])); j += 1 }
+
+        var coalesced: [RecallDiffSegment] = []
+        for (kind, ch) in raw {
+            if let last = coalesced.last, last.kind == kind {
+                coalesced[coalesced.count - 1].text.append(ch)
+            } else {
+                coalesced.append(RecallDiffSegment(kind: kind, text: String(ch)))
+            }
+        }
+        let denom = Double(max(b.count, a.count))
+        return (coalesced, denom == 0 ? 1 : Double(matchedCount) / denom)
     }
 }
 

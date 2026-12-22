@@ -471,6 +471,120 @@ struct CountBadge: View {
     }
 }
 
+/// Shared cache & loader for local node media images stored in `AppPaths.mediaDirectory()`.
+@MainActor
+final class MediaImageCache {
+    static let shared = MediaImageCache()
+    private var cache: [String: PlatformImage] = [:]
+
+    #if os(macOS)
+    typealias PlatformImage = NSImage
+    #else
+    typealias PlatformImage = UIImage
+    #endif
+
+    func platformImage(named filename: String) -> PlatformImage? {
+        guard !filename.isEmpty, !filename.contains("/"), !filename.contains("..") else { return nil }
+        if let hit = cache[filename] { return hit }
+        guard let dir = try? AppPaths.mediaDirectory() else { return nil }
+        let url = dir.appendingPathComponent(filename)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        #if os(macOS)
+        guard let img = NSImage(contentsOf: url) else { return nil }
+        #else
+        guard let img = UIImage(contentsOfFile: url.path) else { return nil }
+        #endif
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
+        cache[filename] = img
+        return img
+    }
+
+    func image(named filename: String) -> Image? {
+        guard let img = platformImage(named: filename) else { return nil }
+        #if os(macOS)
+        return Image(nsImage: img)
+        #else
+        return Image(uiImage: img)
+        #endif
+    }
+
+    /// Saves imported image data into `AppPaths.mediaDirectory()` and returns its safe filename.
+    func saveImportedImageData(_ data: Data, preferredExtension ext: String = "png") throws -> String {
+        let cleanExt = ext.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        let finalExt = cleanExt.isEmpty ? "png" : cleanExt
+        let shortID = UUID().uuidString.prefix(10).lowercased()
+        let filename = "img-\(shortID).\(finalExt)"
+        let dir = try AppPaths.mediaDirectory()
+        let url = dir.appendingPathComponent(filename)
+        try data.write(to: url, options: .atomic)
+        cache.removeValue(forKey: filename)
+        return filename
+    }
+}
+
+/// Thumbnail gallery for `![](filename)` attachments on outline nodes & flashcards, with tap-to-zoom preview.
+struct NodeMediaGalleryView: View {
+    var filenames: [String]
+    var maxHeight: CGFloat = 140
+    @State private var previewFilename: String?
+
+    var body: some View {
+        let valid = filenames.filter { MediaImageCache.shared.image(named: $0) != nil }
+        if !valid.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(valid, id: \.self) { name in
+                        if let img = MediaImageCache.shared.image(named: name) {
+                            Button {
+                                previewFilename = name
+                            } label: {
+                                img
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxHeight: maxHeight)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { previewFilename != nil },
+                set: { if !$0 { previewFilename = nil } }
+            )) {
+                if let name = previewFilename, let img = MediaImageCache.shared.image(named: name) {
+                    NavigationStack {
+                        ZStack {
+                            Color.black.opacity(0.92).ignoresSafeArea()
+                            img
+                                .resizable()
+                                .scaledToFit()
+                                .padding()
+                        }
+                        .navigationTitle(name)
+                        #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                        #endif
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("关闭") { previewFilename = nil }
+                            }
+                        }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 540, minHeight: 420)
+                    #endif
+                }
+            }
+        }
+    }
+}
+
 /// Distinct note callout box used in Cards browser and Review sessions to
 /// visually separate supplementary notes from primary node body text.
 struct NoteCalloutBox: View {
@@ -478,20 +592,24 @@ struct NoteCalloutBox: View {
     var compact = false
 
     var body: some View {
+        let images = MathAndMediaFormatter.extractImageFilenames(note)
         HStack(alignment: .top, spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color.orange.opacity(0.75))
                 .frame(width: 3)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
                 if !compact {
                     Label("备注", systemImage: "note.text")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.orange)
                 }
-                RichLine(text: note, font: compact ? .caption : .callout)
+                RichLine(text: note, font: compact ? .caption : .callout, showImages: false)
                     .foregroundStyle(.secondary)
                     .lineLimit(compact ? 2 : nil)
+                if !images.isEmpty {
+                    NodeMediaGalleryView(filenames: images, maxHeight: compact ? 64 : 130)
+                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -502,7 +620,7 @@ struct NoteCalloutBox: View {
     }
 }
 
-/// Renders cloze runs as styled SwiftUI text.
+/// Renders cloze runs as styled SwiftUI text, including inline LaTeX math and attached images.
 struct ClozeText: View {
     var source: String
     var activeIndex: Int
@@ -510,28 +628,48 @@ struct ClozeText: View {
     var font: Font = .title3
 
     var body: some View {
-        ClozeRenderer.runs(for: source, activeIndex: activeIndex, side: side)
-            .reduce(Text("")) { partial, run in
-                switch run.style {
-                case .plain:
-                    return partial + Text(run.text)
-                case .blank:
-                    return partial + Text(run.text).foregroundColor(Theme.clozeOrange).bold()
-                case .revealed:
-                    return partial + Text(run.text).foregroundColor(Theme.clozeOrange).bold().underline(color: Theme.clozeOrange.opacity(0.6))
+        let images = MathAndMediaFormatter.extractImageFilenames(source)
+        let cleanSource = MathAndMediaFormatter.stripImageMarkdown(source)
+        VStack(alignment: .leading, spacing: 10) {
+            ClozeRenderer.runs(for: cleanSource, activeIndex: activeIndex, side: side)
+                .reduce(Text("")) { partial, run in
+                    let formatted = MathAndMediaFormatter.formatInlineMath(run.text)
+                    switch run.style {
+                    case .plain:
+                        return partial + Text(formatted)
+                    case .blank:
+                        return partial + Text(formatted).foregroundColor(Theme.clozeOrange).bold()
+                    case .revealed:
+                        return partial + Text(formatted).foregroundColor(Theme.clozeOrange).bold().underline(color: Theme.clozeOrange.opacity(0.6))
+                    }
                 }
+                .font(font)
+            if !images.isEmpty {
+                NodeMediaGalleryView(filenames: images, maxHeight: 160)
             }
-            .font(font)
+        }
     }
 }
 
-/// Simple inline Markdown text (`**bold**`, `*italic*`).
+/// Inline Markdown + Unicode LaTeX math text (`**bold**`, `*italic*`, `$E = mc^2$`, `![](image.png)`).
 struct RichLine: View {
     var text: String
     var font: Font = .body
+    var showImages: Bool = true
 
     var body: some View {
-        Text(Self.attributed(text)).font(font)
+        let images = showImages ? MathAndMediaFormatter.extractImageFilenames(text) : []
+        let formatted = MathAndMediaFormatter.formatInlineMath(MathAndMediaFormatter.stripImageMarkdown(text))
+        if images.isEmpty {
+            Text(Self.attributed(formatted)).font(font)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if !formatted.isEmpty {
+                    Text(Self.attributed(formatted)).font(font)
+                }
+                NodeMediaGalleryView(filenames: images, maxHeight: 150)
+            }
+        }
     }
 
     static func attributed(_ s: String) -> AttributedString {

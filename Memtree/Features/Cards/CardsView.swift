@@ -10,6 +10,7 @@ struct CardsView: View {
     @State private var rows: [BrowserRow] = []
     @State private var summary = BrowserSummary()
     @State private var tags: [TagCount] = []
+    @State private var isSelecting = false
     @State private var selection = Set<RowID>()
     @State private var confirmReset = false
     @State private var cramUpdatesSchedule = false
@@ -37,6 +38,14 @@ struct CardsView: View {
         .navigationTitle("卡片")
         .searchable(text: $filter.text, prompt: "搜索卡片内容或 #标签")
         .toolbar { toolbar }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting && !selection.isEmpty {
+                batchActionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.24), value: isSelecting)
+        .animation(.spring(duration: 0.22), value: selection.isEmpty)
         .nativeSelectionFeedback(trigger: filter.grade, enabled: app.preferences.enableHaptics)
         .nativeSelectionFeedback(trigger: filter.state, enabled: app.preferences.enableHaptics)
         .sheet(isPresented: $showCardSettings) {
@@ -54,7 +63,10 @@ struct CardsView: View {
             Button("重置为新卡", role: .destructive) {
                 let ids = Array(selection)
                 selection.removeAll()
-                app.perform { try app.review.reset(ids) }
+                app.perform {
+                    try app.review.reset(ids)
+                    app.info("已将 \(ids.count) 张卡片重置为新卡")
+                }
             }
         }
     }
@@ -160,6 +172,13 @@ struct CardsView: View {
         Menu {
             Section("按分类专项学习") {
                 Button {
+                    app.startReview(.mistakes, updatesSchedule: cramUpdatesSchedule)
+                } label: {
+                    Label("顽固难点（\(summary.leeches)）", systemImage: "exclamationmark.triangle.fill")
+                }
+                .disabled(summary.leeches == 0)
+
+                Button {
                     app.startReview(.grade(.hard), updatesSchedule: cramUpdatesSchedule)
                 } label: {
                     Label("困难卡片（\(summary.hard)）", systemImage: "tortoise")
@@ -230,11 +249,11 @@ struct CardsView: View {
         .controlSize(.small)
     }
 
-    // MARK: - Section 2: Smart Collections (全部 / 收藏 / 分类旗标 / 熟悉)
+    // MARK: - Section 2: Smart Collections (全部 / 收藏 / 分类旗标 / 顽固难点 / 熟悉)
 
     private var collectionsSection: some View {
         Section {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 10)], spacing: 10) {
                 CollectionTile(
                     title: "全部卡片",
                     count: summary.total,
@@ -267,6 +286,16 @@ struct CardsView: View {
                     isSelected: filter.state == .flagged
                 ) {
                     toggleCollection(.flagged)
+                }
+
+                CollectionTile(
+                    title: "顽固难点",
+                    count: summary.leeches,
+                    systemImage: "exclamationmark.triangle.fill",
+                    tint: .red,
+                    isSelected: filter.state == .mistakes
+                ) {
+                    toggleCollection(.mistakes)
                 }
 
                 CollectionTile(
@@ -351,6 +380,16 @@ struct CardsView: View {
                 ForEach(rows) { row in
                     CardBrowserRowView(
                         row: row,
+                        isSelecting: isSelecting,
+                        isSelected: selection.contains(row.id),
+                        onToggleSelect: {
+                            Haptics.selection(enabled: app.preferences.enableHaptics)
+                            if selection.contains(row.id) {
+                                selection.remove(row.id)
+                            } else {
+                                selection.insert(row.id)
+                            }
+                        },
                         onOpenInMap: { app.open(row.card.documentID, revealing: row.card.nodeID) },
                         onToggleStar: {
                             app.perform { _ = try app.review.toggleStarred(row.id) }
@@ -381,11 +420,107 @@ struct CardsView: View {
         } header: {
             HStack {
                 Text(sectionHeading)
+                if filter.state == .mistakes && !rows.isEmpty {
+                    Button {
+                        app.startReview(.mistakes, updatesSchedule: cramUpdatesSchedule)
+                    } label: {
+                        Label("突击难点", systemImage: "bolt.fill")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                }
                 Spacer()
-                Text("\(rows.count) 张")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                if isSelecting && !selection.isEmpty {
+                    Text("已选 \(selection.count) / \(rows.count) 张")
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                } else {
+                    Text("\(rows.count) 张")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
+        }
+    }
+
+    // MARK: - Bottom Liquid Glass Multi-Select Batch Action Bar
+
+    private var batchActionBar: some View {
+        let orderedSelected = rows.map(\.id).filter { selection.contains($0) }
+        let selectedCards = rows.filter { selection.contains($0.id) }.map(\.card)
+        let allSuspended = !selectedCards.isEmpty && selectedCards.allSatisfy(\.isSuspended)
+
+        return NativeGlassContainer(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button {
+                        app.startReview(.custom(orderedSelected), updatesSchedule: cramUpdatesSchedule)
+                    } label: {
+                        Label("专项刷题 (\(selection.count))", systemImage: "bolt.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .nativeGlassButton(prominent: true)
+                    .controlSize(.small)
+
+                    Menu {
+                        FlagPickerMenuContent(selected: .none) { flag in
+                            let ids = orderedSelected
+                            app.perform {
+                                try app.review.setFlag(ids, flag)
+                                app.info(flag == .none ? "已清除所选卡片旗标" : "已为 \(ids.count) 张卡片设置旗标")
+                            }
+                        }
+                    } label: {
+                        Label("标旗", systemImage: "flag")
+                            .font(.caption.weight(.medium))
+                    }
+                    .nativeGlassButton()
+                    .controlSize(.small)
+
+                    Button {
+                        let ids = orderedSelected
+                        app.perform {
+                            try app.review.setFamiliar(ids, true)
+                            app.info("已将 \(ids.count) 张卡片标为熟悉")
+                        }
+                        selection.removeAll()
+                    } label: {
+                        Label("标为熟悉", systemImage: "checkmark.seal")
+                            .font(.caption.weight(.medium))
+                    }
+                    .nativeGlassButton()
+                    .controlSize(.small)
+
+                    Button {
+                        let ids = orderedSelected
+                        let next = !allSuspended
+                        app.perform {
+                            try app.review.setSuspended(ids, next)
+                            app.info(next ? "已暂停 \(ids.count) 张卡片" : "已恢复 \(ids.count) 张卡片排期")
+                        }
+                    } label: {
+                        Label(allSuspended ? "恢复排期" : "暂停", systemImage: "pause.circle")
+                            .font(.caption.weight(.medium))
+                    }
+                    .nativeGlassButton()
+                    .controlSize(.small)
+
+                    Button(role: .destructive) {
+                        confirmReset = true
+                    } label: {
+                        Label("重置", systemImage: "arrow.counterclockwise")
+                            .font(.caption.weight(.medium))
+                    }
+                    .nativeGlassButton()
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+            .nativeGlassSurface(in: Capsule(), interactive: true)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
         }
     }
 
@@ -418,7 +553,7 @@ struct CardsView: View {
         case .new: parts.append("新卡")
         case .learning: parts.append("学习中")
         case .review: parts.append("复习中")
-        case .mistakes: parts.append("错题")
+        case .mistakes: parts.append("顽固难点（遗忘 ≥ 2 次）")
         }
         if let g = filter.grade {
             parts.append(g.title)
@@ -444,7 +579,7 @@ struct CardsView: View {
         .padding(.vertical, 24)
     }
 
-    // MARK: - Native System Toolbar (Filter + Cards & Review Settings)
+    // MARK: - Native System Toolbar (Multi-Select + Filter + Cards & Review Settings)
 
     private var isFilterDefault: Bool {
         filter.state == .all && filter.grade == nil && filter.documentID == nil && filter.flag == nil
@@ -453,7 +588,34 @@ struct CardsView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            if isSelecting && !rows.isEmpty {
+                Button(selection.count == rows.count ? "取消全选" : "全选") {
+                    if selection.count == rows.count {
+                        selection.removeAll()
+                    } else {
+                        selection = Set(rows.map(\.id))
+                    }
+                }
+            }
+
+            if !rows.isEmpty || isSelecting {
+                Button {
+                    isSelecting.toggle()
+                    if !isSelecting {
+                        selection.removeAll()
+                    }
+                } label: {
+                    if isSelecting {
+                        Text("完成").fontWeight(.semibold)
+                    } else {
+                        Label("批量选择", systemImage: "checkmark.circle")
+                    }
+                }
+                .help(isSelecting ? "退出批量选择" : "批量选择卡片")
+            }
+
             filterMenu
+
             Button {
                 showCardSettings = true
             } label: {
@@ -475,6 +637,7 @@ struct CardsView: View {
             Picker("学习状态", selection: $filter.state) {
                 Text("全部状态").tag(BrowserFilter.StateFilter.all)
                 Text("今日已到期").tag(BrowserFilter.StateFilter.due)
+                Text("顽固难点（遗忘 ≥ 2）").tag(BrowserFilter.StateFilter.mistakes)
                 Text("新卡").tag(BrowserFilter.StateFilter.new)
                 Text("学习中").tag(BrowserFilter.StateFilter.learning)
                 Text("复习中").tag(BrowserFilter.StateFilter.review)
@@ -546,6 +709,9 @@ private struct CollectionTile: View {
 private struct CardBrowserRowView: View {
     @Environment(AppModel.self) private var app
     let row: BrowserRow
+    var isSelecting = false
+    var isSelected = false
+    var onToggleSelect: () -> Void = {}
     let onOpenInMap: () -> Void
     let onToggleStar: () -> Void
     let onSetFlag: (CardFlag) -> Void
@@ -558,8 +724,20 @@ private struct CardBrowserRowView: View {
         let card = row.card
         let grade = card.effectiveGrade
         let trimmedNote = row.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let plainTitle = MathAndMediaFormatter.formatInlineMath(
+            MathAndMediaFormatter.stripImageMarkdown(ClozeRenderer.plainText(row.content))
+        )
 
         HStack(alignment: .center, spacing: 10) {
+            if isSelecting {
+                Button(action: onToggleSelect) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? .primary : .secondary.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+            }
+
             if card.flag != .none {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(card.flag.color)
@@ -567,9 +745,9 @@ private struct CardBrowserRowView: View {
                     .padding(.vertical, 3)
             }
 
-            Button(action: onOpenInMap) {
+            Button(action: isSelecting ? onToggleSelect : onOpenInMap) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(ClozeRenderer.plainText(row.content).isEmpty ? "（空白节点）" : ClozeRenderer.plainText(row.content))
+                    Text(plainTitle.isEmpty ? "（图片或空白节点）" : plainTitle)
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
@@ -580,6 +758,9 @@ private struct CardBrowserRowView: View {
 
                     HStack(spacing: 6) {
                         Pill(text: grade.title, tint: grade.tint)
+                        if card.lapses >= 2 && !card.isFamiliar {
+                            Pill(text: "遗忘\(card.lapses)次", systemImage: "exclamationmark.triangle.fill", tint: .red)
+                        }
                         Text(card.cardType.label + (card.cardType == .cloze ? " c\(card.clozeIndex)" : ""))
                         if card.isFamiliar {
                             Label("已熟悉 · 免复习", systemImage: "checkmark.seal.fill")
@@ -609,29 +790,31 @@ private struct CardBrowserRowView: View {
             }
             .buttonStyle(.plain)
 
-            // Quick inline multi-color flag menu button
-            Menu {
-                FlagPickerMenuContent(selected: card.flag, onSelect: onSetFlag)
-            } label: {
-                Image(systemName: card.flag == .none ? "flag" : "flag.fill")
-                    .foregroundStyle(card.flag == .none ? Color.secondary.opacity(0.4) : card.flag.color)
-                    .font(.subheadline)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .help("设置分类旗标")
+            if !isSelecting {
+                // Quick inline multi-color flag menu button
+                Menu {
+                    FlagPickerMenuContent(selected: card.flag, onSelect: onSetFlag)
+                } label: {
+                    Image(systemName: card.flag == .none ? "flag" : "flag.fill")
+                        .foregroundStyle(card.flag == .none ? Color.secondary.opacity(0.4) : card.flag.color)
+                        .font(.subheadline)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help("设置分类旗标")
 
-            // Quick inline star button
-            Button(action: onToggleStar) {
-                Image(systemName: card.isStarred ? "star.fill" : "star")
-                    .foregroundStyle(card.isStarred ? .yellow : .secondary.opacity(0.45))
-                    .font(.body)
-                    .frame(width: 28, height: 28)
+                // Quick inline star button
+                Button(action: onToggleStar) {
+                    Image(systemName: card.isStarred ? "star.fill" : "star")
+                        .foregroundStyle(card.isStarred ? .yellow : .secondary.opacity(0.45))
+                        .font(.body)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .help(card.isStarred ? "取消收藏" : "收藏")
             }
-            .buttonStyle(.plain)
-            .help(card.isStarred ? "取消收藏" : "收藏")
         }
         .padding(.vertical, 3)
         .opacity(card.isSuspended ? 0.5 : 1)
@@ -818,6 +1001,12 @@ struct CardsAndReviewSection: View {
             } label: {
                 SettingsRowLabel(title: "「困难」排期策略", systemImage: "tortoise")
             }
+            Toggle(isOn: $prefs.progressiveBranchReveal) {
+                SettingsRowLabel(title: "分支卡逐条渐进揭晓", systemImage: "list.bullet.indent")
+            }
+            Toggle(isOn: $prefs.autoSpeakOnReveal) {
+                SettingsRowLabel(title: "翻面时自动离线语音朗读", systemImage: "speaker.wave.2")
+            }
             Toggle(isOn: $prefs.showIntervalPreview) {
                 SettingsRowLabel(title: "评分按钮显示下次复习时间", systemImage: "clock")
             }
@@ -827,7 +1016,7 @@ struct CardsAndReviewSection: View {
         } header: {
             Text("卡片与复习")
         } footer: {
-            Text("复习界面提供「困难、一般、简单」三档选项；点击右上角「熟悉」可将已完全掌握的卡片移出后续复习排期。")
+            Text("复习界面提供「困难、一般、简单」三档选项与滑动评分手势；右上角支持离线语音朗读、默写校验与「熟悉（免后续复习）」。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }

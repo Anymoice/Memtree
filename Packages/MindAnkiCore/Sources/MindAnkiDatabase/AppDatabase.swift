@@ -115,9 +115,16 @@ public enum AppPaths {
         return dir
     }
 
-    /// Media files imported from `.apkg` packages (referenced by filename in node text).
+    /// Media files imported from `.apkg` packages or attached to outline nodes.
     public static func mediaDirectory(fileManager: FileManager = .default) throws -> URL {
         let dir = try applicationSupport(fileManager: fileManager).appendingPathComponent("Media", isDirectory: true)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Automatic rolling local snapshots directory (`Application Support/MindAnki/Snapshots`).
+    public static func snapshotsDirectory(fileManager: FileManager = .default) throws -> URL {
+        let dir = try applicationSupport(fileManager: fileManager).appendingPathComponent("Snapshots", isDirectory: true)
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

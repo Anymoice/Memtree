@@ -20,6 +20,8 @@ final class ReviewSession: Identifiable {
     private(set) var tree: OutlineTree?
     private(set) var preview: FSRSPreview?
     private(set) var revealed = false
+    /// Number of branch sub-items currently unveiled when reviewing a `.qaChildren` branch card.
+    private(set) var revealedBranchCount = 0
     private(set) var reviewedCount = 0
     private(set) var hardCount = 0
     private(set) var familiarMarkedCount = 0
@@ -30,6 +32,9 @@ final class ReviewSession: Identifiable {
 
     var showContext = false
     var isEditing = false
+    /// Optional type-in recall check mode ("默写校验").
+    var isScratchpadEnabled = false
+    var scratchpadInput = ""
 
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private let database: AppDatabase
@@ -45,6 +50,7 @@ final class ReviewSession: Identifiable {
         var hardCount: Int
         var familiarMarkedCount: Int
         var wasRevealed: Bool
+        var revealedBranchCount: Int
     }
 
     init(app: AppModel, database: AppDatabase, scope: ReviewScope, cards: [Flashcard], updatesSchedule: Bool) {
@@ -62,6 +68,11 @@ final class ReviewSession: Identifiable {
     var remaining: Int { max(queue.count - position, 0) }
     var progress: Double { queue.isEmpty ? 1 : Double(position) / Double(queue.count) }
     var canUndo: Bool { !undoStack.isEmpty }
+    var totalBranchItems: Int { projection?.branch.count ?? 0 }
+
+    var hasMoreBranchItemsToReveal: Bool {
+        revealed && projection?.cardType == .qaChildren && revealedBranchCount < totalBranchItems
+    }
 
     var title: String {
         switch scope {
@@ -69,11 +80,68 @@ final class ReviewSession: Identifiable {
         case .document(let doc): app.document(doc)?.title ?? "文档复习"
         case .subtree: "分支专项"
         case .tag(let t): "#" + t.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        case .mistakes: "需巩固卡片"
+        case .mistakes: "顽固难点专项"
         case .starred: "收藏卡片"
         case .flagged(let flag):
             if let flag, flag != .none { "\(app.preferences.flagName(flag))旗标" } else { "旗标卡片" }
         case .grade(let g): "\(g.title)卡片"
+        case .custom: "批量所选卡片"
+        }
+    }
+
+    /// Plain expected answer string for character-level LCS recall comparison ("默写校验").
+    var expectedAnswerPlainText: String {
+        guard let p = projection else { return "" }
+        switch p.cardType {
+        case .cloze:
+            return ClozeRenderer.runs(for: p.source, activeIndex: p.clozeIndex, side: .back)
+                .filter { $0.style == .revealed }
+                .map { MathAndMediaFormatter.stripImageMarkdown($0.text) }
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        case .qaNote:
+            return MathAndMediaFormatter.stripImageMarkdown(p.note ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        case .qaChildren:
+            if !p.childItems.isEmpty {
+                return p.childItems
+                    .map { MathAndMediaFormatter.stripImageMarkdown($0) }
+                    .joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return MathAndMediaFormatter.stripImageMarkdown(p.note ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// Clean spoken utterance text for the current card face (front before flip; full prompt + answer after flip).
+    var speechText: String {
+        guard let p = projection else { return "" }
+        switch p.cardType {
+        case .cloze:
+            let body = ClozeRenderer.plainText(p.source, activeIndex: p.clozeIndex, side: revealed ? .back : .front)
+            if revealed, let note = p.note, !note.isEmpty {
+                return "\(body)。\(note)"
+            }
+            return body
+        case .qaNote:
+            let front = ClozeRenderer.plainText(p.source)
+            if revealed, let note = p.note, !note.isEmpty {
+                return "\(front)。\(note)"
+            }
+            return front
+        case .qaChildren:
+            let front = ClozeRenderer.plainText(p.source)
+            guard revealed else { return front }
+            let count = max(1, min(revealedBranchCount, p.branch.count))
+            let items = p.branch.prefix(count).map(\.text).joined(separator: "；")
+            if !items.isEmpty {
+                return "\(front)。\(items)"
+            }
+            if let note = p.note, !note.isEmpty {
+                return "\(front)。\(note)"
+            }
+            return front
         }
     }
 
@@ -108,6 +176,26 @@ final class ReviewSession: Identifiable {
     func reveal() {
         guard card != nil, !revealed else { return }
         revealed = true
+        if projection?.cardType == .qaChildren,
+           app.preferences.progressiveBranchReveal,
+           totalBranchItems > 1 {
+            revealedBranchCount = 1
+        } else {
+            revealedBranchCount = totalBranchItems
+        }
+        if app.preferences.autoSpeakOnReveal {
+            SpeechManager.shared.speak(speechText)
+        }
+    }
+
+    func stepBranchReveal() {
+        guard revealed, revealedBranchCount < totalBranchItems else { return }
+        revealedBranchCount += 1
+    }
+
+    func revealAllBranchItems() {
+        guard revealed else { return }
+        revealedBranchCount = totalBranchItems
     }
 
     /// Grades the current card using one of the 3 choices ("困难", "一般", "简单").
@@ -118,7 +206,8 @@ final class ReviewSession: Identifiable {
         var entry = UndoEntry(
             undo: nil, queue: queue, position: position,
             reviewedCount: reviewedCount, hardCount: hardCount,
-            familiarMarkedCount: familiarMarkedCount, wasRevealed: true
+            familiarMarkedCount: familiarMarkedCount,
+            wasRevealed: true, revealedBranchCount: revealedBranchCount
         )
         do {
             if updatesSchedule {
@@ -156,7 +245,8 @@ final class ReviewSession: Identifiable {
         let entry = UndoEntry(
             undo: nil, queue: queue, position: position,
             reviewedCount: reviewedCount, hardCount: hardCount,
-            familiarMarkedCount: familiarMarkedCount, wasRevealed: revealed
+            familiarMarkedCount: familiarMarkedCount,
+            wasRevealed: revealed, revealedBranchCount: revealedBranchCount
         )
         do {
             let undo = try app.review.markFamiliar(cardID)
@@ -206,6 +296,7 @@ final class ReviewSession: Identifiable {
             finished = false
             loadCurrent()
             revealed = entry.wasRevealed
+            revealedBranchCount = entry.revealedBranchCount
         } catch {
             app.show(error)
         }
@@ -247,7 +338,10 @@ final class ReviewSession: Identifiable {
     // MARK: Loading
 
     private func loadCurrent() {
+        SpeechManager.shared.stop()
         revealed = false
+        revealedBranchCount = 0
+        scratchpadInput = ""
         showContext = false
         while position < queue.count {
             if load(queue[position]) {
@@ -270,6 +364,9 @@ final class ReviewSession: Identifiable {
             loadCurrent()
         } else {
             revealed = wasRevealed
+            if wasRevealed {
+                revealedBranchCount = totalBranchItems
+            }
         }
     }
 

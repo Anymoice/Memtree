@@ -45,7 +45,8 @@ enum DocumentViewMode: String, CaseIterable, Identifiable {
 
 /// Live state of one open document. The database is the source of truth: this
 /// store observes `outline_nodes` + `flashcards` and turns user intents into
-/// repository calls; it never mutates its own copy of the tree.
+/// repository calls; it also maintains a multi-step Undo/Redo transaction stack,
+/// in-map search state, bird's-eye minimap toggle, and recall mask mode.
 @MainActor
 @Observable
 final class DocumentStore {
@@ -61,6 +62,40 @@ final class DocumentStore {
     var hoisted: RowID?
     var viewMode: DocumentViewMode = DocumentViewMode.preferredDefault
     var heatmap = false
+    /// Bird's-eye corner minimap overlay in Mind Map view.
+    var showMinimap = false
+
+    // MARK: In-Map Live Search State
+    var isSearchingMap = false {
+        didSet {
+            if !isSearchingMap {
+                mapSearchQuery = ""
+                mapSearchIndex = 0
+            }
+        }
+    }
+    var mapSearchQuery = "" {
+        didSet {
+            if mapSearchQuery != oldValue {
+                mapSearchIndex = 0
+                if let first = currentSearchMatchID {
+                    revealForSearch(first)
+                }
+            }
+        }
+    }
+    var mapSearchIndex = 0
+
+    // MARK: Recall Mask Self-Testing Mode ("导图背诵遮罩")
+    var isRecallMode = false {
+        didSet {
+            if !isRecallMode {
+                revealedRecallNodes.removeAll()
+            }
+        }
+    }
+    var revealedRecallNodes: Set<RowID> = []
+
     /// Node with keyboard focus in the outline (or selection in the mind map).
     var focusedNodeID: RowID?
     var focusRequest: FocusRequest?
@@ -68,12 +103,24 @@ final class DocumentStore {
     var expandedNotes: Set<RowID> = []
     /// One-shot triggers for canvas commands from native toolbar menus.
     var exportPNGToken: UUID?
+    var exportPDFToken: UUID?
     var sharePNGToken: UUID?
     var sharedPNGURL: URL?
     var centerRootToken: UUID?
     var fitViewportToken: UUID?
+    var scrollToNodeToken: RowID?
     var zoomByToken: CGFloat = 1
     var zoomTrigger: UUID?
+
+    // MARK: Multi-Step Undo / Redo Stack
+    private(set) var undoStack: [OutlineRepository.DocumentUndoSnapshot] = []
+    private(set) var redoStack: [OutlineRepository.DocumentUndoSnapshot] = []
+    @ObservationIgnored private var lastTypingCheckpointAt: Date = .distantPast
+    @ObservationIgnored private var lastTypingCheckpointNodeID: RowID?
+    @ObservationIgnored private static let maxUndoDepth = 45
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -122,6 +169,139 @@ final class DocumentStore {
         isLoaded = true
     }
 
+    // MARK: Undo / Redo Recording & Restoration
+
+    private func recordUndoCheckpoint(coalesceTypingFor nodeID: RowID? = nil) {
+        let now = Date()
+        if let nodeID,
+           lastTypingCheckpointNodeID == nodeID,
+           now.timeIntervalSince(lastTypingCheckpointAt) < 1.5 {
+            return
+        }
+        guard let snap = try? repo.captureUndoSnapshot(documentID) else { return }
+        if undoStack.last == snap { return }
+        undoStack.append(snap)
+        if undoStack.count > Self.maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+        }
+        redoStack.removeAll()
+        if let nodeID {
+            lastTypingCheckpointNodeID = nodeID
+            lastTypingCheckpointAt = now
+        } else {
+            lastTypingCheckpointNodeID = nil
+            lastTypingCheckpointAt = .distantPast
+        }
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        if let current = try? repo.captureUndoSnapshot(documentID) {
+            redoStack.append(current)
+        }
+        lastTypingCheckpointNodeID = nil
+        app.perform {
+            try repo.restoreUndoSnapshot(previous)
+        }
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        if let current = try? repo.captureUndoSnapshot(documentID) {
+            undoStack.append(current)
+        }
+        lastTypingCheckpointNodeID = nil
+        app.perform {
+            try repo.restoreUndoSnapshot(next)
+        }
+    }
+
+    // MARK: In-Map Search & Recall Mode Helpers
+
+    var mapSearchMatches: [RowID] {
+        let q = mapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isSearchingMap, !q.isEmpty else { return [] }
+        var ordered: [RowID] = []
+        func walk(_ parent: RowID?) {
+            for id in tree.children(of: parent) {
+                if let n = tree[id] {
+                    let hit = n.content.localizedCaseInsensitiveContains(q)
+                        || (n.note?.localizedCaseInsensitiveContains(q) == true)
+                    if hit { ordered.append(id) }
+                }
+                walk(id)
+            }
+        }
+        walk(hoisted)
+        return ordered
+    }
+
+    var currentSearchMatchID: RowID? {
+        let matches = mapSearchMatches
+        guard !matches.isEmpty else { return nil }
+        let idx = min(max(mapSearchIndex, 0), matches.count - 1)
+        return matches[idx]
+    }
+
+    func stepSearchMatch(_ delta: Int) {
+        let matches = mapSearchMatches
+        guard !matches.isEmpty else { return }
+        mapSearchIndex = (mapSearchIndex + delta + matches.count) % matches.count
+        if let target = currentSearchMatchID {
+            revealForSearch(target)
+        }
+    }
+
+    private func revealForSearch(_ id: RowID) {
+        let collapsedAncestors = tree.ancestors(of: id).filter { tree[$0]?.isCollapsed == true }
+        if !collapsedAncestors.isEmpty {
+            app.perform {
+                for a in collapsedAncestors { try repo.setCollapsed(a, false) }
+            }
+        }
+        focusedNodeID = id
+        scrollToNodeToken = id
+    }
+
+    /// Total non-root nodes under the current view for Recall Mode progress display.
+    var recallTotalNodeCount: Int {
+        var count = 0
+        func walk(_ parent: RowID?) {
+            for id in tree.children(of: parent) {
+                count += 1
+                if tree[id]?.isCollapsed != true {
+                    walk(id)
+                }
+            }
+        }
+        walk(hoisted)
+        return count
+    }
+
+    func toggleRecallReveal(_ id: RowID) {
+        if revealedRecallNodes.contains(id) {
+            revealedRecallNodes.remove(id)
+        } else {
+            revealedRecallNodes.insert(id)
+        }
+    }
+
+    func revealAllRecallNodes() {
+        var all = Set<RowID>()
+        func walk(_ parent: RowID?) {
+            for id in tree.children(of: parent) {
+                all.insert(id)
+                walk(id)
+            }
+        }
+        walk(hoisted)
+        revealedRecallNodes = all
+    }
+
+    func maskAllRecallNodes() {
+        revealedRecallNodes.removeAll()
+    }
+
     // MARK: Derived
 
     var title: String { document?.title ?? "" }
@@ -156,6 +336,7 @@ final class DocumentStore {
     func setContent(_ id: RowID, _ text: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
         let old = tree[id]?.content ?? ""
         guard old != text else { return }
+        recordUndoCheckpoint(coalesceTypingFor: id)
         if let precountedTypedChars {
             app.recordTypedCount(precountedTypedChars, documentID: documentID)
         } else {
@@ -167,6 +348,7 @@ final class DocumentStore {
     func setNote(_ id: RowID, _ text: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
         let old = tree[id]?.note ?? ""
         guard old != text else { return }
+        recordUndoCheckpoint(coalesceTypingFor: id)
         if let precountedTypedChars {
             app.recordTypedCount(precountedTypedChars, documentID: documentID)
         } else {
@@ -175,16 +357,33 @@ final class DocumentStore {
         app.perform { try repo.updateNode(id, note: .some(text.isEmpty ? nil : text)) }
     }
 
+    func attachImageData(_ data: Data, preferredExtension ext: String = "png", to id: RowID) {
+        guard let node = tree[id] else { return }
+        do {
+            let filename = try MediaImageCache.shared.saveImportedImageData(data, preferredExtension: ext)
+            recordUndoCheckpoint()
+            let separator = node.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " "
+            let updated = node.content + "\(separator)![](\(filename))"
+            app.perform {
+                try repo.updateNode(id, content: updated)
+                app.info("已向节点插入图片")
+            }
+        } catch {
+            app.show(error)
+        }
+    }
+
     func rename(_ title: String, isPaste: Bool = false, hadIME: Bool = false) {
         let old = self.title
-        if old != title {
-            app.recordTypedDelta(from: old, to: title, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
-        }
+        guard old != title else { return }
+        recordUndoCheckpoint(coalesceTypingFor: -1)
+        app.recordTypedDelta(from: old, to: title, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
         app.perform { try repo.renameDocument(documentID, to: title) }
     }
 
     /// Return: split at caret (tail becomes a new sibling / first child).
     func split(_ id: RowID, head: String, tail: String) {
+        recordUndoCheckpoint()
         app.perform {
             let new = try repo.split(id, headContent: head, tailContent: tail)
             focus(new.id!, caret: .start)
@@ -193,6 +392,7 @@ final class DocumentStore {
 
     func insertSibling(after id: RowID, content: String = "") {
         guard let node = tree[id] else { return }
+        recordUndoCheckpoint()
         app.perform {
             let new = try repo.insertNode(documentID: node.documentID, .after(id), content: content)
             focus(new.id!, caret: .end)
@@ -200,6 +400,7 @@ final class DocumentStore {
     }
 
     func insertChild(of id: RowID?, content: String = "") {
+        recordUndoCheckpoint()
         app.perform {
             let new = try repo.insertNode(documentID: documentID, .lastChild(of: id ?? hoisted), content: content)
             focus(new.id!, caret: .end)
@@ -212,18 +413,21 @@ final class DocumentStore {
     }
 
     func indent(_ id: RowID, caret: Int? = nil) {
+        recordUndoCheckpoint()
         app.perform {
             if try repo.indent(id) { focus(id, caret: caret.map(CaretPosition.offset) ?? .end) }
         }
     }
 
     func outdent(_ id: RowID, caret: Int? = nil) {
+        recordUndoCheckpoint()
         app.perform {
             if try repo.outdent(id, boundary: hoisted) { focus(id, caret: caret.map(CaretPosition.offset) ?? .end) }
         }
     }
 
     func move(_ id: RowID, _ direction: OutlineRepository.Direction, caret: Int? = nil) {
+        recordUndoCheckpoint()
         app.perform {
             if try repo.move(id, direction) { focus(id, caret: caret.map(CaretPosition.offset) ?? .end) }
         }
@@ -231,6 +435,7 @@ final class DocumentStore {
 
     /// Drag & drop reorder.
     func move(_ id: RowID, to placement: OutlineRepository.Placement) {
+        recordUndoCheckpoint()
         app.perform { try repo.move(id, to: placement) }
     }
 
@@ -238,8 +443,8 @@ final class DocumentStore {
     func deleteIfEmpty(_ id: RowID) {
         guard let node = tree[id], node.content.isEmpty, !tree.hasChildren(id) else { return }
         let previous = tree.visiblePredecessor(of: id, hoisted: hoisted)
-        // Keep at least one node in an empty document / hoisted view.
         if previous == nil && visibleRows.count <= 1 { return }
+        recordUndoCheckpoint()
         app.perform {
             try repo.deleteNode(id)
             if let previous { focus(previous, caret: .end) }
@@ -253,6 +458,7 @@ final class DocumentStore {
               let previous = tree.visiblePredecessor(of: id, hoisted: hoisted),
               let prevNode = tree[previous] else { return }
         let caret = prevNode.content.count
+        recordUndoCheckpoint()
         app.perform {
             try repo.updateNode(previous, content: prevNode.content + node.content)
             try repo.deleteNode(id)
@@ -262,6 +468,7 @@ final class DocumentStore {
 
     func delete(_ id: RowID) {
         let previous = tree.visiblePredecessor(of: id, hoisted: hoisted)
+        recordUndoCheckpoint()
         app.perform {
             try repo.deleteNode(id)
             if let previous { focusedNodeID = previous }
@@ -269,11 +476,13 @@ final class DocumentStore {
     }
 
     func duplicate(_ id: RowID) {
+        recordUndoCheckpoint()
         app.perform { _ = try repo.duplicate(id) }
     }
 
     /// `Cmd+K`.
     func toggleQA(_ id: RowID) {
+        recordUndoCheckpoint()
         app.perform {
             let mode = try repo.toggleQACard(id)
             if mode == .note, !(tree[id]?.hasNote ?? false) {
@@ -284,6 +493,7 @@ final class DocumentStore {
     }
 
     func setQAMode(_ id: RowID, _ mode: QACardMode) {
+        recordUndoCheckpoint()
         app.perform { try repo.setQAMode(id, mode) }
     }
 
@@ -300,6 +510,19 @@ final class DocumentStore {
         }
     }
 
+    /// Batch-creates cards for all parent chapters and note-bearing leaves under `rootNodeID` (or whole document).
+    func batchMakeCards(under rootNodeID: RowID? = nil) {
+        recordUndoCheckpoint()
+        app.perform {
+            let created = try repo.batchMakeCards(documentID: documentID, rootNodeID: rootNodeID ?? hoisted)
+            if created > 0 {
+                app.info("已智能批量生成 \(created) 张导图闪卡")
+            } else {
+                app.info("所选范围内符合条件的节点均已制卡")
+            }
+        }
+    }
+
     // MARK: Formatting
 
     /// Nodes a format command applies to: the focused / selected node.
@@ -312,44 +535,49 @@ final class DocumentStore {
 
     func setHeading(_ level: Int, ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
+        recordUndoCheckpoint()
         app.perform { try repo.setHeading(ids, level) }
     }
 
     func toggleStyle(_ style: NodeTextStyle, ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
+        recordUndoCheckpoint()
         app.perform { try repo.toggleTextStyle(ids, style) }
     }
 
     func setTextColor(_ color: NodeColor?, ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
+        recordUndoCheckpoint()
         app.perform { try repo.setTextColor(ids, color) }
     }
 
     func setHighlight(_ color: NodeColor?, ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
+        recordUndoCheckpoint()
         app.perform { try repo.setHighlight(ids, color) }
     }
 
     func toggleDone(ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
+        recordUndoCheckpoint()
         app.perform { try repo.toggleDone(ids) }
     }
 
     func clearFormatting(ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
+        recordUndoCheckpoint()
         app.perform { try repo.clearFormatting(ids) }
     }
 
     func setCustomWidth(_ width: Int?, ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
         guard !ids.isEmpty else { return }
+        recordUndoCheckpoint()
         app.perform { try repo.setCustomWidth(ids, width) }
     }
 
     enum NumberingScope {
-        /// Number the target node and all its siblings (`1. 2. 3.`).
         case siblings
-        /// Number the direct children (or full subtree for `.hierarchical`) under `parent` (`nil` = top level).
         case children
     }
 
@@ -376,18 +604,21 @@ final class DocumentStore {
             }
         }
         guard !ids.isEmpty else { return }
+        recordUndoCheckpoint()
         app.perform { try repo.setNumbering(ids, numbering) }
     }
 
     func toggleMarker(_ marker: NodeMarker, ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
         guard !ids.isEmpty else { return }
+        recordUndoCheckpoint()
         app.perform { try repo.toggleMarker(ids, marker) }
     }
 
     func clearMarkers(ids: [RowID]? = nil) {
         let ids = ids ?? formatTargets
         guard !ids.isEmpty else { return }
+        recordUndoCheckpoint()
         app.perform { try repo.clearMarkers(ids) }
     }
 
@@ -400,30 +631,37 @@ final class DocumentStore {
     var mapGroups: [MindMapGroup] { document?.mapGroups ?? [] }
 
     func setMapStructure(_ structure: MapStructure) {
+        recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, structure: structure) }
     }
 
     func setMapTheme(_ theme: MapTheme) {
+        recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, theme: theme) }
     }
 
     func setMapEdge(_ edge: MapEdgeStyle) {
+        recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, edge: edge) }
     }
 
     func upsertRelation(_ relation: MindMapRelation) {
+        recordUndoCheckpoint()
         app.perform { try repo.upsertRelation(documentID, relation) }
     }
 
     func deleteRelation(id: String) {
+        recordUndoCheckpoint()
         app.perform { try repo.deleteRelation(documentID, id: id) }
     }
 
     func upsertGroup(_ group: MindMapGroup) {
+        recordUndoCheckpoint()
         app.perform { try repo.upsertGroup(documentID, group) }
     }
 
     func deleteGroup(id: String) {
+        recordUndoCheckpoint()
         app.perform { try repo.deleteGroup(documentID, id: id) }
     }
 
@@ -437,6 +675,7 @@ final class DocumentStore {
         guard id != target else { return }
         if let target, tree.isDescendant(target, of: id) { return }
         if tree.parent(of: id) == target, tree.children(of: target).last == id { return }
+        recordUndoCheckpoint()
         app.perform {
             try repo.move(id, to: .lastChild(of: target ?? hoisted))
             if let target, tree[target]?.isCollapsed == true { try repo.setCollapsed(target, false) }
@@ -444,7 +683,6 @@ final class DocumentStore {
     }
 
     /// `Cmd+Shift+C`: wraps the selected UTF-16 range in a cloze. Returns the new text and caret.
-    /// `sameCard` (`Cmd+Option+Shift+C`) reuses the last ordinal, like Anki.
     func wrapCloze(_ id: RowID, text: String, selection: NSRange, sameCard: Bool = false) -> (String, Int)? {
         guard selection.length > 0, let range = Range(selection, in: text) else { return nil }
         guard let result = ClozeEditor.wrap(text, selection: range, strategy: sameCard ? .reuseLast : .next) else { return nil }
@@ -476,8 +714,20 @@ final class DocumentStore {
         app.transfer.beginExport(documentIDs: [documentID])
     }
 
+    func exportMarkdownText() throws -> String {
+        try repo.exportMarkdown(documentID: documentID, rootNodeID: hoisted)
+    }
+
+    func exportOPMLText() throws -> String {
+        try repo.exportOPML(documentID: documentID, rootNodeID: hoisted)
+    }
+
     func reportError(_ error: Error) {
         app.show(error)
+    }
+
+    func reportInfo(_ message: String) {
+        app.info(message)
     }
 
     // MARK: Hoist

@@ -393,6 +393,31 @@ public struct SyncRepository: Sendable {
         }
     }
 
+    /// Atomically rolls back the entire local SQLite knowledge base to an archived `SyncSnapshot`
+    /// while keeping the `DatabasePool` and SwiftUI `ValueObservation` streams live.
+    @discardableResult
+    public func restoreSnapshot(_ snapshot: SyncSnapshot) throws -> SyncApplyResult {
+        try database.writer.write { db in
+            try db.execute(sql: "UPDATE sync_flags SET applying_remote = 1 WHERE id = 1")
+            defer { try? db.execute(sql: "UPDATE sync_flags SET applying_remote = 0 WHERE id = 1") }
+            for entity in SyncEntity.dependencyOrdered.reversed() {
+                try db.execute(sql: "DELETE FROM \(entity.tableName)")
+            }
+            try db.execute(sql: "DELETE FROM sync_aliases")
+            try db.execute(sql: "DELETE FROM sync_outbox")
+            let result = try Self.apply(db, snapshot.records, deletions: [])
+            // Re-queue restored records so optional cloud sync converges cleanly if enabled.
+            let now = Date().timeIntervalSince1970
+            for entity in SyncEntity.dependencyOrdered {
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO sync_outbox (entity, sync_id, op, changed_at, seq)
+                    SELECT ?, sync_id, 'upsert', ?, id FROM \(entity.tableName) WHERE sync_id IS NOT NULL
+                    """, arguments: [entity.rawValue, now])
+            }
+            return result
+        }
+    }
+
     // MARK: Lookup
 
     /// Snapshot of one row as a sync record, or `nil` if it no longer exists.

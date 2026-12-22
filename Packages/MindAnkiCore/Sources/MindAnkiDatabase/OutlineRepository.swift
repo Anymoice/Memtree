@@ -705,4 +705,291 @@ public struct OutlineRepository: Sendable {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? fallback : t
     }
+
+    // MARK: - Multi-Step Undo / Redo Snapshot (Preserves Node IDs & Flashcard FSRS Progress)
+
+    public struct DocumentUndoSnapshot: Sendable, Equatable {
+        public var documentID: RowID
+        public var title: String
+        public var mapStructure: MapStructure
+        public var mapTheme: MapTheme
+        public var mapEdge: MapEdgeStyle
+        public var mapRelationsJson: String
+        public var mapGroupsJson: String
+        public var nodes: [OutlineNode]
+        public var cards: [Flashcard]
+
+        public init(
+            documentID: RowID,
+            title: String,
+            mapStructure: MapStructure,
+            mapTheme: MapTheme,
+            mapEdge: MapEdgeStyle,
+            mapRelationsJson: String,
+            mapGroupsJson: String,
+            nodes: [OutlineNode],
+            cards: [Flashcard]
+        ) {
+            self.documentID = documentID
+            self.title = title
+            self.mapStructure = mapStructure
+            self.mapTheme = mapTheme
+            self.mapEdge = mapEdge
+            self.mapRelationsJson = mapRelationsJson
+            self.mapGroupsJson = mapGroupsJson
+            self.nodes = nodes
+            self.cards = cards
+        }
+    }
+
+    public func captureUndoSnapshot(_ documentID: RowID) throws -> DocumentUndoSnapshot {
+        try database.reader.read { db in
+            guard let doc = try Document.fetchOne(db, key: documentID) else {
+                throw OutlineError.documentNotFound(documentID)
+            }
+            let nodes = try Self.nodes(db, documentID: documentID)
+            let cards = try Flashcard.filter(Column("document_id") == documentID).order(Column("id")).fetchAll(db)
+            return DocumentUndoSnapshot(
+                documentID: documentID,
+                title: doc.title,
+                mapStructure: doc.mapStructure,
+                mapTheme: doc.mapTheme,
+                mapEdge: doc.mapEdge,
+                mapRelationsJson: doc.mapRelationsJson,
+                mapGroupsJson: doc.mapGroupsJson,
+                nodes: nodes,
+                cards: cards
+            )
+        }
+    }
+
+    /// Atomically restores a document's entire outline tree, formatting, XMind annotations,
+    /// AND flashcard FSRS scheduling history (even if an entire branch was previously deleted).
+    public func restoreUndoSnapshot(_ snapshot: DocumentUndoSnapshot, now: Date = .now) throws {
+        try writer.write { db in
+            guard var doc = try Document.fetchOne(db, key: snapshot.documentID) else {
+                throw OutlineError.documentNotFound(snapshot.documentID)
+            }
+            doc.title = snapshot.title
+            doc.mapStructure = snapshot.mapStructure
+            doc.mapTheme = snapshot.mapTheme
+            doc.mapEdge = snapshot.mapEdge
+            doc.mapRelationsJson = snapshot.mapRelationsJson
+            doc.mapGroupsJson = snapshot.mapGroupsJson
+            doc.updatedAt = now
+            try doc.update(db)
+
+            let targetNodeIDs = Set(snapshot.nodes.compactMap(\.id))
+            let existingIDs = Set(try RowID.fetchAll(db, sql: "SELECT id FROM outline_nodes WHERE document_id = ?", arguments: [snapshot.documentID]))
+
+            // 1. Detach parent links on existing nodes first so re-parenting or out-of-order deletes never violate FKs.
+            try db.execute(sql: "UPDATE outline_nodes SET parent_id = NULL WHERE document_id = ?", arguments: [snapshot.documentID])
+
+            // 2. Remove nodes that didn't exist in this snapshot.
+            let toDelete = existingIDs.subtracting(targetNodeIDs)
+            if !toDelete.isEmpty {
+                _ = try OutlineNode.deleteAll(db, keys: Array(toDelete))
+            }
+
+            // 3. Sort snapshot nodes topologically (parents before children) and upsert preserving exact IDs.
+            let tree = OutlineTree(nodes: snapshot.nodes)
+            var orderedIDs: [RowID] = []
+            func visit(_ parent: RowID?) {
+                for childID in tree.children(of: parent) {
+                    orderedIDs.append(childID)
+                    visit(childID)
+                }
+            }
+            visit(nil)
+            // Append any orphan fallback nodes just in case.
+            for n in snapshot.nodes {
+                if let id = n.id, !orderedIDs.contains(id) { orderedIDs.append(id) }
+            }
+
+            let byID = Dictionary(uniqueKeysWithValues: snapshot.nodes.compactMap { n in n.id.map { ($0, n) } })
+            for id in orderedIDs {
+                guard var node = byID[id] else { continue }
+                node.updatedAt = now
+                if existingIDs.contains(id) {
+                    try node.update(db)
+                } else {
+                    try node.insert(db)
+                }
+                try CardSync.rebuildTags(db, node: node)
+                _ = try CardSync.sync(db, node: node, now: now)
+            }
+
+            // 4. Restore FSRS scheduling state, stars, flags, and familiar status onto reconciled cards.
+            for saved in snapshot.cards {
+                guard targetNodeIDs.contains(saved.nodeID) else { continue }
+                if var current = try Flashcard
+                    .filter(Column("node_id") == saved.nodeID && Column("cloze_index") == saved.clozeIndex)
+                    .fetchOne(db) {
+                    current.cardType = saved.cardType
+                    current.isSuspended = saved.isSuspended
+                    current.isStarred = saved.isStarred
+                    current.flag = saved.flag
+                    current.isFamiliar = saved.isFamiliar
+                    current.lastGrade = saved.lastGrade
+                    current.state = saved.state
+                    current.dueAt = saved.dueAt
+                    current.stability = saved.stability
+                    current.difficulty = saved.difficulty
+                    current.elapsedDays = saved.elapsedDays
+                    current.scheduledDays = saved.scheduledDays
+                    current.learningSteps = saved.learningSteps
+                    current.reps = saved.reps
+                    current.lapses = saved.lapses
+                    current.lastReviewAt = saved.lastReviewAt
+                    try current.update(db)
+                }
+            }
+        }
+    }
+
+    // MARK: - Smart Batch Card Creation
+
+    /// Batch-enables flashcards across a document (or `rootNodeID` subtree):
+    /// - Non-empty nodes with children become branch cards (`.children`)
+    /// - Non-empty leaf nodes that carry a note become Q&A note cards (`.note`)
+    /// Nodes that already have `qaCardMode != .none` are preserved untouched.
+    /// Returns the number of newly card-enabled nodes.
+    @discardableResult
+    public func batchMakeCards(documentID: RowID, rootNodeID: RowID? = nil, now: Date = .now) throws -> Int {
+        try writer.write { db in
+            let allNodes = try Self.nodes(db, documentID: documentID)
+            let tree = OutlineTree(nodes: allNodes)
+            let candidateIDs: [RowID]
+            if let rootNodeID {
+                candidateIDs = tree.subtree(of: rootNodeID)
+            } else {
+                var all: [RowID] = []
+                for r in tree.roots { all.append(contentsOf: tree.subtree(of: r)) }
+                candidateIDs = all
+            }
+
+            var enabledCount = 0
+            for id in candidateIDs {
+                guard var node = tree[id],
+                      node.qaCardMode == .none,
+                      !node.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                if tree.hasChildren(id) {
+                    node.qaCardMode = .children
+                } else if node.hasNote {
+                    node.qaCardMode = .note
+                } else {
+                    continue
+                }
+                node.updatedAt = now
+                try node.update(db)
+                _ = try CardSync.sync(db, node: node, now: now)
+                enabledCount += 1
+            }
+            return enabledCount
+        }
+    }
+
+    // MARK: - Markdown & OPML Multi-Format Export
+
+    /// Exports a document (or hoisted subtree) as clean, portable Markdown outline
+    /// preserving hierarchy, task completion checkboxes, headings, and blockquote notes.
+    public func exportMarkdown(documentID: RowID, rootNodeID: RowID? = nil) throws -> String {
+        try database.reader.read { db in
+            guard let doc = try Document.fetchOne(db, key: documentID) else {
+                throw OutlineError.documentNotFound(documentID)
+            }
+            let tree = OutlineTree(nodes: try Self.nodes(db, documentID: documentID))
+            var lines: [String] = []
+            let topTitle: String
+            let topChildren: [RowID]
+            if let rootNodeID, let rootNode = tree[rootNodeID] {
+                topTitle = rootNode.content.isEmpty ? doc.title : rootNode.content
+                topChildren = tree.children(of: rootNodeID)
+            } else {
+                topTitle = doc.title
+                topChildren = tree.roots
+            }
+            lines.append("# \(topTitle)")
+            lines.append("")
+
+            func emit(_ id: RowID, depth: Int) {
+                guard let node = tree[id] else { return }
+                let indent = String(repeating: "  ", count: depth)
+                let check = node.isDone ? "[x] " : ""
+                let text = node.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                lines.append("\(indent)- \(check)\(text.isEmpty ? "（空白节点）" : text)")
+                if let note = node.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+                    for noteLine in note.split(separator: "\n", omittingEmptySubsequences: false) {
+                        lines.append("\(indent)  > \(noteLine)")
+                    }
+                }
+                for child in tree.children(of: id) {
+                    emit(child, depth: depth + 1)
+                }
+            }
+
+            for child in topChildren {
+                emit(child, depth: 0)
+            }
+            return lines.joined(separator: "\n") + "\n"
+        }
+    }
+
+    /// Exports a document (or hoisted subtree) as standard OPML 2.0 XML compatible with XMind, MindNode, OmniOutliner, etc.
+    public func exportOPML(documentID: RowID, rootNodeID: RowID? = nil) throws -> String {
+        try database.reader.read { db in
+            guard let doc = try Document.fetchOne(db, key: documentID) else {
+                throw OutlineError.documentNotFound(documentID)
+            }
+            let tree = OutlineTree(nodes: try Self.nodes(db, documentID: documentID))
+            let topTitle: String
+            let topChildren: [RowID]
+            if let rootNodeID, let rootNode = tree[rootNodeID] {
+                topTitle = rootNode.content.isEmpty ? doc.title : rootNode.content
+                topChildren = tree.children(of: rootNodeID)
+            } else {
+                topTitle = doc.title
+                topChildren = tree.roots
+            }
+
+            func xmlEscape(_ s: String) -> String {
+                s.replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;")
+                    .replacingOccurrences(of: "\"", with: "&quot;")
+                    .replacingOccurrences(of: "\n", with: "&#10;")
+            }
+
+            var out: [String] = [
+                #"<?xml version="1.0" encoding="UTF-8"?>"#,
+                #"<opml version="2.0">"#,
+                "  <head><title>\(xmlEscape(topTitle))</title></head>",
+                "  <body>",
+            ]
+
+            func emit(_ id: RowID, depth: Int) {
+                guard let node = tree[id] else { return }
+                let pad = String(repeating: "  ", count: depth + 2)
+                var attrs = #"text="\#(xmlEscape(node.content))""#
+                if let note = node.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+                    attrs += #" _note="\#(xmlEscape(note))""#
+                }
+                let kids = tree.children(of: id)
+                if kids.isEmpty {
+                    out.append("\(pad)<outline \(attrs)/>")
+                } else {
+                    out.append("\(pad)<outline \(attrs)>")
+                    for k in kids { emit(k, depth: depth + 1) }
+                    out.append("\(pad)</outline>")
+                }
+            }
+
+            for child in topChildren {
+                emit(child, depth: 0)
+            }
+            out.append("  </body>")
+            out.append("</opml>\n")
+            return out.joined(separator: "\n")
+        }
+    }
 }

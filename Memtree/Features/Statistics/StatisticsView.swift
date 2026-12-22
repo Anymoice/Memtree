@@ -2,8 +2,9 @@ import Charts
 import MindAnkiCore
 import SwiftUI
 
-/// 学习统计: overview numbers (including paste-filtered edited characters),
-/// daily reviews & retention, daily edited character chart, 30-day forecast, and card states.
+/// 学习统计: overview metrics (including paste-filtered edited characters & longest streak),
+/// 365-day activity heatmap matrix, interactive Swift Charts with `.chartXSelection` scrubbing probes,
+/// per-document mastery progress leaderboard, FSRS memory stability tiers, and 24-hour golden study distribution.
 struct StatisticsView: View {
     @Environment(AppModel.self) private var app
     @State private var range = 30
@@ -11,134 +12,57 @@ struct StatisticsView: View {
     @State private var overview = CollectionStats()
     @State private var daily: [DailyReviewStat] = []
     @State private var dailyWriting: [DailyWritingStat] = []
+    @State private var yearlyReviews: [DailyReviewStat] = []
+    @State private var yearlyWriting: [DailyWritingStat] = []
     @State private var forecast: [ForecastStat] = []
+    @State private var leaderboard: [DocumentMasteryStat] = []
+    @State private var stabilityBuckets: [StabilityBucketStat] = []
+    @State private var hourlyStats: [HourlyReviewStat] = []
+
+    // Interactive Swift Charts scrubbing selections
+    @State private var selectedWritingDate: Date?
+    @State private var selectedReviewDate: Date?
+    @State private var selectedRetentionDate: Date?
+    @State private var selectedForecastOffset: Int?
 
     private let columns = [GridItem(.adaptive(minimum: 155), spacing: 12)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    StatTile(
-                        title: "今日复习",
-                        value: "\(overview.todayReviews)",
-                        detail: overview.todayReviews > 0 ? "正确率 \(overview.todayRetention.formatted(.percent.precision(.fractionLength(0))))" : "还没开始",
-                        systemImage: "checkmark.circle",
-                        tint: .green
-                    )
-                    StatTile(
-                        title: "编辑文字",
-                        value: "\(overview.todayTypedChars.formatted()) 字",
-                        detail: "累计 \(overview.totalTypedChars.formatted()) 字（不含大段粘贴）",
-                        systemImage: "character.cursor.ibeam",
-                        tint: .indigo
-                    )
-                    StatTile(
-                        title: "连续学习",
-                        value: "\(overview.streakDays) 天",
-                        detail: "累计 \(overview.totalReviews) 次复习",
-                        systemImage: "flame",
-                        tint: .orange
-                    )
-                    StatTile(
-                        title: "卡片总数",
-                        value: "\(overview.totalCards)",
-                        detail: "熟悉 \(overview.familiarCards) · 收藏 \(overview.starredCards) · 旗标 \(overview.flaggedCards)",
-                        systemImage: "rectangle.stack",
-                        tint: .blue
-                    )
-                    StatTile(
-                        title: "平均记忆保持",
-                        value: overview.averageRetrievability.formatted(.percent.precision(.fractionLength(0))),
-                        detail: "FSRS 预测当前可回忆概率",
-                        systemImage: "brain.head.profile",
-                        tint: .purple
-                    )
-                }
+                overviewGrid
 
-                ChartCard(
-                    title: "每日编辑文字",
-                    subtitle: "最近 \(range) 天 · 合计 \(dailyWriting.reduce(0) { $0 + $1.typedChars }.formatted()) 字（已排除粘贴）"
-                ) {
-                    Chart(dailyWriting) { stat in
-                        BarMark(
-                            x: .value("日期", stat.day, unit: .day),
-                            y: .value("编辑字数", stat.typedChars)
-                        )
-                        .foregroundStyle(Color.indigo.gradient)
-                        .cornerRadius(4)
-                    }
-                    .frame(height: 165)
-                    .overlay {
-                        if dailyWriting.allSatisfy({ $0.typedChars == 0 }) {
-                            Text("暂无手打编辑字数记录（大段粘贴与导入不计入）")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                YearlyActivityHeatmapCard(
+                    reviews: yearlyReviews,
+                    writing: yearlyWriting,
+                    streakDays: overview.streakDays,
+                    longestStreakDays: overview.longestStreakDays,
+                    activeStudyDays: overview.activeStudyDays
+                )
+
+                writingChartCard
+                dailyReviewChartCard
+                retentionChartCard
+                forecastChartCard
+
+                if !leaderboard.isEmpty {
+                    DocumentMasteryLeaderboardCard(
+                        items: leaderboard,
+                        onOpenMap: { docID in
+                            app.open(docID)
+                        },
+                        onReviewMap: { docID in
+                            app.startReview(.document(docID), updatesSchedule: false)
                         }
-                    }
+                    )
                 }
 
-                ChartCard(title: "每日复习", subtitle: "最近 \(range) 天") {
-                    Chart(daily) { stat in
-                        BarMark(x: .value("日期", stat.day, unit: .day), y: .value("复习", stat.count - stat.newCards))
-                            .foregroundStyle(by: .value("类型", "复习"))
-                        BarMark(x: .value("日期", stat.day, unit: .day), y: .value("新卡", stat.newCards))
-                            .foregroundStyle(by: .value("类型", "新卡"))
-                    }
-                    .chartForegroundStyleScale(["复习": Color.green, "新卡": Color.blue])
-                    .frame(height: 180)
-                }
-
-                ChartCard(title: "正确率", subtitle: "非「重来」评分占比") {
-                    Chart(daily.filter { $0.count > 0 }) { stat in
-                        LineMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
-                            .interpolationMethod(.monotone)
-                        PointMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
-                            .symbolSize(20)
-                    }
-                    .chartYScale(domain: 0...1)
-                    .chartYAxis { AxisMarks(format: Decimal.FormatStyle.Percent.percent.precision(.fractionLength(0)), values: [0, 0.5, 0.8, 1]) }
-                    .foregroundStyle(.orange)
-                    .frame(height: 160)
-                    .overlay { if daily.allSatisfy({ $0.count == 0 }) { Text("暂无复习记录").foregroundStyle(.secondary) } }
-                }
-
-                ChartCard(title: "未来 30 天到期预测", subtitle: "合计 \(forecast.reduce(0) { $0 + $1.count }) 张") {
-                    Chart(forecast) { stat in
-                        BarMark(x: .value("天数", stat.dayOffset), y: .value("到期", stat.count))
-                            .foregroundStyle(stat.dayOffset == 0 ? Color.red : Color.blue)
-                    }
-                    .chartXAxis { AxisMarks(values: [0, 7, 14, 21, 29]) { v in
-                        AxisGridLine()
-                        AxisValueLabel { if let d = v.as(Int.self) { Text(d == 0 ? "今天" : "+\(d)d") } }
-                    } }
-                    .frame(height: 160)
-                }
-
-                ChartCard(title: "卡片状态分布", subtitle: nil) {
-                    HStack(spacing: 24) {
-                        Chart(stateSlices, id: \.label) { slice in
-                            SectorMark(angle: .value("数量", slice.count), innerRadius: .ratio(0.62), angularInset: 1.5)
-                                .foregroundStyle(slice.color)
-                                .cornerRadius(3)
-                        }
-                        .frame(width: 140, height: 140)
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(stateSlices, id: \.label) { slice in
-                                HStack {
-                                    Circle().fill(slice.color).frame(width: 9, height: 9)
-                                    Text(slice.label)
-                                    Spacer()
-                                    Text("\(slice.count)").monospacedDigit().foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: 220)
-                    }
-                }
+                stabilityChartCard
+                hourlyChartCard
+                cardStateDonutCard
             }
             .padding(20)
-            .frame(maxWidth: 900)
+            .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
         }
         .background(Theme.groupedBackground)
@@ -148,7 +72,346 @@ struct StatisticsView: View {
                 rangeFilterMenu
             }
         }
-        .task(id: Reload(library: app.library, range: range, documentID: documentID)) { load() }
+        .task(id: Reload(library: app.library, range: range, documentID: documentID)) {
+            load()
+        }
+    }
+
+    // MARK: - Section 1: Overview Metric Tiles
+
+    private var overviewGrid: some View {
+        LazyVGrid(columns: columns, spacing: 12) {
+            StatTile(
+                title: "今日复习",
+                value: "\(overview.todayReviews)",
+                detail: overview.todayReviews > 0
+                    ? "正确率 \(overview.todayRetention.formatted(.percent.precision(.fractionLength(0))))"
+                    : "还没开始",
+                systemImage: "checkmark.circle",
+                tint: .green
+            )
+            StatTile(
+                title: "编辑文字",
+                value: "\(overview.todayTypedChars.formatted()) 字",
+                detail: "累计 \(overview.totalTypedChars.formatted()) 字（不含大段粘贴）",
+                systemImage: "character.cursor.ibeam",
+                tint: .indigo
+            )
+            StatTile(
+                title: "连续学习",
+                value: "\(overview.streakDays) 天",
+                detail: "最长 \(overview.longestStreakDays) 天 · 活跃 \(overview.activeStudyDays) 天",
+                systemImage: "flame",
+                tint: .orange
+            )
+            StatTile(
+                title: "卡片总数",
+                value: "\(overview.totalCards)",
+                detail: "熟悉 \(overview.familiarCards) · 收藏 \(overview.starredCards) · 旗标 \(overview.flaggedCards)",
+                systemImage: "rectangle.stack",
+                tint: .blue
+            )
+            StatTile(
+                title: "平均记忆保持",
+                value: overview.averageRetrievability.formatted(.percent.precision(.fractionLength(0))),
+                detail: "FSRS 预测当前可回忆概率",
+                systemImage: "brain.head.profile",
+                tint: .purple
+            )
+        }
+    }
+
+    // MARK: - Section 2: Interactive Time-Series Charts (`.chartXSelection`)
+
+    private var activeWritingPoint: DailyWritingStat? {
+        guard let selectedWritingDate else { return nil }
+        return nearestStat(in: dailyWriting, to: selectedWritingDate, keyPath: \.day)
+    }
+
+    private var writingChartCard: some View {
+        let totalTyped = dailyWriting.reduce(0) { $0 + $1.typedChars }
+        let subtitle: String = if let pt = activeWritingPoint {
+            "\(Self.shortDayLabel(pt.day)) · 手打编辑 \(pt.typedChars.formatted()) 字"
+        } else {
+            "最近 \(range) 天 · 合计 \(totalTyped.formatted()) 字（已排除粘贴）"
+        }
+
+        return ChartCard(title: "每日编辑文字", subtitle: subtitle, highlightSubtitle: activeWritingPoint != nil) {
+            Chart {
+                ForEach(dailyWriting) { stat in
+                    BarMark(
+                        x: .value("日期", stat.day, unit: .day),
+                        y: .value("编辑字数", stat.typedChars)
+                    )
+                    .foregroundStyle(Color.indigo.gradient)
+                    .opacity(activeWritingPoint == nil || activeWritingPoint?.day == stat.day ? 1.0 : 0.42)
+                    .cornerRadius(4)
+                }
+                if let pt = activeWritingPoint {
+                    RuleMark(x: .value("选中日期", pt.day, unit: .day))
+                        .foregroundStyle(Color.indigo.opacity(0.65))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
+            }
+            .chartXSelection(value: $selectedWritingDate)
+            .frame(height: 165)
+            .overlay {
+                if dailyWriting.allSatisfy({ $0.typedChars == 0 }) {
+                    Text("暂无手打编辑字数记录（大段粘贴与导入不计入）")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var activeReviewPoint: DailyReviewStat? {
+        guard let selectedReviewDate else { return nil }
+        return nearestStat(in: daily, to: selectedReviewDate, keyPath: \.day)
+    }
+
+    private var dailyReviewChartCard: some View {
+        let totalPeriodReviews = daily.reduce(0) { $0 + $1.count }
+        let subtitle: String = if let pt = activeReviewPoint {
+            "\(Self.shortDayLabel(pt.day)) · 共 \(pt.count) 次（复习 \(max(0, pt.count - pt.newCards)) · 新卡 \(pt.newCards)）"
+        } else {
+            "最近 \(range) 天 · 合计 \(totalPeriodReviews) 次（手指按住滑动可探查单日）"
+        }
+
+        return ChartCard(title: "每日复习", subtitle: subtitle, highlightSubtitle: activeReviewPoint != nil) {
+            Chart {
+                ForEach(daily) { stat in
+                    let dimmed = activeReviewPoint != nil && activeReviewPoint?.day != stat.day
+                    BarMark(x: .value("日期", stat.day, unit: .day), y: .value("复习", stat.count - stat.newCards))
+                        .foregroundStyle(by: .value("类型", "复习"))
+                        .opacity(dimmed ? 0.42 : 1.0)
+                    BarMark(x: .value("日期", stat.day, unit: .day), y: .value("新卡", stat.newCards))
+                        .foregroundStyle(by: .value("类型", "新卡"))
+                        .opacity(dimmed ? 0.42 : 1.0)
+                }
+                if let pt = activeReviewPoint {
+                    RuleMark(x: .value("选中日期", pt.day, unit: .day))
+                        .foregroundStyle(Color.green.opacity(0.65))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
+            }
+            .chartForegroundStyleScale(["复习": Color.green, "新卡": Color.blue])
+            .chartXSelection(value: $selectedReviewDate)
+            .frame(height: 180)
+        }
+    }
+
+    private var activeRetentionPoint: DailyReviewStat? {
+        let nonZero = daily.filter { $0.count > 0 }
+        guard let selectedRetentionDate, !nonZero.isEmpty else { return nil }
+        return nearestStat(in: nonZero, to: selectedRetentionDate, keyPath: \.day)
+    }
+
+    private var retentionChartCard: some View {
+        let nonZero = daily.filter { $0.count > 0 }
+        let subtitle: String = if let pt = activeRetentionPoint {
+            "\(Self.shortDayLabel(pt.day)) · 正确率 \(pt.retention.formatted(.percent.precision(.fractionLength(0))))（\(pt.count - pt.again)/\(pt.count)）"
+        } else {
+            "非「重来」评分占比"
+        }
+
+        return ChartCard(title: "正确率", subtitle: subtitle, highlightSubtitle: activeRetentionPoint != nil) {
+            Chart {
+                ForEach(nonZero) { stat in
+                    LineMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
+                        .interpolationMethod(.monotone)
+                    PointMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
+                        .symbolSize(activeRetentionPoint?.day == stat.day ? 58 : 22)
+                }
+                if let pt = activeRetentionPoint {
+                    RuleMark(x: .value("选中日期", pt.day, unit: .day))
+                        .foregroundStyle(Color.orange.opacity(0.7))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
+            }
+            .chartYScale(domain: 0...1)
+            .chartYAxis {
+                AxisMarks(format: Decimal.FormatStyle.Percent.percent.precision(.fractionLength(0)), values: [0, 0.5, 0.8, 1])
+            }
+            .foregroundStyle(.orange)
+            .chartXSelection(value: $selectedRetentionDate)
+            .frame(height: 160)
+            .overlay {
+                if nonZero.isEmpty {
+                    Text("暂无复习记录").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var activeForecastPoint: ForecastStat? {
+        guard let selectedForecastOffset else { return nil }
+        return forecast.first { $0.dayOffset == selectedForecastOffset }
+    }
+
+    private var forecastChartCard: some View {
+        let totalForecast = forecast.reduce(0) { $0 + $1.count }
+        let subtitle: String = if let pt = activeForecastPoint {
+            let label = pt.dayOffset == 0 ? "今天" : "+\(pt.dayOffset) 天后"
+            return "\(label) · 预计到期 \(pt.count) 张"
+        } else {
+            "合计 \(totalForecast) 张"
+        }
+
+        return ChartCard(title: "未来 30 天到期预测", subtitle: subtitle, highlightSubtitle: activeForecastPoint != nil) {
+            Chart {
+                ForEach(forecast) { stat in
+                    BarMark(x: .value("天数", stat.dayOffset), y: .value("到期", stat.count))
+                        .foregroundStyle(stat.dayOffset == 0 ? Color.red : Color.blue)
+                        .opacity(activeForecastPoint == nil || activeForecastPoint?.dayOffset == stat.dayOffset ? 1.0 : 0.42)
+                        .cornerRadius(3)
+                }
+                if let pt = activeForecastPoint {
+                    RuleMark(x: .value("选中天数", pt.dayOffset))
+                        .foregroundStyle(Color.blue.opacity(0.65))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: [0, 7, 14, 21, 29]) { v in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let d = v.as(Int.self) { Text(d == 0 ? "今天" : "+\(d)d") }
+                    }
+                }
+            }
+            .chartXSelection(value: $selectedForecastOffset)
+            .frame(height: 160)
+        }
+    }
+
+    // MARK: - Section 3: FSRS Stability Half-Life Tiers & 24-Hour Golden Study Hours
+
+    private func stabilityColor(_ index: Int) -> Color {
+        switch index {
+        case 0: .blue
+        case 1: .red
+        case 2: .orange
+        case 3: .mint
+        case 4: .teal
+        default: .green
+        }
+    }
+
+    private var stabilityChartCard: some View {
+        let total = stabilityBuckets.reduce(0) { $0 + $1.count }
+        let strongCount = stabilityBuckets.filter { $0.id >= 3 }.reduce(0) { $0 + $1.count }
+        let subtitle = total > 0 ? "半衰期 ≥ 15 天稳固卡片 \(strongCount)/\(total) 张" : "基于 FSRS 记忆半衰期（Stability）分层"
+
+        return ChartCard(title: "FSRS 记忆半衰期阶梯分布", subtitle: subtitle) {
+            Chart(stabilityBuckets) { bucket in
+                BarMark(
+                    x: .value("半衰期区间", bucket.label),
+                    y: .value("卡片数", bucket.count)
+                )
+                .foregroundStyle(stabilityColor(bucket.id).gradient)
+                .cornerRadius(5)
+                .annotation(position: .top) {
+                    if bucket.count > 0 {
+                        Text("\(bucket.count)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(height: 175)
+            .overlay {
+                if total == 0 {
+                    Text("制卡并学习后将展示记忆半衰期阶梯分布")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var hourlyChartCard: some View {
+        let peak = hourlyStats.max(by: { $0.count < $1.count })
+        let subtitle: String = if let peak, peak.count > 0 {
+            "黄金时段 \(peak.hour):00–\(peak.hour + 1):00 · 复习 \(peak.count) 次（正确率 \(peak.retention.formatted(.percent.precision(.fractionLength(0))))）"
+        } else {
+            "最近 90 天按小时统计"
+        }
+
+        return ChartCard(title: "24 小时黄金学习时段", subtitle: subtitle) {
+            Chart(hourlyStats) { stat in
+                BarMark(
+                    x: .value("时段", stat.hour),
+                    y: .value("复习次数", stat.count)
+                )
+                .foregroundStyle((stat.hour == peak?.hour && stat.count > 0) ? Color.orange.gradient : Color.teal.gradient)
+                .cornerRadius(3)
+            }
+            .chartXScale(domain: 0...23)
+            .chartXAxis {
+                AxisMarks(values: [0, 6, 12, 18, 23]) { v in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let h = v.as(Int.self) { Text("\(h):00") }
+                    }
+                }
+            }
+            .frame(height: 155)
+            .overlay {
+                if hourlyStats.allSatisfy({ $0.count == 0 }) {
+                    Text("暂无分时段学习记录")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var cardStateDonutCard: some View {
+        ChartCard(title: "卡片状态分布", subtitle: nil) {
+            if stateSlices.isEmpty {
+                Text("暂无卡片数据")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 90)
+            } else {
+                HStack(spacing: 24) {
+                    Chart(stateSlices, id: \.label) { slice in
+                        SectorMark(angle: .value("数量", slice.count), innerRadius: .ratio(0.62), angularInset: 1.5)
+                            .foregroundStyle(slice.color)
+                            .cornerRadius(3)
+                    }
+                    .frame(width: 140, height: 140)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(stateSlices, id: \.label) { slice in
+                            HStack {
+                                Circle().fill(slice.color).frame(width: 9, height: 9)
+                                Text(slice.label)
+                                Spacer()
+                                Text("\(slice.count)").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 230)
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers & Data Loading
+
+    private func nearestStat<T>(in items: [T], to target: Date, keyPath: KeyPath<T, Date>) -> T? {
+        let cal = app.studyDay.calendar
+        if let exact = items.first(where: { cal.isDate($0[keyPath: keyPath], inSameDayAs: target) }) {
+            return exact
+        }
+        return items.min {
+            abs($0[keyPath: keyPath].timeIntervalSince(target)) < abs($1[keyPath: keyPath].timeIntervalSince(target))
+        }
+    }
+
+    private static func shortDayLabel(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits))
     }
 
     private var rangeFilterMenu: some View {
@@ -196,12 +459,363 @@ struct StatisticsView: View {
             overview = try app.statistics.overview(documentID: documentID, scheduler: app.scheduler)
             daily = try app.statistics.daily(days: range, documentID: documentID)
             dailyWriting = try app.statistics.dailyWriting(days: range, documentID: documentID)
+            yearlyReviews = try app.statistics.daily(days: 365, documentID: documentID)
+            yearlyWriting = try app.statistics.dailyWriting(days: 365, documentID: documentID)
             forecast = try app.statistics.forecast(days: 30)
+            leaderboard = try app.statistics.documentMasteryLeaderboard()
+            stabilityBuckets = try app.statistics.stabilityDistribution(documentID: documentID)
+            hourlyStats = try app.statistics.hourlyDistribution(days: 90, documentID: documentID)
         } catch {
             app.show(error)
         }
     }
 }
+
+// MARK: - 365-Day Yearly Activity Heatmap Matrix ("年度学习与编辑热力矩阵")
+
+private struct YearlyActivityHeatmapCard: View {
+    enum MetricMode: String, CaseIterable, Identifiable {
+        case reviews = "复习热力"
+        case writing = "编辑字数"
+        var id: Self { self }
+    }
+
+    let reviews: [DailyReviewStat]
+    let writing: [DailyWritingStat]
+    let streakDays: Int
+    let longestStreakDays: Int
+    let activeStudyDays: Int
+
+    @State private var mode: MetricMode = .reviews
+    @State private var selectedDay: Date?
+
+    private struct DayCell: Identifiable {
+        var id: Date { day }
+        var day: Date
+        var reviewCount: Int
+        var typedChars: Int
+    }
+
+    private var columnsData: [[DayCell?]] {
+        let cal = Calendar.current
+        var reviewByDay: [Date: Int] = [:]
+        for r in reviews {
+            reviewByDay[cal.startOfDay(for: r.day), default: 0] += r.count
+        }
+        var writeByDay: [Date: Int] = [:]
+        for w in writing {
+            writeByDay[cal.startOfDay(for: w.day), default: 0] += w.typedChars
+        }
+
+        let today = cal.startOfDay(for: .now)
+        guard let startRaw = cal.date(byAdding: .day, value: -364, to: today) else { return [] }
+        // Monday-first weekday index (0 = Mon ... 6 = Sun)
+        let weekday = cal.component(.weekday, from: startRaw)
+        let leadingPad = (weekday + 5) % 7
+
+        var flat: [DayCell?] = Array(repeating: nil, count: leadingPad)
+        for offset in 0..<365 {
+            if let d = cal.date(byAdding: .day, value: offset, to: startRaw) {
+                let sd = cal.startOfDay(for: d)
+                flat.append(DayCell(
+                    day: sd,
+                    reviewCount: reviewByDay[sd] ?? 0,
+                    typedChars: writeByDay[sd] ?? 0
+                ))
+            }
+        }
+        while flat.count % 7 != 0 {
+            flat.append(nil)
+        }
+
+        var cols: [[DayCell?]] = []
+        cols.reserveCapacity(flat.count / 7)
+        for idx in stride(from: 0, to: flat.count, by: 7) {
+            cols.append(Array(flat[idx..<(idx + 7)]))
+        }
+        return cols
+    }
+
+    private func level(for cell: DayCell) -> Int {
+        switch mode {
+        case .reviews:
+            let v = cell.reviewCount
+            if v <= 0 { return 0 }
+            if v < 5 { return 1 }
+            if v < 15 { return 2 }
+            if v < 35 { return 3 }
+            return 4
+        case .writing:
+            let v = cell.typedChars
+            if v <= 0 { return 0 }
+            if v < 50 { return 1 }
+            if v < 200 { return 2 }
+            if v < 600 { return 3 }
+            return 4
+        }
+    }
+
+    private func cellColor(level: Int) -> Color {
+        if level == 0 {
+            return Color.primary.opacity(0.065)
+        }
+        let base: Color = (mode == .reviews) ? .green : .indigo
+        let opacities: [Double] = [0.065, 0.28, 0.50, 0.74, 0.96]
+        return base.opacity(opacities[min(max(level, 0), 4)])
+    }
+
+    private func monthHeader(for col: [DayCell?], index: Int, allCols: [[DayCell?]]) -> String? {
+        let cal = Calendar.current
+        guard let firstNonNil = col.compactMap({ $0 }).first else { return nil }
+        let month = cal.component(.month, from: firstNonNil.day)
+        if index == 0 {
+            return "\(month)月"
+        }
+        if let prevNonNil = allCols[index - 1].compactMap({ $0 }).first {
+            let prevMonth = cal.component(.month, from: prevNonNil.day)
+            if month != prevMonth {
+                return "\(month)月"
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        let cols = columnsData
+        let inspectedCell: DayCell? = selectedDay.flatMap { target in
+            cols.lazy.flatMap { $0 }.compactMap { $0 }.first { $0.day == target }
+        }
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("365 天年度热力矩阵")
+                        .font(.headline)
+                    if let inspectedCell {
+                        Text("\(inspectedCell.day.formatted(date: .abbreviated, time: .omitted)) · 复习 \(inspectedCell.reviewCount) 次 · 手打编辑 \(inspectedCell.typedChars.formatted()) 字")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mode == .reviews ? .green : .indigo)
+                    } else {
+                        Text("累计活跃 \(activeStudyDays) 天 · 当前连续 \(streakDays) 天 · 历史最长 \(longestStreakDays) 天")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                Picker("热力维度", selection: $mode) {
+                    ForEach(MetricMode.allCases) { m in
+                        Text(m.rawValue).tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 168)
+            }
+
+            HStack(alignment: .bottom, spacing: 6) {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(" ").font(.system(size: 9))
+                    ForEach(0..<7, id: \.self) { rowIdx in
+                        let label = switch rowIdx {
+                        case 0: "一"
+                        case 2: "三"
+                        case 4: "五"
+                        default: ""
+                        }
+                        Text(label)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                            .frame(height: 11)
+                    }
+                }
+
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 3) {
+                                ForEach(Array(cols.enumerated()), id: \.offset) { colIdx, col in
+                                    ZStack(alignment: .leading) {
+                                        Color.clear.frame(width: 11, height: 12)
+                                        if let mTitle = monthHeader(for: col, index: colIdx, allCols: cols) {
+                                            Text(mTitle)
+                                                .font(.system(size: 9.5, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize()
+                                        }
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 3) {
+                                ForEach(Array(cols.enumerated()), id: \.offset) { colIdx, col in
+                                    VStack(spacing: 3) {
+                                        ForEach(0..<7, id: \.self) { rowIdx in
+                                            if let cell = col[rowIdx] {
+                                                let lv = level(for: cell)
+                                                let isSel = selectedDay == cell.day
+                                                RoundedRectangle(cornerRadius: 2.6, style: .continuous)
+                                                    .fill(cellColor(level: lv))
+                                                    .frame(width: 11, height: 11)
+                                                    .overlay {
+                                                        if isSel {
+                                                            RoundedRectangle(cornerRadius: 2.6, style: .continuous)
+                                                                .strokeBorder(Color.primary, lineWidth: 1.2)
+                                                        }
+                                                    }
+                                                    .onTapGesture {
+                                                        if selectedDay == cell.day {
+                                                            selectedDay = nil
+                                                        } else {
+                                                            selectedDay = cell.day
+                                                        }
+                                                    }
+                                            } else {
+                                                Color.clear.frame(width: 11, height: 11)
+                                            }
+                                        }
+                                    }
+                                    .id(colIdx)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .onAppear {
+                        if !cols.isEmpty {
+                            proxy.scrollTo(cols.count - 1, anchor: .trailing)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 5) {
+                Text("点击方格可查看单日详情")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Text("少").font(.caption2).foregroundStyle(.secondary)
+                ForEach(0...4, id: \.self) { lv in
+                    RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                        .fill(cellColor(level: lv))
+                        .frame(width: 10, height: 10)
+                }
+                Text("多").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+        )
+    }
+}
+
+// MARK: - Per-Document Mastery Progress Leaderboard ("各导图知识库掌握度榜")
+
+private struct DocumentMasteryLeaderboardCard: View {
+    let items: [DocumentMasteryStat]
+    let onOpenMap: (RowID) -> Void
+    let onReviewMap: (RowID) -> Void
+
+    var body: some View {
+        ChartCard(title: "各导图知识库掌握度榜", subtitle: "按薄弱难点与制卡规模排序") {
+            VStack(spacing: 14) {
+                HStack(spacing: 12) {
+                    legendDot("已稳固/熟悉", .green)
+                    legendDot("学习中", .blue)
+                    legendDot("薄弱难点", .red)
+                    legendDot("未学新卡", Color.secondary.opacity(0.35))
+                    Spacer()
+                }
+
+                ForEach(items.prefix(10)) { item in
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 8) {
+                            Button {
+                                onOpenMap(item.documentID)
+                            } label: {
+                                Text(item.title.isEmpty ? "未命名导图" : item.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text("\(item.totalNodes) 节点 · \(item.totalCards) 卡")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+
+                            Spacer()
+
+                            if item.totalCards > 0 {
+                                Text("掌握 \(item.masteryRatio.formatted(.percent.precision(.fractionLength(0))))")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.green)
+
+                                Button {
+                                    onReviewMap(item.documentID)
+                                } label: {
+                                    Label(item.weakCards > 0 ? "突击(\(item.weakCards))" : "复习", systemImage: "bolt.fill")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .nativeGlassButton()
+                                .controlSize(.mini)
+                            } else {
+                                Button {
+                                    onOpenMap(item.documentID)
+                                } label: {
+                                    Text("去制卡")
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .nativeGlassButton()
+                                .controlSize(.mini)
+                            }
+                        }
+
+                        GeometryReader { geo in
+                            let w = max(geo.size.width, 1)
+                            let total = CGFloat(max(item.totalCards, 1))
+                            HStack(spacing: 0) {
+                                if item.totalCards == 0 {
+                                    Rectangle().fill(Color.primary.opacity(0.06))
+                                } else {
+                                    Rectangle()
+                                        .fill(Color.green)
+                                        .frame(width: w * CGFloat(item.masteredCards) / total)
+                                    Rectangle()
+                                        .fill(Color.blue)
+                                        .frame(width: w * CGFloat(item.learningCards) / total)
+                                    Rectangle()
+                                        .fill(Color.red)
+                                        .frame(width: w * CGFloat(item.weakCards) / total)
+                                    Rectangle()
+                                        .fill(Color.secondary.opacity(0.28))
+                                        .frame(width: w * CGFloat(item.newCards) / total)
+                                }
+                            }
+                            .clipShape(Capsule())
+                        }
+                        .frame(height: 8)
+                    }
+                    if item.id != items.prefix(10).last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
+    private func legendDot(_ title: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Shared Tile & Card Surfaces
 
 private struct StatTile: View {
     var title: String
@@ -236,14 +850,20 @@ private struct StatTile: View {
 private struct ChartCard<Content: View>: View {
     var title: String
     var subtitle: String?
+    var highlightSubtitle = false
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(title).font(.headline)
                 Spacer()
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption.weight(highlightSubtitle ? .semibold : .regular))
+                        .foregroundStyle(highlightSubtitle ? .primary : .secondary)
+                        .lineLimit(1)
+                }
             }
             content
         }

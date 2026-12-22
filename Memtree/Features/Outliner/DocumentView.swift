@@ -1,11 +1,32 @@
 import MindAnkiCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 100% Apple-native document workspace (modeled after Apple Freeform / Notes / Keynote):
+/// UTF-8 text document wrapper for exporting `.md` and `.opml` outlines via native `.fileExporter`.
+struct TextExportDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText, .xml] }
+    var text: String
+
+    init(text: String = "") { self.text = text }
+
+    init(configuration: ReadConfiguration) throws {
+        if let data = configuration.file.regularFileContents {
+            text = String(decoding: data, as: UTF8.self)
+        } else {
+            text = ""
+        }
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
+/// 100% Apple-native document workspace:
 /// - Genuine system `NavigationStack` navigation bar, system back button & interactive edge swipe-back
-/// - Genuine `.toolbarTitleMenu` dropdown attached directly to the document title
-/// - Genuine `.pickerStyle(.segmented)` / toolbar view switcher (`导图` / `大纲` / `分屏`)
-/// - Genuine SwiftUI `.inspector(isPresented:)` side inspector on macOS & iPad / native sheet on iPhone
+/// - Multi-step Undo / Redo (`⌘Z` / `⌘⇧Z`), In-Map Live Search (`⌘F`), Recall Mask Mode, & Bird's-Eye Minimap
+/// - Genuine `.toolbarTitleMenu` dropdown with Batch Card Creation & PNG / Vector PDF / Markdown / OPML / `.apkg` export
+/// - Genuine `.inspector(isPresented:)` side inspector on macOS & iPad / native sheet on iPhone
 struct DocumentView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -15,6 +36,29 @@ struct DocumentView: View {
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var showAppearanceInspector = false
+
+    private enum TextExportKind {
+        case markdown
+        case opml
+
+        var contentType: UTType {
+            switch self {
+            case .markdown: .plainText
+            case .opml: .xml
+            }
+        }
+
+        var fileExtension: String {
+            switch self {
+            case .markdown: "md"
+            case .opml: "opml"
+            }
+        }
+    }
+
+    @State private var isExportingText = false
+    @State private var textExportDocument = TextExportDocument()
+    @State private var textExportKind: TextExportKind = .markdown
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -41,6 +85,10 @@ struct DocumentView: View {
                 }
             }
         )
+    }
+
+    private var exportBaseFilename: String {
+        TransferController.sanitize(store.title.isEmpty ? "未命名导图" : store.title)
     }
 
     var body: some View {
@@ -82,10 +130,19 @@ struct DocumentView: View {
         }
         .nativeSelectionFeedback(trigger: effectiveMode, enabled: app.preferences.enableHaptics)
         .nativeSelectionFeedback(trigger: store.heatmap, enabled: app.preferences.enableHaptics)
+        .nativeSelectionFeedback(trigger: store.isRecallMode, enabled: app.preferences.enableHaptics)
         .alert("重命名文档", isPresented: $isRenaming) {
             TextField("名称", text: $renameText)
             Button("取消", role: .cancel) {}
             Button("存储") { store.rename(renameText) }
+        }
+        .fileExporter(
+            isPresented: $isExportingText,
+            document: textExportDocument,
+            contentType: textExportKind.contentType,
+            defaultFilename: "\(exportBaseFilename).\(textExportKind.fileExtension)"
+        ) { result in
+            if case .failure(let error) = result { store.reportError(error) }
         }
         .task(id: app.pendingReveal?.nodeID) {
             guard let reveal = app.pendingReveal, reveal.documentID == store.documentID else { return }
@@ -125,12 +182,18 @@ struct DocumentView: View {
         }
 
         Button {
+            store.batchMakeCards(under: store.hoisted)
+        } label: {
+            Label("一键批量智能制卡（章节与备注节点）", systemImage: "rectangle.stack.badge.plus")
+        }
+
+        Button {
             app.transfer.beginMindMapImport(
                 targetDocument: store.documentID,
                 targetParentNode: store.focusedNodeID ?? store.hoisted
             )
         } label: {
-            Label("导入思维导图…", systemImage: "sparkles.rectangle.stack")
+            Label("导入思维导图 / AI 结构…", systemImage: "sparkles.rectangle.stack")
         }
 
         if store.hoisted != nil {
@@ -167,18 +230,48 @@ struct DocumentView: View {
 
         Divider()
 
-        if effectiveMode != .outline {
-            Button {
-                store.exportPNGToken = UUID()
-            } label: {
-                Label("导出高清导图 (PNG)…", systemImage: "photo")
+        Menu {
+            if effectiveMode != .outline {
+                Button {
+                    store.exportPDFToken = UUID()
+                } label: {
+                    Label("导出矢量导图 (PDF)…", systemImage: "doc.richtext")
+                }
+
+                Button {
+                    store.exportPNGToken = UUID()
+                } label: {
+                    Label("导出高清图片 (PNG)…", systemImage: "photo")
+                }
+
+                Button {
+                    store.sharePNGToken = UUID()
+                } label: {
+                    Label("生成并系统分享图片…", systemImage: "square.and.arrow.up.on.square")
+                }
             }
 
             Button {
-                store.sharePNGToken = UUID()
+                beginTextExport(.markdown)
             } label: {
-                Label("生成并分享导图图片…", systemImage: "square.and.arrow.up.on.square")
+                Label("导出 Markdown 大纲 (.md)…", systemImage: "doc.plaintext")
             }
+
+            Button {
+                beginTextExport(.opml)
+            } label: {
+                Label("导出通用大纲 (.opml)…", systemImage: "list.bullet.rectangle")
+            }
+
+            Divider()
+
+            Button {
+                store.exportApkg()
+            } label: {
+                Label("导出 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
+            }
+        } label: {
+            Label("导出与分享", systemImage: "square.and.arrow.up")
         }
 
         if let pngURL = store.sharedPNGURL {
@@ -186,11 +279,19 @@ struct DocumentView: View {
                 Label("隔空投送 / 分享已生成导图 PNG", systemImage: "paperplane")
             }
         }
+    }
 
-        Button {
-            store.exportApkg()
-        } label: {
-            Label("导出 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
+    private func beginTextExport(_ kind: TextExportKind) {
+        do {
+            let content = switch kind {
+            case .markdown: try store.exportMarkdownText()
+            case .opml: try store.exportOPMLText()
+            }
+            textExportKind = kind
+            textExportDocument = TextExportDocument(text: content)
+            isExportingText = true
+        } catch {
+            store.reportError(error)
         }
     }
 
@@ -206,6 +307,10 @@ struct DocumentView: View {
                 }
                 .help("返回文件列表")
             }
+        }
+
+        ToolbarItemGroup(placement: .navigation) {
+            undoRedoButtons
         }
 
         ToolbarItem(placement: .principal) {
@@ -225,6 +330,8 @@ struct DocumentView: View {
         }
         #else
         ToolbarItemGroup(placement: .topBarTrailing) {
+            undoRedoButtons
+
             if allowsSplit {
                 Menu {
                     Picker("视图模式", selection: effectiveModeBinding) {
@@ -236,7 +343,6 @@ struct DocumentView: View {
                     Label("视图模式", systemImage: effectiveMode.systemImage)
                 }
             } else {
-                // Instant 1-tap toggle between Mind Map and Outliner on compact iPhone
                 Button {
                     withAnimation(.spring(duration: 0.24)) {
                         store.viewMode = (effectiveMode == .mindMap) ? .outline : .mindMap
@@ -255,7 +361,50 @@ struct DocumentView: View {
     }
 
     @ViewBuilder
+    private var undoRedoButtons: some View {
+        Button {
+            store.undo()
+        } label: {
+            Label("撤销", systemImage: "arrow.uturn.backward")
+        }
+        .disabled(!store.canUndo)
+        .keyboardShortcut("z", modifiers: .command)
+        .help("撤销上一步修改 (⌘Z)")
+
+        Button {
+            store.redo()
+        } label: {
+            Label("重做", systemImage: "arrow.uturn.forward")
+        }
+        .disabled(!store.canRedo)
+        .keyboardShortcut("z", modifiers: [.command, .shift])
+        .help("重做修改 (⇧⌘Z)")
+    }
+
+    @ViewBuilder
     private var trailingActionItems: some View {
+        if effectiveMode != .outline {
+            Button {
+                withAnimation(.spring(duration: 0.22)) {
+                    store.isSearchingMap.toggle()
+                }
+            } label: {
+                Label("导图内搜索", systemImage: "magnifyingglass")
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .help("在思维导图中搜索并定位节点 (⌘F)")
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    store.isRecallMode.toggle()
+                }
+            } label: {
+                Label("背诵自测遮罩", systemImage: store.isRecallMode ? "eye.slash.fill" : "eye.slash")
+            }
+            .tint(store.isRecallMode ? .indigo : nil)
+            .help("开启导图背诵自测遮罩（点击或按空格逐个揭晓子分支）")
+        }
+
         Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 store.heatmap.toggle()
@@ -277,15 +426,25 @@ struct DocumentView: View {
             } label: {
                 Label("突击本文档全部卡片", systemImage: "bolt")
             }
+            Divider()
+            Button {
+                store.batchMakeCards(under: store.hoisted)
+            } label: {
+                Label("一键批量制卡", systemImage: "rectangle.stack.badge.plus")
+            }
         } label: {
             Label("复习卡片", systemImage: "play.circle")
         } primaryAction: {
             store.reviewDocument()
         }
-        .help("点击开始今日复习，长按或点菜单可突击全部卡片")
+        .help("点击开始今日复习，长按或点菜单可突击全部卡片或批量制卡")
 
         if effectiveMode != .outline {
             Menu {
+                Toggle(isOn: $store.showMinimap.animation(.easeInOut(duration: 0.2))) {
+                    Label("显示鸟瞰小地图", systemImage: "map")
+                }
+                Divider()
                 Button {
                     store.zoomByToken = 1.25
                     store.zoomTrigger = UUID()
@@ -315,7 +474,7 @@ struct DocumentView: View {
                     Label("回到中心主题", systemImage: "scope")
                 }
             } label: {
-                Label("缩放与定位", systemImage: "plus.magnifyingglass")
+                Label("缩放与鸟瞰图", systemImage: store.showMinimap ? "map.fill" : "plus.magnifyingglass")
             }
 
             Button {

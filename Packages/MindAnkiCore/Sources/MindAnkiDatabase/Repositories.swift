@@ -164,6 +164,8 @@ public struct BrowserSummary: Sendable, Hashable {
     public var flagged = 0
     public var familiar = 0
     public var suspended = 0
+    /// Stubborn / leech cards (`lapses >= 2` and not marked familiar).
+    public var leeches = 0
     public var byFlag: [CardFlag: Int] = [:]
 
     public init() {}
@@ -248,6 +250,7 @@ public struct BrowserRepository: Sendable {
             }
             if c.isFamiliar { s.familiar += 1 }
             if c.isSuspended { s.suspended += 1 }
+            if c.lapses >= 2 && !c.isFamiliar { s.leeches += 1 }
             if !c.isSuspended && !c.isFamiliar && c.state != .new && c.dueAt <= now {
                 s.due += 1
             }
@@ -290,6 +293,43 @@ public struct DailyWritingStat: Sendable, Hashable, Identifiable {
     }
 }
 
+/// Per-document mastery progress for the Statistics knowledge-base leaderboard.
+public struct DocumentMasteryStat: Sendable, Hashable, Identifiable {
+    public var id: RowID { documentID }
+    public var documentID: RowID
+    public var title: String
+    public var totalNodes: Int
+    public var totalCards: Int
+    /// Familiar + mature (`scheduledDays >= 21`).
+    public var masteredCards: Int
+    /// Learning / young review (`scheduledDays < 21` and not weak).
+    public var learningCards: Int
+    /// Stubborn / hard / overdue cards needing attention.
+    public var weakCards: Int
+    /// Untouched new cards.
+    public var newCards: Int
+
+    public var masteryRatio: Double {
+        totalCards == 0 ? 0 : Double(masteredCards) / Double(totalCards)
+    }
+}
+
+/// FSRS memory stability half-life tier bucket.
+public struct StabilityBucketStat: Sendable, Hashable, Identifiable {
+    public var id: Int
+    public var label: String
+    public var count: Int
+}
+
+/// Study volume & recall accuracy grouped by local hour of day (`0...23`).
+public struct HourlyReviewStat: Sendable, Hashable, Identifiable {
+    public var id: Int { hour }
+    public var hour: Int
+    public var count: Int
+    public var again: Int
+    public var retention: Double { count == 0 ? 0 : Double(count - again) / Double(count) }
+}
+
 public struct CollectionStats: Sendable, Hashable {
     public var totalCards = 0
     public var newCards = 0
@@ -302,6 +342,8 @@ public struct CollectionStats: Sendable, Hashable {
     public var suspendedCards = 0
     public var totalReviews = 0
     public var streakDays = 0
+    public var longestStreakDays = 0
+    public var activeStudyDays = 0
     public var todayReviews = 0
     public var todayRetention: Double = 0
     public var averageRetrievability: Double = 0
@@ -410,6 +452,108 @@ public struct StatisticsRepository: Sendable {
         }
     }
 
+    /// Per-document mastery leaderboard sorted by weakest / highest card volume first.
+    public func documentMasteryLeaderboard(now: Date = .now) throws -> [DocumentMasteryStat] {
+        try database.reader.read { db in
+            let docs = try Document.order(Column("sort_order"), Column("id")).fetchAll(db)
+            let allCards = try Flashcard.fetchAll(db)
+            let cardsByDoc = Dictionary(grouping: allCards, by: \.documentID)
+            let nodeCountsRows = try Row.fetchAll(db, sql: "SELECT document_id, COUNT(*) FROM outline_nodes GROUP BY document_id")
+            var nodeCounts: [RowID: Int] = [:]
+            for r in nodeCountsRows {
+                nodeCounts[r[0]] = r[1]
+            }
+
+            var out: [DocumentMasteryStat] = []
+            for doc in docs {
+                guard let docID = doc.id else { continue }
+                let cards = cardsByDoc[docID] ?? []
+                var mastered = 0, learning = 0, weak = 0, fresh = 0
+                for c in cards where !c.isSuspended {
+                    if c.isFamiliar {
+                        mastered += 1
+                    } else if c.state == .new {
+                        fresh += 1
+                    } else if c.lapses >= 2 || c.effectiveGrade == .hard {
+                        weak += 1
+                    } else if c.state == .review && c.scheduledDays >= 21 {
+                        mastered += 1
+                    } else {
+                        learning += 1
+                    }
+                }
+                let activeTotal = mastered + learning + weak + fresh
+                out.append(DocumentMasteryStat(
+                    documentID: docID,
+                    title: doc.title,
+                    totalNodes: nodeCounts[docID] ?? 0,
+                    totalCards: activeTotal,
+                    masteredCards: mastered,
+                    learningCards: learning,
+                    weakCards: weak,
+                    newCards: fresh
+                ))
+            }
+            return out.sorted {
+                if ($0.totalCards > 0) != ($1.totalCards > 0) { return $0.totalCards > 0 }
+                if $0.weakCards != $1.weakCards { return $0.weakCards > $1.weakCards }
+                return $0.totalCards > $1.totalCards
+            }
+        }
+    }
+
+    /// FSRS memory stability half-life distribution across 6 human-readable tiers.
+    public func stabilityDistribution(documentID: RowID? = nil) throws -> [StabilityBucketStat] {
+        try database.reader.read { db in
+            let cards: [Flashcard]
+            if let documentID {
+                cards = try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
+            } else {
+                cards = try Flashcard.fetchAll(db)
+            }
+            let labels = ["未学新卡", "< 3天", "3–14天", "15–60天", "60–180天", "> 180天"]
+            var counts = Array(repeating: 0, count: labels.count)
+            for c in cards where !c.isSuspended {
+                if c.isFamiliar || c.stability > 180 {
+                    counts[5] += 1
+                } else if c.state == .new || c.stability <= 0 {
+                    counts[0] += 1
+                } else if c.stability < 3 {
+                    counts[1] += 1
+                } else if c.stability < 15 {
+                    counts[2] += 1
+                } else if c.stability <= 60 {
+                    counts[3] += 1
+                } else {
+                    counts[4] += 1
+                }
+            }
+            return labels.enumerated().map { StabilityBucketStat(id: $0.offset, label: $0.element, count: counts[$0.offset]) }
+        }
+    }
+
+    /// 24-hour review volume & accuracy distribution to reveal the user's golden study hours.
+    public func hourlyDistribution(days: Int = 90, documentID: RowID? = nil, now: Date = .now) throws -> [HourlyReviewStat] {
+        let cutoff = studyDay.calendar.date(byAdding: .day, value: -days, to: now) ?? .distantPast
+        return try database.reader.read { db in
+            let docJoin = documentID == nil ? "" : "JOIN flashcards c ON c.id = l.card_id AND c.document_id = \(documentID!)"
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT l.reviewed_at, l.rating FROM review_logs l \(docJoin)
+                WHERE l.reviewed_at >= ?
+                """, arguments: [cutoff.timeIntervalSince1970])
+            var buckets = (0..<24).map { HourlyReviewStat(hour: $0, count: 0, again: 0) }
+            for row in rows {
+                let date = Date(timeIntervalSince1970: row[0])
+                let hour = studyDay.calendar.component(.hour, from: date)
+                if (0..<24).contains(hour) {
+                    buckets[hour].count += 1
+                    if (row[1] as Int) == 1 { buckets[hour].again += 1 }
+                }
+            }
+            return buckets
+        }
+    }
+
     public func overview(documentID: RowID? = nil, now: Date = .now, scheduler: FSRSScheduler = FSRSScheduler()) throws -> CollectionStats {
         try database.reader.read { db in
             var s = CollectionStats()
@@ -454,15 +598,38 @@ public struct StatisticsRepository: Sendable {
                 s.totalTypedChars = try Int.fetchOne(db, sql: "SELECT IFNULL(SUM(typed_chars), 0) FROM writing_stats") ?? 0
             }
 
-            // Streak: consecutive study days ending today (or yesterday if nothing yet today).
-            let times = try Double.fetchAll(db, sql: "SELECT reviewed_at FROM review_logs ORDER BY reviewed_at DESC")
-            let days = Set(times.map { studyDay.start(of: Date(timeIntervalSince1970: $0)) })
+            // Active days, current streak, and longest historical streak across reviews + writing days.
+            let reviewTimes = try Double.fetchAll(db, sql: "SELECT reviewed_at FROM review_logs ORDER BY reviewed_at DESC")
+            let writeTimes = try Double.fetchAll(db, sql: "SELECT day_start FROM writing_stats WHERE typed_chars > 0")
+            var activeDays = Set(reviewTimes.map { studyDay.start(of: Date(timeIntervalSince1970: $0)) })
+            for wt in writeTimes {
+                activeDays.insert(studyDay.start(of: Date(timeIntervalSince1970: wt)))
+            }
+            s.activeStudyDays = activeDays.count
+
+            let reviewDays = Set(reviewTimes.map { studyDay.start(of: Date(timeIntervalSince1970: $0)) })
             var cursor = studyDay.start(of: now)
-            if !days.contains(cursor) { cursor = studyDay.calendar.date(byAdding: .day, value: -1, to: cursor) ?? cursor }
-            while days.contains(cursor) {
+            if !reviewDays.contains(cursor) { cursor = studyDay.calendar.date(byAdding: .day, value: -1, to: cursor) ?? cursor }
+            while reviewDays.contains(cursor) {
                 s.streakDays += 1
                 cursor = studyDay.calendar.date(byAdding: .day, value: -1, to: cursor) ?? cursor
             }
+
+            let sortedDays = activeDays.sorted()
+            var bestRun = 0, curRun = 0
+            var prevDay: Date?
+            for d in sortedDays {
+                if let prevDay,
+                   let nextExpected = studyDay.calendar.date(byAdding: .day, value: 1, to: prevDay),
+                   abs(nextExpected.timeIntervalSince(d)) < 3600 * 6 {
+                    curRun += 1
+                } else {
+                    curRun = 1
+                }
+                bestRun = max(bestRun, curRun)
+                prevDay = d
+            }
+            s.longestStreakDays = max(bestRun, s.streakDays)
             return s
         }
     }

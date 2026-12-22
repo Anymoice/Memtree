@@ -51,6 +51,9 @@ final class AppModel {
     let cloud = CloudSyncController()
     let baiduPan = BaiduPanSyncController()
     let transfer = TransferController()
+    let biometricLock = BiometricLockController()
+    let reminders = ReviewReminderController()
+    let snapshots = LocalSnapshotManager()
 
     init() {
         transfer.app = self
@@ -86,12 +89,24 @@ final class AppModel {
             let db = try AppDatabase.openShared()
             try SampleLibrary.installIfNeeded(db)
             attach(db)
+            snapshots.createAutomaticDailySnapshotIfNeeded(database: db)
+            SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
             cloud.start(database: db)
             baiduPan.start(database: db)
             updater.checkAutomaticallyIfDue()
         } catch {
             launchState = .failed(String(describing: error))
         }
+    }
+
+    func refreshSpotlightIndex() {
+        guard let db = database else { return }
+        SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
+    }
+
+    func handleSpotlightActivity(_ identifier: String) {
+        guard let target = SpotlightIndexer.parseIdentifier(identifier) else { return }
+        open(target.documentID, revealing: target.nodeID)
     }
 
     /// In-memory model with the sample library (SwiftUI previews and tests).
@@ -137,9 +152,14 @@ final class AppModel {
                 for try await snapshot in stream {
                     guard let self else { return }
                     if snapshot != self.library {
+                        let docsChanged = snapshot.documents != self.library.documents
                         self.library = snapshot
                         if let sel = self.selectedDocumentID, !snapshot.documents.contains(where: { $0.id == sel }) {
                             self.selectedDocumentID = nil
+                        }
+                        self.reminders.reschedule(dueCount: self.totalDue)
+                        if docsChanged {
+                            SpotlightIndexer.reindex(database: db, enabled: self.preferences.enableSpotlightIndexing)
                         }
                     }
                 }
@@ -155,7 +175,10 @@ final class AppModel {
                 guard let self, let db = self.database else { return }
                 let day = self.studyDay
                 if let counts = try? await db.reader.read({ try ReviewRepository.deckCounts($0, now: .now, studyDay: day) }) {
-                    self.library.counts = counts
+                    if self.library.counts != counts {
+                        self.library.counts = counts
+                        self.reminders.reschedule(dueCount: self.totalDue)
+                    }
                 }
             }
         }
