@@ -94,6 +94,7 @@ struct SettingsView: View {
             DataSettingsSection()
             AboutSection()
         }
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
         .navigationTitle("设置")
         #endif
     }
@@ -130,7 +131,12 @@ struct AppearanceAndMapSection: View {
             }
             Picker("默认配色主题", selection: $prefs.defaultMapTheme) {
                 ForEach(MapTheme.allCases, id: \.self) { t in
-                    Text(t.title).tag(t)
+                    Label {
+                        Text(t.title)
+                    } icon: {
+                        t.swatchImage
+                    }
+                    .tag(t)
                 }
             }
             Picker("默认分支连线", selection: $prefs.defaultMapEdge) {
@@ -474,11 +480,11 @@ struct DataSettingsSection: View {
     var body: some View {
         @Bindable var transfer = app.transfer
         Section {
-            Button("导入思维导图 / AI 结构识别 (.xmind / .opml / .mm / .md)…") {
+            Button("导入思维导图") {
                 app.transfer.beginMindMapImport(intoFolder: nil)
             }
-            Button("导入 Anki 牌组 (.apkg)…") { app.transfer.beginImport(into: nil) }
-            Button("导出全库备份为 .apkg…") {
+            Button("导入 Anki 牌组") { app.transfer.beginImport(into: nil) }
+            Button("导出全库备份为 Anki 牌组…") {
                 app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
             }
             Toggle("导入 .apkg 时重置学习进度", isOn: $transfer.importOptions.resetScheduling)
@@ -550,9 +556,24 @@ struct ShortcutsGuideSection: View {
 // MARK: - 9. About
 
 struct AboutSection: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         Section("关于") {
-            LabeledContent("Memtree", value: "在结构中理解，在脉络中记忆")
+            HStack(spacing: 12) {
+                Image(colorScheme == .dark ? "DockIconDark" : "DockIconLight")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Memtree")
+                        .font(.headline)
+                    Text("深浅色图标自动切换 · 在结构中理解，在脉络中记忆")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 2)
             LabeledContent("本地存储架构", value: "SQLite · Schema v\(MindAnkiCoreInfo.schemaVersion)")
             LabeledContent("间隔重复引擎", value: "FSRS-5")
             Link("GitHub · Anymoice/Memtree", destination: URL(string: "https://github.com/Anymoice/Memtree")!)

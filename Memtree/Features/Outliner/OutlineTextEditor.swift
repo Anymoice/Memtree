@@ -14,7 +14,7 @@ typealias PlatformColor = UIColor
 
 /// Intents emitted by a row editor. Offsets are UTF-16 (NSRange space).
 struct OutlineEditorCallbacks {
-    var onChange: (String) -> Void = { _ in }
+    var onChange: (_ text: String, _ isPaste: Bool, _ hadIME: Bool) -> Void = { _, _, _ in }
     /// Return in the content editor: text split at the caret.
     var onReturn: (_ head: String, _ tail: String) -> Void = { _, _ in }
     /// Shift+Return: open / close the note editor.
@@ -187,6 +187,7 @@ struct OutlineTextEditor {
         var parent: OutlineTextEditor
         var lastFocusToken: UUID?
         var isApplyingModel = false
+        var wasComposingIME = false
 
         init(_ parent: OutlineTextEditor) { self.parent = parent }
     }
@@ -220,8 +221,21 @@ final class OutlineNSTextView: NSTextView {
     var isNote = false
     var nodeAppearance = NodeAppearance.plain
     var placeholder = ""
+    var isPasting = false
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func paste(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.pasteAsPlainText(sender)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -367,10 +381,15 @@ extension OutlineTextEditor: NSViewRepresentable {
 extension OutlineTextEditor.Coordinator: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         guard let view = notification.object as? OutlineNSTextView, !isApplyingModel else { return }
-        guard !view.hasMarkedText() else { return } // IME composition in progress
+        if view.hasMarkedText() {
+            wasComposingIME = true
+            return // IME composition in progress
+        }
+        let hadIME = wasComposingIME
+        wasComposingIME = false
         OutlineTextStyler.style(view.textStorage!, note: parent.isNote, title: parent.isTitle, appearance: parent.appearance)
         view.invalidateIntrinsicContentSize()
-        parent.callbacks.onChange(view.string)
+        parent.callbacks.onChange(view.string, view.isPasting, hadIME)
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -388,7 +407,7 @@ extension OutlineTextEditor.Coordinator: NSTextViewDelegate {
             let head = ns.substring(to: range.location)
             let tail = ns.substring(from: range.location + range.length)
             view.string = head
-            parent.callbacks.onChange(head)
+            parent.callbacks.onChange(head, false, false)
             parent.callbacks.onReturn(head, tail)
             return true
         case #selector(NSResponder.insertLineBreak(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
@@ -429,7 +448,14 @@ final class OutlineUITextView: UITextView {
     var isNote = false
     var nodeAppearance = NodeAppearance.plain
     var isTitle = false
+    var isPasting = false
     let placeholderLabel = UILabel()
+
+    override func paste(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.paste(sender)
+    }
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
@@ -609,7 +635,7 @@ extension OutlineTextEditor.Coordinator: UITextViewDelegate {
             let head = ns.substring(to: range.location)
             let tail = ns.substring(from: range.location + range.length)
             textView.text = head
-            parent.callbacks.onChange(head)
+            parent.callbacks.onChange(head, false, false)
             parent.callbacks.onReturn(head, tail)
             return false
         }
@@ -623,12 +649,17 @@ extension OutlineTextEditor.Coordinator: UITextViewDelegate {
     func textViewDidChange(_ textView: UITextView) {
         guard let view = textView as? OutlineUITextView, !isApplyingModel else { return }
         view.refreshPlaceholder()
-        guard view.markedTextRange == nil else { return } // IME composition
+        if view.markedTextRange != nil {
+            wasComposingIME = true
+            return // IME composition
+        }
+        let hadIME = wasComposingIME
+        wasComposingIME = false
         let selection = view.selectedRange
         OutlineTextStyler.style(view.textStorage, note: parent.isNote, title: parent.isTitle, appearance: parent.appearance)
         view.selectedRange = selection
         view.invalidateIntrinsicContentSize()
-        parent.callbacks.onChange(view.text)
+        parent.callbacks.onChange(view.text, view.isPasting, hadIME)
     }
 }
 

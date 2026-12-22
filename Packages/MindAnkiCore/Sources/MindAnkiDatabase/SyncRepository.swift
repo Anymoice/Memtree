@@ -290,7 +290,7 @@ public struct SyncRepository: Sendable {
                 SELECT f.*, p.sync_id AS parent_sync_id FROM folders f
                 LEFT JOIN folders p ON p.id = f.parent_id WHERE f.sync_id = ?
                 """
-            text = ["name", "parent_sync_id"]; ints = []; doubles = ["sort_order"]
+            text = ["name", "parent_sync_id", "color"]; ints = []; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .document:
             sql = """
@@ -489,6 +489,7 @@ public struct SyncRepository: Sendable {
         let sortOrder = r["sort_order"].doubleValue ?? 0
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
+        let color = r["color"].textValue.flatMap(NodeColor.init(rawValue:))?.rawValue
 
         if let local = try Row.fetchOne(db, sql: "SELECT id, parent_id, updated_at FROM folders WHERE sync_id = ?", arguments: [r.syncID]) {
             let id: RowID = local["id"]
@@ -499,12 +500,12 @@ public struct SyncRepository: Sendable {
             var parentID = parent.rowID
             if let p = parentID, try wouldCycle(db, table: "folders", id: id, newParent: p) { parentID = local["parent_id"] }
             try db.execute(sql: """
-                UPDATE folders SET parent_id = ?, name = ?, sort_order = ?, created_at = ?, updated_at = ? WHERE id = ?
-                """, arguments: [parentID, name, sortOrder, createdAt, updatedAt, id])
+                UPDATE folders SET parent_id = ?, name = ?, color = ?, sort_order = ?, created_at = ?, updated_at = ? WHERE id = ?
+                """, arguments: [parentID, name, color, sortOrder, createdAt, updatedAt, id])
         } else {
             try db.execute(sql: """
-                INSERT INTO folders (parent_id, name, sort_order, created_at, updated_at, sync_id) VALUES (?, ?, ?, ?, ?, ?)
-                """, arguments: [parent.rowID, name, sortOrder, createdAt, updatedAt, r.syncID])
+                INSERT INTO folders (parent_id, name, color, sort_order, created_at, updated_at, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [parent.rowID, name, color, sortOrder, createdAt, updatedAt, r.syncID])
         }
         return .applied
     }

@@ -207,6 +207,32 @@ final class AppModel {
         banner = Banner(message: message, isError: false)
     }
 
+    /// Records genuinely typed/edited characters (automatically excluding large pasted blocks).
+    func recordTypedDelta(
+        from old: String,
+        to new: String,
+        documentID: RowID,
+        isExplicitPaste: Bool = false,
+        hadMarkedIME: Bool = false
+    ) {
+        guard database != nil else { return }
+        let count = EditCharacterCounter.typedDelta(
+            from: old,
+            to: new,
+            isExplicitPaste: isExplicitPaste,
+            hadMarkedIME: hadMarkedIME
+        )
+        if count > 0 {
+            try? statistics.recordTypedCharacters(count, documentID: documentID)
+        }
+    }
+
+    /// Flushes pre-accumulated typed character counts (e.g. from isolated inline editors).
+    func recordTypedCount(_ count: Int, documentID: RowID) {
+        guard count > 0, database != nil else { return }
+        try? statistics.recordTypedCharacters(count, documentID: documentID)
+    }
+
     @discardableResult
     func createDocument(in folderID: RowID? = nil, title: String = "未命名导图") -> Document? {
         do {

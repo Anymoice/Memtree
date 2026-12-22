@@ -1,5 +1,10 @@
 import MindAnkiCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 // MARK: - Colour helpers
 
@@ -40,14 +45,14 @@ extension NodeColor {
 
     var title: String {
         switch self {
-        case .red: "红"
-        case .orange: "橙"
-        case .yellow: "黄"
-        case .green: "绿"
-        case .teal: "青"
-        case .blue: "蓝"
-        case .purple: "紫"
-        case .gray: "灰"
+        case .red: "珊瑚红"
+        case .orange: "暖阳橙"
+        case .yellow: "明柠黄"
+        case .green: "森翠绿"
+        case .teal: "薄荷青"
+        case .blue: "晴空蓝"
+        case .purple: "鸢尾紫"
+        case .gray: "岩石灰"
         }
     }
 }
@@ -84,6 +89,16 @@ extension MapStructure {
         }
     }
 
+    var shortTitle: String {
+        switch self {
+        case .balanced: "双向"
+        case .right: "向右"
+        case .left: "向左"
+        case .down: "向下"
+        case .tree: "目录树"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .balanced: "arrow.left.and.right"
@@ -110,6 +125,15 @@ extension MapEdgeStyle {
         case .elbow: "圆角折线"
         case .straight: "直线"
         case .tapered: "渐细枝干"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .curve: "曲线"
+        case .elbow: "折线"
+        case .straight: "直线"
+        case .tapered: "渐细"
         }
     }
 
@@ -306,10 +330,10 @@ private struct PieSliceShape: Shape {
     }
 }
 
-// MARK: - Theme palettes
+// MARK: - Harmonious Fresh Theme Palettes
 
-/// Colours of one mind-map theme. Every top-level branch takes a colour from
-/// `branches`; its descendants inherit it for lines and accents.
+/// Colours of one mind-map theme. Canvas, root node, topic block tint, subtopic card fill
+/// and branch connectors are specifically balanced for effortless reading.
 struct MapPalette {
     var canvas: Color
     var dotGrid: Color
@@ -321,6 +345,8 @@ struct MapPalette {
     var boxFill: Color
     var branches: [Color]
     var isDark: Bool
+    /// Raw hex colours `[canvas, root, branch0, branch1, branch2]` for visual theme swatches.
+    var previewHexes: [UInt32]
 
     func branchColor(_ index: Int?) -> Color {
         guard let index, !branches.isEmpty else { return secondaryText }
@@ -331,71 +357,412 @@ struct MapPalette {
 extension MapTheme {
     var title: String {
         switch self {
+        case .ocean: "晴空"
+        case .mint: "薄荷"
         case .mist: "晨雾"
-        case .meadow: "青草"
-        case .ink: "墨夜"
-        case .amber: "琥珀"
-        case .dusk: "暮紫"
+        case .meadow: "竹青"
+        case .lemon: "柠光"
+        case .lavender: "晴紫"
         case .sakura: "樱粉"
+        case .amber: "暖砂"
+        case .ink: "墨夜"
+        case .dusk: "星夜"
         }
     }
 
     var palette: MapPalette {
         switch self {
-        case .mist:
+        case .ocean:
+            // Fresh airy sky-white canvas + crisp royal-sky root + refreshing multi-colour branches
             MapPalette(
-                canvas: Color(hex: 0xF5F7FA), dotGrid: Color(hex: 0xD9DEE5),
-                rootFill: Color(hex: 0x2F4858), rootText: .white,
-                text: Color(hex: 0x1F2933), secondaryText: Color(hex: 0x6B7785),
+                canvas: Color(hex: 0xF7FAFD), dotGrid: Color(hex: 0xDAE4F0),
+                rootFill: Color(hex: 0x2563EB), rootText: .white,
+                text: Color(hex: 0x1E293B), secondaryText: Color(hex: 0x64748B),
+                topicFillOpacity: 0.13, boxFill: .white,
+                branches: [0x3B82F6, 0x10B981, 0xF59E0B, 0xEC4899, 0x8B5CF6, 0x06B6D4].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xF7FAFD, 0x2563EB, 0x3B82F6, 0x10B981, 0xF59E0B]
+            )
+        case .mint:
+            // Refreshing mint-cream canvas + jade-teal root + botanical spring branches
+            MapPalette(
+                canvas: Color(hex: 0xF3FBF8), dotGrid: Color(hex: 0xCFE8DF),
+                rootFill: Color(hex: 0x0D9488), rootText: .white,
+                text: Color(hex: 0x13332E), secondaryText: Color(hex: 0x527871),
                 topicFillOpacity: 0.14, boxFill: .white,
-                branches: [0xE07A5F, 0x3D9970, 0x4A7BD0, 0xC8963E, 0x8E6CC9, 0x2A9D8F, 0xD1495B].map { Color(hex: $0) },
-                isDark: false
+                branches: [0x14B8A6, 0x0EA5E9, 0x22C55E, 0xF59E0B, 0x6366F1, 0xEC4899].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xF3FBF8, 0x0D9488, 0x14B8A6, 0x0EA5E9, 0x22C55E]
+            )
+        case .mist:
+            // Clean Nordic slate-white + calm navy-slate root + balanced soft-vivid branches
+            MapPalette(
+                canvas: Color(hex: 0xF6F8FB), dotGrid: Color(hex: 0xDAE0E8),
+                rootFill: Color(hex: 0x334E68), rootText: .white,
+                text: Color(hex: 0x1F2933), secondaryText: Color(hex: 0x616E7C),
+                topicFillOpacity: 0.13, boxFill: .white,
+                branches: [0x4A7BD0, 0x3AA77D, 0xE67E5A, 0xD99B26, 0x8E6CC9, 0x2A9D8F].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xF6F8FB, 0x334E68, 0x4A7BD0, 0x3AA77D, 0xE67E5A]
             )
         case .meadow:
+            // Soft celadon-green canvas + deep bamboo root + woodland accents
             MapPalette(
-                canvas: Color(hex: 0xF3F8F1), dotGrid: Color(hex: 0xD3E2CF),
-                rootFill: Color(hex: 0x386641), rootText: .white,
-                text: Color(hex: 0x23301F), secondaryText: Color(hex: 0x5E6F59),
-                topicFillOpacity: 0.16, boxFill: Color(hex: 0xFCFEFB),
-                branches: [0x6A994E, 0xBC4749, 0xE09F3E, 0x3E7CB1, 0x7B9E89, 0xA07BC0].map { Color(hex: $0) },
-                isDark: false
+                canvas: Color(hex: 0xF4F9F3), dotGrid: Color(hex: 0xD4E5D0),
+                rootFill: Color(hex: 0x2D6A4F), rootText: .white,
+                text: Color(hex: 0x1B3022), secondaryText: Color(hex: 0x58725F),
+                topicFillOpacity: 0.14, boxFill: Color(hex: 0xFCFDFB),
+                branches: [0x40916C, 0x219EBC, 0xE09F3E, 0xE76F51, 0x6C8EAD, 0x8E7DBE].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xF4F9F3, 0x2D6A4F, 0x40916C, 0x219EBC, 0xE09F3E]
             )
-        case .ink:
+        case .lemon:
+            // Sunlit warm cream canvas + tangerine-coral root + lively citrus & turquoise branches
             MapPalette(
-                canvas: Color(hex: 0x16191D), dotGrid: Color(hex: 0x2A2F36),
-                rootFill: Color(hex: 0xE8E6E3), rootText: Color(hex: 0x16191D),
-                text: Color(hex: 0xE6E8EB), secondaryText: Color(hex: 0x9AA3AE),
-                topicFillOpacity: 0.22, boxFill: Color(hex: 0x22262C),
-                branches: [0x7FB4FF, 0xF6C177, 0x9CCFD8, 0xEB6F92, 0xC4A7E7, 0xA3BE8C].map { Color(hex: $0) },
-                isDark: true
+                canvas: Color(hex: 0xFEFDF6), dotGrid: Color(hex: 0xECE5CD),
+                rootFill: Color(hex: 0xEA580C), rootText: .white,
+                text: Color(hex: 0x292524), secondaryText: Color(hex: 0x78716C),
+                topicFillOpacity: 0.13, boxFill: .white,
+                branches: [0xF97316, 0xEAB308, 0x10B981, 0x3B82F6, 0xEC4899, 0x8B5CF6].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xFEFDF6, 0xEA580C, 0xF97316, 0xEAB308, 0x10B981]
             )
-        case .amber:
+        case .lavender:
+            // Airy iris-white canvas + soft violet root + periwinkle, mint & rose branches
             MapPalette(
-                canvas: Color(hex: 0xFBF6EE), dotGrid: Color(hex: 0xEADFCC),
-                rootFill: Color(hex: 0x9C4A1A), rootText: .white,
-                text: Color(hex: 0x3B2A1E), secondaryText: Color(hex: 0x86705C),
-                topicFillOpacity: 0.15, boxFill: Color(hex: 0xFFFDF8),
-                branches: [0xD9822B, 0xB5523B, 0x8C6D31, 0x4F7CAC, 0x6B8F47, 0xA05C8B].map { Color(hex: $0) },
-                isDark: false
-            )
-        case .dusk:
-            MapPalette(
-                canvas: Color(hex: 0x1E1B2E), dotGrid: Color(hex: 0x312C47),
-                rootFill: Color(hex: 0xF4A261), rootText: Color(hex: 0x1E1B2E),
-                text: Color(hex: 0xECE9F5), secondaryText: Color(hex: 0xA59FBF),
-                topicFillOpacity: 0.24, boxFill: Color(hex: 0x29253D),
-                branches: [0xF4A261, 0xE76F51, 0x2A9D8F, 0x8AB17D, 0xB392F0, 0x64B5F6].map { Color(hex: $0) },
-                isDark: true
+                canvas: Color(hex: 0xF8F7FF), dotGrid: Color(hex: 0xDFDCF4),
+                rootFill: Color(hex: 0x6D28D9), rootText: .white,
+                text: Color(hex: 0x251E3E), secondaryText: Color(hex: 0x6E668A),
+                topicFillOpacity: 0.13, boxFill: .white,
+                branches: [0x8B5CF6, 0x3B82F6, 0x14B8A6, 0xEC4899, 0xF59E0B, 0x6366F1].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xF8F7FF, 0x6D28D9, 0x8B5CF6, 0x3B82F6, 0xEC4899]
             )
         case .sakura:
+            // Delicate petal-blush canvas + cherry-rose root + spring pastel-vivid branches
             MapPalette(
-                canvas: Color(hex: 0xFFF7F8), dotGrid: Color(hex: 0xF4DCE1),
-                rootFill: Color(hex: 0xC44569), rootText: .white,
-                text: Color(hex: 0x3A2430), secondaryText: Color(hex: 0x8F6B7A),
-                topicFillOpacity: 0.15, boxFill: .white,
-                branches: [0xE77F9C, 0x6C9BD2, 0x6FB08A, 0xE9A23B, 0xA68BD1, 0x5FB3B3].map { Color(hex: $0) },
-                isDark: false
+                canvas: Color(hex: 0xFFF7F9), dotGrid: Color(hex: 0xF3DADF),
+                rootFill: Color(hex: 0xDB2777), rootText: .white,
+                text: Color(hex: 0x39212C), secondaryText: Color(hex: 0x8A6475),
+                topicFillOpacity: 0.13, boxFill: .white,
+                branches: [0xEC4899, 0x60A5FA, 0x34D399, 0xF59E0B, 0xA78BFA, 0x2DD4BF].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xFFF7F9, 0xDB2777, 0xEC4899, 0x60A5FA, 0x34D399]
+            )
+        case .amber:
+            // Warm editorial paper + amber-sienna root + reading-room tones
+            MapPalette(
+                canvas: Color(hex: 0xFBF7F0), dotGrid: Color(hex: 0xE8DEC9),
+                rootFill: Color(hex: 0xB45309), rootText: .white,
+                text: Color(hex: 0x362619), secondaryText: Color(hex: 0x806B58),
+                topicFillOpacity: 0.14, boxFill: Color(hex: 0xFFFDF9),
+                branches: [0xD97706, 0xC2410C, 0x4D7C0F, 0x2563EB, 0x0D9488, 0x9333EA].map { Color(hex: $0) },
+                isDark: false,
+                previewHexes: [0xFBF7F0, 0xB45309, 0xD97706, 0x4D7C0F, 0x2563EB]
+            )
+        case .ink:
+            // Deep obsidian dark mode + vivid sapphire root + elevated charcoal boxes & luminous branches
+            MapPalette(
+                canvas: Color(hex: 0x13161B), dotGrid: Color(hex: 0x262C36),
+                rootFill: Color(hex: 0x3B82F6), rootText: .white,
+                text: Color(hex: 0xECEFF4), secondaryText: Color(hex: 0x94A3B8),
+                topicFillOpacity: 0.20, boxFill: Color(hex: 0x1D222B),
+                branches: [0x60A5FA, 0x34D399, 0xFBBF24, 0xF472B6, 0xA78BFA, 0x38BDF8].map { Color(hex: $0) },
+                isDark: true,
+                previewHexes: [0x13161B, 0x3B82F6, 0x60A5FA, 0x34D399, 0xFBBF24]
+            )
+        case .dusk:
+            // Starry midnight-violet dark mode + glowing iris root + neon-pastel branches
+            MapPalette(
+                canvas: Color(hex: 0x171526), dotGrid: Color(hex: 0x2D2946),
+                rootFill: Color(hex: 0x8B5CF6), rootText: .white,
+                text: Color(hex: 0xEFEFF8), secondaryText: Color(hex: 0xA5A0C4),
+                topicFillOpacity: 0.22, boxFill: Color(hex: 0x232038),
+                branches: [0xA78BFA, 0xF472B6, 0x2DD4BF, 0xFBBF24, 0x60A5FA, 0x4ADE80].map { Color(hex: $0) },
+                isDark: true,
+                previewHexes: [0x171526, 0x8B5CF6, 0xA78BFA, 0xF472B6, 0x2DD4BF]
             )
         }
+    }
+
+    /// Non-template multi-colour swatch badge image for native `Picker` / `Menu` items.
+    @MainActor
+    var swatchImage: Image {
+        if let cached = ThemeSwatchCache.images[self] { return cached }
+        let hexes = palette.previewHexes
+        #if os(macOS)
+        let size = NSSize(width: 28, height: 14)
+        let nsImage = NSImage(size: size, flipped: false) { rect in
+            let bg = Self.nsColor(hexes[0])
+            bg.setFill()
+            let pill = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+            pill.fill()
+            NSColor.gray.withAlphaComponent(0.35).setStroke()
+            pill.lineWidth = 0.7
+            pill.stroke()
+            for (idx, h) in hexes.dropFirst().prefix(3).enumerated() {
+                Self.nsColor(h).setFill()
+                NSBezierPath(ovalIn: NSRect(x: 3.5 + CGFloat(idx) * 7.5, y: 3.5, width: 7, height: 7)).fill()
+            }
+            return true
+        }
+        nsImage.isTemplate = false
+        let img = Image(nsImage: nsImage)
+        #else
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 28, height: 14))
+        let uiImage = renderer.image { ctx in
+            let pill = UIBezierPath(roundedRect: CGRect(x: 0.5, y: 0.5, width: 27, height: 13), cornerRadius: 4)
+            Self.uiColor(hexes[0]).setFill()
+            pill.fill()
+            UIColor.gray.withAlphaComponent(0.35).setStroke()
+            pill.lineWidth = 0.7
+            pill.stroke()
+            for (idx, h) in hexes.dropFirst().prefix(3).enumerated() {
+                Self.uiColor(h).setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: 3.5 + CGFloat(idx) * 7.5, y: 3.5, width: 7, height: 7))
+            }
+        }.withRenderingMode(.alwaysOriginal)
+        let img = Image(uiImage: uiImage)
+        #endif
+        ThemeSwatchCache.images[self] = img
+        return img
+    }
+
+    #if os(macOS)
+    private static func nsColor(_ hex: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+    #else
+    private static func uiColor(_ hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+    #endif
+}
+
+@MainActor
+private enum ThemeSwatchCache {
+    static var images: [MapTheme: Image] = [:]
+}
+
+// MARK: - Visual Theme & Structure Inspector Popover (iOS & macOS)
+
+/// Visual colour-card theme picker + structure + connector + expand-level popover
+/// used identically on macOS and iOS/iPadOS.
+struct MapAppearancePopover: View {
+    let store: DocumentStore
+
+    private let themeColumns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // 1. Visual colour-swatch theme cards
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("配色主题")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: themeColumns, spacing: 8) {
+                        ForEach(MapTheme.allCases, id: \.self) { theme in
+                            ThemeSwatchCard(
+                                theme: theme,
+                                isSelected: store.mapTheme == theme
+                            ) {
+                                store.setMapTheme(theme)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                // 2. Map structure
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("导图结构")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
+                        ForEach(MapStructure.allCases, id: \.self) { s in
+                            let active = store.mapStructure == s
+                            Button {
+                                store.setMapStructure(s)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: s.systemImage)
+                                        .font(.caption2.weight(.semibold))
+                                    Text(s.shortTitle)
+                                        .font(.caption.weight(.medium))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(active ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.05))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(active ? Color.accentColor : Color.clear, lineWidth: 1.2)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                // 3. Branch connector style
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("分支连线")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(MapEdgeStyle.allCases, id: \.self) { e in
+                            let active = store.mapEdge == e
+                            Button {
+                                store.setMapEdge(e)
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Image(systemName: e.systemImage)
+                                        .font(.caption.weight(.semibold))
+                                    Text(e.shortTitle)
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(active ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.05))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(active ? Color.accentColor : Color.clear, lineWidth: 1.2)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Divider()
+
+                // 4. Quick expand level controls
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("展开层级")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(1...4, id: \.self) { level in
+                            Button("\(level)层") {
+                                store.expand(toLevel: level)
+                            }
+                            .font(.caption.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .buttonStyle(.plain)
+                        }
+                        Button("全展") {
+                            store.setAllCollapsed(false)
+                        }
+                        .font(.caption.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: 296, height: 420)
+    }
+}
+
+/// Miniature visual preview of a `MapTheme`: shows actual canvas colour, root pill,
+/// branch lines + tinted node pills, and theme title.
+struct ThemeSwatchCard: View {
+    let theme: MapTheme
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let p = theme.palette
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                // Mini mind-map preview canvas
+                HStack(spacing: 5) {
+                    // Root node block
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(p.rootFill)
+                        .frame(width: 24, height: 15)
+
+                    // Mini branches + node blocks
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(0..<3, id: \.self) { idx in
+                            let c = p.branchColor(idx)
+                            HStack(spacing: 2) {
+                                Capsule()
+                                    .fill(c)
+                                    .frame(width: 10, height: 2)
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(c.opacity(p.topicFillOpacity + 0.14))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                            .strokeBorder(c, lineWidth: 1)
+                                    )
+                                    .frame(width: idx == 1 ? 30 : 24, height: 6.5)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(p.canvas)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(p.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), lineWidth: 0.75)
+                )
+
+                HStack(spacing: 4) {
+                    Text(theme.title)
+                        .font(.caption.weight(isSelected ? .bold : .medium))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    Spacer()
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .padding(6)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

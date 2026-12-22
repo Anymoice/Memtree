@@ -38,7 +38,7 @@ extension AppModel {
     }
 }
 
-/// Shared "+" menu for creating a mind map, folder, importing XMind/OPML/AI structures, or Anki `.apkg`.
+/// Shared "+" menu for creating a mind map, folder, importing mind maps, or importing Anki decks.
 struct NewAndImportMenu: View {
     @Environment(AppModel.self) private var app
     let folderID: RowID?
@@ -60,17 +60,51 @@ struct NewAndImportMenu: View {
             Button {
                 app.transfer.beginMindMapImport(intoFolder: folderID)
             } label: {
-                Label("导入思维导图 / AI 结构识别…", systemImage: "sparkles.rectangle.stack")
+                Label("导入思维导图", systemImage: "sparkles.rectangle.stack")
             }
             Button {
                 app.transfer.beginImport(into: folderID)
             } label: {
-                Label("导入 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.down")
+                Label("导入 Anki 牌组", systemImage: "square.and.arrow.down")
             }
         } label: {
             Image(systemName: "plus.circle.fill")
                 .symbolRenderingMode(.hierarchical)
                 .font(.title3)
+        }
+    }
+}
+
+/// Reusable vivid multi-colour picker menu for customising a folder's colour on both macOS and iOS.
+struct FolderColorMenuContent: View {
+    @Environment(AppModel.self) private var app
+    let folder: Folder
+
+    var body: some View {
+        Button {
+            if let id = folder.id {
+                app.perform { try app.outline.setFolderColor(id, nil) }
+            }
+        } label: {
+            Label {
+                Text(folder.color == nil ? "✓ 默认天蓝" : "默认天蓝")
+            } icon: {
+                NodeColor.defaultFolderSwatchImage
+            }
+        }
+        Divider()
+        ForEach(NodeColor.allCases, id: \.self) { c in
+            Button {
+                if let id = folder.id {
+                    app.perform { try app.outline.setFolderColor(id, c) }
+                }
+            } label: {
+                Label {
+                    Text(folder.color == c ? "✓ \(c.title)" : c.title)
+                } icon: {
+                    c.swatchImage
+                }
+            }
         }
     }
 }
@@ -84,9 +118,15 @@ struct FolderContextMenuItems: View {
     var body: some View {
         Button("新建思维导图") { prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "") }
         Button("新建子文件夹") { prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "") }
-        Button("导入思维导图 / AI 结构到此文件夹…") { app.transfer.beginMindMapImport(intoFolder: folder.id) }
-        Button("导入 .apkg 到此文件夹…") { app.transfer.beginImport(into: folder.id) }
-        Button("导出为 .apkg…") {
+        Menu {
+            FolderColorMenuContent(folder: folder)
+        } label: {
+            Label("文件夹颜色", systemImage: "paintpalette")
+        }
+        Divider()
+        Button("导入思维导图") { app.transfer.beginMindMapImport(intoFolder: folder.id) }
+        Button("导入 Anki 牌组") { app.transfer.beginImport(into: folder.id) }
+        Button("导出为 Anki 牌组…") {
             app.transfer.beginExport(documentIDs: app.library.documents.filter { $0.folderID == folder.id }.compactMap(\.id))
         }
         Divider()
@@ -102,8 +142,8 @@ struct DocumentContextMenuItems: View {
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
-        Button("复习此导图卡片") { app.startReview(.daily(documentID: doc.id)) }
-        Button("导出为 .apkg…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
+        Button("复习此文档卡片") { app.startReview(.daily(documentID: doc.id)) }
+        Button("导出为 Anki 牌组…") { app.transfer.beginExport(documentIDs: [doc.id!]) }
         Menu("移动到") {
             Button("根目录") { app.perform { try app.outline.moveDocument(doc.id!, toFolder: nil) } }
             ForEach(app.library.folders) { f in
@@ -122,7 +162,7 @@ struct LibrarySidebarSection: View {
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
-        Section("我的文档") {
+        Section("全部文件") {
             FolderContents(parentID: nil, prompt: $prompt, deleteTarget: $deleteTarget)
         }
     }
@@ -183,11 +223,16 @@ private struct SplitSidebarFolderRow: View {
                     isExpanded.toggle()
                 }
             } label: {
-                Label(folder.name, systemImage: isExpanded ? "folder.fill" : "folder")
-                    .symbolRenderingMode(.hierarchical)
-                    .badge(folderDue(folder.id!))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 8) {
+                    Image(systemName: isExpanded ? "folder.fill" : "folder")
+                        .foregroundStyle(folder.displayColor)
+                    Text(folder.name)
+                        .foregroundStyle(.primary)
+                    Spacer()
+                }
+                .badge(folderDue(folder.id!))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -249,13 +294,13 @@ struct LibraryDialogs: ViewModifier {
                     deleteTarget = nil
                 }
             } message: {
-                Text("此操作无法撤销。复习历史会保留在学习统计中。")
+                Text("此操作无法撤销。复习历史与编辑字数会保留在学习统计中。")
             }
     }
 }
 
-/// Folder & document browser used as the root of the iPhone 思维导图 tab and macOS Mind Map overview.
-/// Uses homogeneous `MindMapRoute` links on iOS so subfolder drill-down and document back navigation are 100% reliable.
+/// Folder & document browser used as the root of the `文件` tab on iPhone and macOS.
+/// Clean Apple Files layout: redundant hero buttons removed, custom folder colour swatches included.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -302,40 +347,13 @@ struct LibraryView: View {
                 }
                 #endif
 
-                // Quick creation & AI import banner (works both at root and inside subfolders)
-                Section {
-                    HStack(spacing: 10) {
-                        Button {
-                            app.createDocument(in: folderID)
-                        } label: {
-                            Label("新建导图", systemImage: "plus.circle.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            app.transfer.beginMindMapImport(intoFolder: folderID)
-                        } label: {
-                            Label("导入 / AI 建图", systemImage: "sparkles")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                }
-
                 let folders = app.folders(in: folderID)
                 let docs = app.documents(in: folderID)
                 if !folders.isEmpty {
                     Section("文件夹") {
                         ForEach(folders) { folder in
                             folderRow(folder)
-                                .swipeActions {
+                                .swipeActions(edge: .trailing) {
                                     Button("删除", role: .destructive) { deleteTarget = .folder(folder) }
                                     Button("重命名") { prompt = NamePrompt(kind: .renameFolder(folder.id!), text: folder.name) }
                                 }
@@ -345,12 +363,12 @@ struct LibraryView: View {
                         }
                     }
                 }
-                Section(folders.isEmpty ? "全部思维导图" : "思维导图") {
+                Section(folders.isEmpty ? "全部文件" : "导图与牌组") {
                     if docs.isEmpty && folders.isEmpty {
                         ContentUnavailableView {
-                            Label("暂无思维导图", systemImage: "point.3.connected.trianglepath.dotted")
+                            Label("暂无文件", systemImage: "folder")
                         } description: {
-                            Text("可新建空白导图，或导入 XMind / OPML / Markdown 及粘贴 AI 内容生成导图。")
+                            Text("轻点右上角「+」即可新建思维导图、导入思维导图或导入 Anki 牌组。")
                         }
                     }
                     ForEach(docs) { doc in
@@ -369,12 +387,12 @@ struct LibraryView: View {
         #if os(iOS)
         .listStyle(.insetGrouped)
         .toolbar(.visible, for: .navigationBar)
-        .toolbar(.visible, for: .tabBar)
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
         #else
         .listStyle(.inset)
         #endif
-        .navigationTitle(folderTitle ?? "思维导图")
-        .searchable(text: $query, prompt: "搜索节点内容或 #标签")
+        .navigationTitle(folderTitle ?? "文件")
+        .searchable(text: $query, prompt: "搜索文件节点或 #标签")
         .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -386,29 +404,67 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func folderRow(_ folder: Folder) -> some View {
-        #if os(iOS)
-        NavigationLink(value: MindMapRoute.folder(id: folder.id!, title: folder.name)) {
-            Label(folder.name, systemImage: "folder.fill")
-                .symbolRenderingMode(.hierarchical)
+        let docCount = app.documents(in: folder.id).count + app.folders(in: folder.id).count
+        let label = HStack(spacing: 12) {
+            Image(systemName: "folder.fill")
+                .font(.title3)
+                .foregroundStyle(folder.displayColor)
+                .frame(width: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text("\(docCount) 项")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
         }
-        #else
-        NavigationLink {
-            LibraryView(folderID: folder.id, folderTitle: folder.name)
-        } label: {
-            Label(folder.name, systemImage: "folder.fill")
-                .symbolRenderingMode(.hierarchical)
+        .padding(.vertical, 2)
+
+        HStack(spacing: 6) {
+            #if os(iOS)
+            NavigationLink(value: MindMapRoute.folder(id: folder.id!, title: folder.name)) {
+                label
+            }
+            #else
+            NavigationLink {
+                LibraryView(folderID: folder.id, folderTitle: folder.name)
+            } label: {
+                label
+            }
+            #endif
+
+            // Inline 1-tap folder colour swatch button on both iOS and macOS
+            Menu {
+                FolderColorMenuContent(folder: folder)
+            } label: {
+                Circle()
+                    .fill(folder.displayColor)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+                    .padding(6)
+                    .contentShape(Circle())
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .help("自定义文件夹颜色")
         }
-        #endif
     }
 
     @ViewBuilder
     private func documentRow(_ doc: Document) -> some View {
         let c = app.library.counts[doc.id!] ?? DeckCounts()
         let rowContent = HStack(spacing: 12) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 28)
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(doc.mapTheme.palette.rootFill.opacity(0.14))
+                    .frame(width: 32, height: 32)
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(doc.mapTheme.palette.rootFill)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(doc.title)
                     .font(.body.weight(.medium))

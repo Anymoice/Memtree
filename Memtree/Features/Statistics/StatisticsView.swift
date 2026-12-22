@@ -2,25 +2,80 @@ import Charts
 import MindAnkiCore
 import SwiftUI
 
-/// 学习统计: overview numbers, daily reviews & retention, 30-day forecast, card states.
+/// 学习统计: overview numbers (including paste-filtered edited characters),
+/// daily reviews & retention, daily edited character chart, 30-day forecast, and card states.
 struct StatisticsView: View {
     @Environment(AppModel.self) private var app
     @State private var range = 30
     @State private var documentID: RowID?
     @State private var overview = CollectionStats()
     @State private var daily: [DailyReviewStat] = []
+    @State private var dailyWriting: [DailyWritingStat] = []
     @State private var forecast: [ForecastStat] = []
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 155), spacing: 12)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 LazyVGrid(columns: columns, spacing: 12) {
-                    StatTile(title: "今日复习", value: "\(overview.todayReviews)", detail: overview.todayReviews > 0 ? "正确率 \(overview.todayRetention.formatted(.percent.precision(.fractionLength(0))))" : "还没开始", systemImage: "checkmark.circle", tint: .green)
-                    StatTile(title: "连续学习", value: "\(overview.streakDays) 天", detail: "累计 \(overview.totalReviews) 次复习", systemImage: "flame", tint: .orange)
-                    StatTile(title: "卡片总数", value: "\(overview.totalCards)", detail: "熟悉 \(overview.familiarCards) · 收藏 \(overview.starredCards) · 旗标 \(overview.flaggedCards)", systemImage: "rectangle.stack", tint: .blue)
-                    StatTile(title: "平均记忆保持", value: overview.averageRetrievability.formatted(.percent.precision(.fractionLength(0))), detail: "FSRS 预测当前可回忆概率", systemImage: "brain.head.profile", tint: .purple)
+                    StatTile(
+                        title: "今日复习",
+                        value: "\(overview.todayReviews)",
+                        detail: overview.todayReviews > 0 ? "正确率 \(overview.todayRetention.formatted(.percent.precision(.fractionLength(0))))" : "还没开始",
+                        systemImage: "checkmark.circle",
+                        tint: .green
+                    )
+                    StatTile(
+                        title: "编辑文字",
+                        value: "\(overview.todayTypedChars.formatted()) 字",
+                        detail: "累计 \(overview.totalTypedChars.formatted()) 字（不含大段粘贴）",
+                        systemImage: "character.cursor.ibeam",
+                        tint: .indigo
+                    )
+                    StatTile(
+                        title: "连续学习",
+                        value: "\(overview.streakDays) 天",
+                        detail: "累计 \(overview.totalReviews) 次复习",
+                        systemImage: "flame",
+                        tint: .orange
+                    )
+                    StatTile(
+                        title: "卡片总数",
+                        value: "\(overview.totalCards)",
+                        detail: "熟悉 \(overview.familiarCards) · 收藏 \(overview.starredCards) · 旗标 \(overview.flaggedCards)",
+                        systemImage: "rectangle.stack",
+                        tint: .blue
+                    )
+                    StatTile(
+                        title: "平均记忆保持",
+                        value: overview.averageRetrievability.formatted(.percent.precision(.fractionLength(0))),
+                        detail: "FSRS 预测当前可回忆概率",
+                        systemImage: "brain.head.profile",
+                        tint: .purple
+                    )
+                }
+
+                ChartCard(
+                    title: "每日编辑文字",
+                    subtitle: "最近 \(range) 天 · 合计 \(dailyWriting.reduce(0) { $0 + $1.typedChars }.formatted()) 字（已排除粘贴）"
+                ) {
+                    Chart(dailyWriting) { stat in
+                        BarMark(
+                            x: .value("日期", stat.day, unit: .day),
+                            y: .value("编辑字数", stat.typedChars)
+                        )
+                        .foregroundStyle(Color.indigo.gradient)
+                        .cornerRadius(4)
+                    }
+                    .frame(height: 165)
+                    .overlay {
+                        if dailyWriting.allSatisfy({ $0.typedChars == 0 }) {
+                            Text("暂无手打编辑字数记录（大段粘贴与导入不计入）")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 ChartCard(title: "每日复习", subtitle: "最近 \(range) 天") {
@@ -86,6 +141,9 @@ struct StatisticsView: View {
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
         }
+        #if os(iOS)
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+        #endif
         .background(Theme.groupedBackground)
         .navigationTitle("学习统计")
         .toolbar {
@@ -96,8 +154,8 @@ struct StatisticsView: View {
                         Text("30 天").tag(30)
                         Text("90 天").tag(90)
                     }
-                    Picker("文档", selection: $documentID) {
-                        Text("全部文档").tag(RowID?.none)
+                    Picker("文件", selection: $documentID) {
+                        Text("全部文件").tag(RowID?.none)
                         ForEach(app.library.documents) { doc in Text(doc.title).tag(RowID?.some(doc.id!)) }
                     }
                 } label: { Label("范围", systemImage: "calendar") }
@@ -132,8 +190,9 @@ struct StatisticsView: View {
     private func load() {
         guard app.database != nil else { return }
         do {
-            overview = try app.statistics.overview(scheduler: app.scheduler)
+            overview = try app.statistics.overview(documentID: documentID, scheduler: app.scheduler)
             daily = try app.statistics.daily(days: range, documentID: documentID)
+            dailyWriting = try app.statistics.dailyWriting(days: range, documentID: documentID)
             forecast = try app.statistics.forecast(days: 30)
         } catch {
             app.show(error)
@@ -151,10 +210,10 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: systemImage)
-                .font(.subheadline)
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(tint)
             Text(value)
-                .font(.title.weight(.semibold))
+                .font(.title2.weight(.bold))
                 .monospacedDigit()
             Text(detail)
                 .font(.caption)
@@ -163,7 +222,11 @@ private struct StatTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+        )
     }
 }
 
@@ -182,6 +245,10 @@ private struct ChartCard<Content: View>: View {
             content
         }
         .padding(16)
-        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+        )
     }
 }

@@ -181,9 +181,9 @@ public enum MapEdgeStyle: String, Codable, Sendable, CaseIterable, Hashable {
     case tapered
 }
 
-/// Built-in colour themes for the mind map.
+/// Built-in colour themes for the mind map (fresh light & coordinated dark palettes).
 public enum MapTheme: String, Codable, Sendable, CaseIterable, Hashable {
-    case mist, meadow, ink, amber, dusk, sakura
+    case ocean, mint, mist, meadow, lemon, lavender, sakura, amber, ink, dusk
 }
 
 /// Cross-branch curved arrow reference between any two nodes (XMind Relationship).
@@ -233,5 +233,64 @@ public struct MindMapGroup: Codable, Sendable, Hashable, Identifiable {
         self.includeSubtrees = includeSubtrees
         self.title = title
         self.color = color
+    }
+}
+
+// MARK: - Paste-Filtered Typing Character Counter
+
+/// Estimates genuinely typed characters between two snapshots of a text field,
+/// distinguishing human typing (including CJK IME commits) from large pasted blocks.
+public enum EditCharacterCounter {
+    /// Maximum instantaneous non-whitespace character delta counted when no IME composition was active.
+    public static let maxSingleTypingBurst = 10
+    /// Maximum single IME phrase commit counted as genuine typing.
+    public static let maxSingleIMECommit = 18
+
+    /// Returns the number of newly typed non-whitespace characters from `old` to `new`,
+    /// or `0` for deletions, formatting, explicit pastes, or large pasted text blocks.
+    public static func typedDelta(
+        from old: String,
+        to new: String,
+        isExplicitPaste: Bool = false,
+        hadMarkedIME: Bool = false
+    ) -> Int {
+        guard !isExplicitPaste, old != new else { return 0 }
+        let a = Array(old)
+        let b = Array(new)
+
+        var prefix = 0
+        let minCount = min(a.count, b.count)
+        while prefix < minCount && a[prefix] == b[prefix] {
+            prefix += 1
+        }
+
+        var suffix = 0
+        let maxSuffix = min(a.count - prefix, b.count - prefix)
+        while suffix < maxSuffix && a[a.count - 1 - suffix] == b[b.count - 1 - suffix] {
+            suffix += 1
+        }
+
+        let inserted = b[prefix..<(b.count - suffix)]
+        let removedCount = a.count - prefix - suffix
+        guard !inserted.isEmpty else { return 0 }
+
+        let meaningful = inserted.filter { !$0.isWhitespace && !$0.isNewline }.count
+        guard meaningful > 0 else { return 0 }
+
+        // Multi-line atomic insertions with text are pasted blocks.
+        if inserted.contains(where: \.isNewline) && meaningful > 2 {
+            return 0
+        }
+
+        // Replacing a large selection at once without IME is a paste-over.
+        if removedCount > 16 && meaningful > 6 && !hadMarkedIME {
+            return 0
+        }
+
+        let cap = hadMarkedIME ? maxSingleIMECommit : maxSingleTypingBurst
+        if meaningful > cap {
+            return 0
+        }
+        return meaningful
     }
 }

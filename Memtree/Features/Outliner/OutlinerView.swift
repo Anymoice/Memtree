@@ -52,7 +52,7 @@ struct OutlinerView: View {
                     nodeID: hoisted, text: node.content, isTitle: true, placeholder: "未命名",
                     focusRequest: store.focusRequest,
                     callbacks: OutlineEditorCallbacks(
-                        onChange: { store.setContent(hoisted, $0) },
+                        onChange: { text, isPaste, hadIME in store.setContent(hoisted, text, isPaste: isPaste, hadIME: hadIME) },
                         onReturn: { _, _ in
                             if let first = store.tree.children(of: hoisted).first { store.focus(first, caret: .start) }
                             else { store.insertChild(of: hoisted) }
@@ -65,7 +65,7 @@ struct OutlinerView: View {
                     nodeID: -1, text: store.title, isTitle: true, placeholder: "文档标题",
                     focusRequest: store.focusRequest,
                     callbacks: OutlineEditorCallbacks(
-                        onChange: { store.rename($0) },
+                        onChange: { text, isPaste, hadIME in store.rename(text, isPaste: isPaste, hadIME: hadIME) },
                         onReturn: { _, _ in
                             if let first = store.tree.roots.first { store.focus(first, caret: .start) }
                             else { store.appendTopLevel() }
@@ -297,7 +297,7 @@ struct OutlineRowView: View {
     private var contentCallbacks: OutlineEditorCallbacks {
         let store = store, id = id
         return OutlineEditorCallbacks(
-            onChange: { store.setContent(id, $0) },
+            onChange: { text, isPaste, hadIME in store.setContent(id, text, isPaste: isPaste, hadIME: hadIME) },
             onReturn: { head, tail in store.split(id, head: head, tail: tail) },
             onToggleNote: { store.toggleNote(id) },
             onIndent: { store.indent(id, caret: $0) },
@@ -324,7 +324,7 @@ struct OutlineRowView: View {
     private var noteCallbacks: OutlineEditorCallbacks {
         let store = store, id = id
         return OutlineEditorCallbacks(
-            onChange: { store.setNote(id, $0) },
+            onChange: { text, isPaste, hadIME in store.setNote(id, text, isPaste: isPaste, hadIME: hadIME) },
             onToggleNote: { store.toggleNote(id) },
             onBackspaceAtStart: { isEmpty in
                 if isEmpty {

@@ -11,13 +11,23 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     public var sortOrder: Double
     public var createdAt: Date
+    /// Optional user-selected folder tint colour (schema v6; `nil` = default system blue).
+    public var color: NodeColor?
 
-    public init(id: RowID? = nil, parentID: RowID? = nil, name: String, sortOrder: Double = 0, createdAt: Date = .now) {
+    public init(
+        id: RowID? = nil,
+        parentID: RowID? = nil,
+        name: String,
+        sortOrder: Double = 0,
+        createdAt: Date = .now,
+        color: NodeColor? = nil
+    ) {
         self.id = id
         self.parentID = parentID
         self.name = name
         self.sortOrder = sortOrder
         self.createdAt = createdAt
+        self.color = color
     }
 }
 

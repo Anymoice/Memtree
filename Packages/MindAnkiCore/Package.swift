@@ -73,6 +73,7 @@ let package = Package(
                 .copy("Resources/SchemaV3.sql"),
                 .copy("Resources/SchemaV4.sql"),
                 .copy("Resources/SchemaV5.sql"),
+                .copy("Resources/SchemaV6.sql"),
             ],
             swiftSettings: commonSettings
         ),

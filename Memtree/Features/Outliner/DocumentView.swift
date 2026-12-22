@@ -1,8 +1,8 @@
 import MindAnkiCore
 import SwiftUI
 
-/// Open mind-map / outline document workspace with iOS Liquid Glass floating
-/// top-left & top-right controls and a reliable, full-hit-target view-mode switcher.
+/// Open mind-map / outline document workspace with adaptive high-contrast Liquid Glass
+/// floating controls, visual colour-theme inspector popover, and instant view-mode switching.
 struct DocumentView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -13,6 +13,7 @@ struct DocumentView: View {
 
     @State private var isRenaming = false
     @State private var renameText = ""
+    @State private var showAppearancePopover = false
     @Namespace private var tabAnimation
 
     #if os(iOS)
@@ -31,13 +32,18 @@ struct DocumentView: View {
         (store.viewMode == .split && !allowsSplit) ? .mindMap : store.viewMode
     }
 
+    /// Ensures floating glass controls maintain sharp contrast over both light and dark mind-map canvases.
+    private var glassOverDarkCanvas: Bool? {
+        effectiveMode == .mindMap ? store.mapTheme.palette.isDark : nil
+    }
+
     var body: some View {
         Group {
             if store.document == nil && store.isLoaded {
                 VStack(spacing: 16) {
-                    ContentUnavailableView("此文档已被删除", systemImage: "doc.questionmark")
+                    ContentUnavailableView("此文件已被删除", systemImage: "doc.questionmark")
                     if showsBackButton {
-                        Button("返回文档列表") { performBack() }
+                        Button("返回文件列表") { performBack() }
                             .buttonStyle(.borderedProminent)
                     }
                 }
@@ -56,7 +62,7 @@ struct DocumentView: View {
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         #endif
-        .alert("重命名导图", isPresented: $isRenaming) {
+        .alert("重命名文档", isPresented: $isRenaming) {
             TextField("名称", text: $renameText)
             Button("取消", role: .cancel) {}
             Button("存储") { store.rename(renameText) }
@@ -70,6 +76,7 @@ struct DocumentView: View {
     }
 
     private func performBack() {
+        Haptics.softTap(enabled: app.preferences.enableHaptics)
         if let onBack {
             onBack()
         } else {
@@ -97,7 +104,7 @@ struct DocumentView: View {
         }
     }
 
-    // MARK: - Liquid Glass Floating Top Controls (non-overlapping hit targets)
+    // MARK: - High-Contrast Adaptive Liquid Glass Floating Top Controls
 
     private var floatingTopBar: some View {
         HStack(alignment: .center, spacing: 6) {
@@ -124,8 +131,8 @@ struct DocumentView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .appleGlassBar(cornerRadius: 18)
-                .help("返回导图列表")
+                .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas)
+                .help("返回文件")
             } else if let onToggleSidebar {
                 #if os(iOS)
                 Button(action: onToggleSidebar) {
@@ -135,8 +142,8 @@ struct DocumentView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .appleGlassBar(cornerRadius: 18)
-                .help("切换文档侧边栏")
+                .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas)
+                .help("切换文件侧边栏")
                 #endif
             }
 
@@ -154,7 +161,7 @@ struct DocumentView: View {
                         targetParentNode: store.focusedNodeID ?? store.hoisted
                     )
                 } label: {
-                    Label("导入导图 / AI 结构到此处…", systemImage: "sparkles.rectangle.stack")
+                    Label("导入思维导图", systemImage: "sparkles.rectangle.stack")
                 }
 
                 if store.hoisted != nil {
@@ -198,7 +205,7 @@ struct DocumentView: View {
                 Button {
                     store.exportApkg()
                 } label: {
-                    Label("导出 Anki 牌组 (.apkg)…", systemImage: "square.and.arrow.up")
+                    Label("导出 Anki 牌组…", systemImage: "square.and.arrow.up")
                 }
             } label: {
                 HStack(spacing: 4) {
@@ -216,18 +223,19 @@ struct DocumentView: View {
             }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
-            .appleGlassBar(cornerRadius: 18)
+            .appleGlassBar(cornerRadius: 18, overDarkCanvas: glassOverDarkCanvas)
         }
     }
 
-    /// Apple Liquid Glass segmented view switcher (`导图` / `大纲` / `分屏`).
-    /// Full capsule hit-shapes guarantee 100% reliable touch switching on iOS & iPadOS.
+    /// Liquid Glass segmented view switcher (`导图` / `大纲` / `分屏`).
     private var appleFloatingViewTab: some View {
         let modes = DocumentViewMode.allCases.filter { $0 != .split || allowsSplit }
+        let isDark = glassOverDarkCanvas ?? false
         return HStack(spacing: 2) {
             ForEach(modes) { mode in
                 let active = effectiveMode == mode
                 Button {
+                    Haptics.softTap(enabled: app.preferences.enableHaptics)
                     withAnimation(.spring(duration: 0.24)) {
                         store.viewMode = mode
                     }
@@ -241,12 +249,14 @@ struct DocumentView: View {
                     }
                     .padding(.horizontal, allowsSplit ? 11 : 9)
                     .frame(minHeight: 30)
-                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .foregroundStyle(active ? Color.accentColor : Color.primary.opacity(0.75))
                     .background {
                         if active {
                             Capsule()
-                                .fill(Theme.windowBackground.opacity(0.92))
-                                .shadow(color: .black.opacity(0.10), radius: 4, y: 1)
+                                .fill(isDark ? Color.white.opacity(0.16) : Color.accentColor.opacity(0.14))
+                                .overlay(
+                                    Capsule().strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.8)
+                                )
                                 .matchedGeometryEffect(id: "activeViewModePill", in: tabAnimation)
                         }
                     }
@@ -257,27 +267,38 @@ struct DocumentView: View {
         }
         .fixedSize()
         .padding(3)
-        .appleGlassBar(cornerRadius: 19)
+        .appleGlassBar(cornerRadius: 19, overDarkCanvas: glassOverDarkCanvas)
     }
 
-    /// Top-right Liquid Glass capsule: Appearance, Heatmap, Review, and Zoom/Fit.
+    /// Top-right Liquid Glass capsule: Visual Palette Popover, Heatmap, Review, and Zoom/Fit.
     private var topRightCapsule: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 2) {
             if effectiveMode != .outline {
-                Menu {
-                    MapAppearanceMenu(store: store)
-                    Divider()
-                    Section("展开层级") {
-                        ExpandLevelMenu(store: store)
-                    }
+                // Visual colour swatch button opening MapAppearancePopover on both iOS and macOS
+                Button {
+                    showAppearancePopover.toggle()
                 } label: {
-                    topIconButton("paintpalette")
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(store.mapTheme.palette.rootFill)
+                            .frame(width: 11, height: 11)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
+                        Image(systemName: "paintpalette")
+                            .symbolRenderingMode(.hierarchical)
+                            .font(.system(size: 14.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 34)
+                    .contentShape(Rectangle())
                 }
-                .menuIndicator(.hidden)
-                .help("结构、配色主题与连线样式")
+                .popover(isPresented: $showAppearancePopover) {
+                    MapAppearancePopover(store: store)
+                }
+                .help("配色主题色卡、导图结构与连线样式")
             }
 
             Button {
+                Haptics.softTap(enabled: app.preferences.enableHaptics)
                 withAnimation(.easeInOut(duration: 0.2)) {
                     store.heatmap.toggle()
                 }
@@ -335,9 +356,9 @@ struct DocumentView: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 5)
         .frame(height: 36)
-        .appleGlassBar(cornerRadius: 20)
+        .appleGlassBar(cornerRadius: 19, overDarkCanvas: glassOverDarkCanvas)
     }
 
     private func topIconButton(_ symbol: String, tint: Color = .primary) -> some View {
@@ -345,7 +366,7 @@ struct DocumentView: View {
             .symbolRenderingMode(.hierarchical)
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(tint)
-            .frame(width: allowsSplit ? 32 : 29, height: 34)
+            .frame(width: allowsSplit ? 31 : 28, height: 34)
             .contentShape(Rectangle())
     }
 }

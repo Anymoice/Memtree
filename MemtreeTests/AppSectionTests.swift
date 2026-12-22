@@ -5,10 +5,10 @@ import Testing
 
 @Suite("App shell")
 struct AppSectionTests {
-    @Test("Four tabs appear in the exact required order with distinct SF Symbols")
+    @Test("Four tabs appear in the exact required order with 文件 leading")
     func tabOrderAndSymbols() {
         #expect(AppSection.allCases == [.mindMap, .cards, .statistics, .settings])
-        #expect(AppSection.allCases.map(\.labelText) == ["思维导图", "卡片", "学习统计", "设置"])
+        #expect(AppSection.allCases.map(\.labelText) == ["文件", "卡片", "学习统计", "设置"])
         let symbols = AppSection.allCases.map(\.systemImage)
         #expect(Set(symbols).count == symbols.count)
     }
@@ -26,69 +26,73 @@ struct AppSectionTests {
     }
 
     @Test @MainActor
-    func previewModelResolvesCreatedSubfolderDocumentImmediately() throws {
+    func previewModelResolvesCreatedSubfolderDocumentAndCustomFolderColors() throws {
         let model = AppModel.preview()
         #expect(model.database != nil)
         #expect(model.transfer.app === model)
         #expect(model.tab == .mindMap)
         #expect(model.selectedDocumentID != nil)
 
-        // Synchronously create a nested folder and a document inside it, then verify
-        // `model.folder(_:)` and `model.document(_:)` resolve immediately before async observation ticks.
-        let folder = try model.outline.createFolder(name: "测试子文件夹", parentID: nil)
+        let folder = try model.outline.createFolder(name: "测试子文件夹", parentID: nil, color: .teal)
         let doc = model.createDocument(in: folder.id, title: "子目录导图")
         #expect(doc != nil)
         #expect(model.selectedDocumentID == doc?.id)
         #expect(model.folder(folder.id!)?.name == "测试子文件夹")
+        #expect(model.folder(folder.id!)?.color == .teal)
         #expect(model.document(doc!.id!)?.folderID == folder.id)
     }
 
     @Test @MainActor
-    func flagSwatchesAndCustomFlagNamesWork() {
+    func pasteFilteredTypingCounterUpdatesStatistics() throws {
+        let model = AppModel.preview()
+        let doc = try #require(model.createDocument(title: "字数统计测试"))
+        let docID = doc.id!
+        // Normal typing + Chinese IME commit should count
+        model.recordTypedDelta(from: "", to: "思维导图", documentID: docID, hadMarkedIME: true)
+        model.recordTypedDelta(from: "思维导图", to: "思维导图A", documentID: docID)
+        // Explicit paste & large un-composed paste burst must be excluded
+        model.recordTypedDelta(from: "思维导图A", to: "思维导图A粘贴文本", documentID: docID, isExplicitPaste: true)
+        model.recordTypedDelta(from: "", to: "这是一整段从剪贴板直接粘贴进来的长文本内容，绝不能算作编辑文字", documentID: docID, hadMarkedIME: false)
+
+        let stats = try model.statistics.overview(documentID: docID)
+        #expect(stats.todayTypedChars == 5)
+        #expect(stats.totalTypedChars == 5)
+    }
+
+    @Test @MainActor
+    func themeSwatchesFlagSwatchesAndInlineNoteMeasurerWork() throws {
         let suiteName = "test.prefs.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let prefs = AppPreferences(defaults: defaults)
+        #expect(prefs.defaultMapTheme == .ocean)
         #expect(prefs.flagName(.red) == "重点")
         prefs.setFlagName("必考考点", for: .red)
         #expect(prefs.flagName(.red) == "必考考点")
         prefs.resetFlagNames()
         #expect(prefs.flagName(.red) == "重点")
 
-        // Verify all 7 colored flags have distinct titles & render non-template swatches cleanly.
-        let colors = CardFlag.palette.map(\.colorName)
-        #expect(Set(colors).count == 7)
+        #expect(MapTheme.allCases.count == 10)
+        for theme in MapTheme.allCases {
+            _ = theme.swatchImage
+        }
         for flag in CardFlag.palette {
             _ = flag.swatchImage
         }
-    }
+        for nodeColor in NodeColor.allCases {
+            _ = nodeColor.swatchImage
+        }
 
-    @Test @MainActor
-    func documentStoreSupportsV5AnnotationsAndMeasurerIncludesNotes() throws {
         let model = AppModel.preview()
-        let doc = try #require(model.createDocument(title: "V5 导图测试"))
+        let doc = try #require(model.createDocument(title: "V6 导图测试"))
         let docID = doc.id!
-        let n1 = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "节点 A", note: "这是节点备注")
-        let n2 = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "节点 B")
-        let store = model.store(for: docID)
+        let n1 = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "节点 A")
 
-        store.setCustomWidth(320, ids: [n1.id!])
-        store.toggleMarker(.p1, ids: [n1.id!])
-        store.upsertRelation(MindMapRelation(fromNodeID: n1.id!, toNodeID: n2.id!, label: "引用", color: .orange))
-        store.upsertGroup(MindMapGroup(nodeIDs: [n1.id!, n2.id!], includeSubtrees: true, title: "核心组", color: .blue))
-
-        let reloadedDoc = try #require(model.document(docID))
-        #expect(reloadedDoc.mapRelations.count == 1)
-        #expect(reloadedDoc.mapGroups.count == 1)
-
-        // Verify MindMapMeasurer grows taller when a note is attached and honours customWidth.
-        let plainStyle = MapNodeStyle(depth: 1, node: n2, structure: .balanced)
-        let noteAndWidthNode = try #require(try model.database?.reader.read { try OutlineRepository.nodes($0, documentID: docID).first { $0.id == n1.id } })
-        let richStyle = MapNodeStyle(depth: 1, node: noteAndWidthNode, structure: .balanced)
-        let plainSize = MindMapMeasurer.shared.size("节点 A", style: plainStyle)
-        let richSize = MindMapMeasurer.shared.size("节点 A", style: richStyle)
-        #expect(richSize.width == 320)
-        #expect(richSize.height > plainSize.height)
+        let collapsedNoteStyle = MapNodeStyle(depth: 1, node: n1, structure: .balanced, isEditingNote: false)
+        let editingNoteStyle = MapNodeStyle(depth: 1, node: n1, structure: .balanced, isEditingNote: true)
+        let baseSize = MindMapMeasurer.shared.size("节点 A", style: collapsedNoteStyle)
+        let inlineEditSize = MindMapMeasurer.shared.size("节点 A", style: editingNoteStyle)
+        #expect(inlineEditSize.height > baseSize.height)
     }
 }
 
@@ -114,16 +118,16 @@ struct UpdaterTests {
 
     @Test func decodesGitHubRelease() throws {
         let json = """
-        {"tag_name":"v0.4.0","name":"Memtree 0.4.0","body":"- 新功能","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.4.0",
-         "published_at":"2026-12-21T10:00:00Z","draft":false,"prerelease":false,
+        {"tag_name":"v0.5.0","name":"Memtree 0.5.0","body":"- 新功能","html_url":"https://github.com/Anymoice/Memtree/releases/tag/v0.5.0",
+         "published_at":"2026-12-22T01:00:00Z","draft":false,"prerelease":false,
          "assets":[
-          {"name":"Memtree-0.4.0-macOS.zip","browser_download_url":"https://example.com/m.zip"},
-          {"name":"Memtree-0.4.0-macOS.dmg","browser_download_url":"https://example.com/m.dmg"},
-          {"name":"Memtree-0.4.0-iOS.ipa","browser_download_url":"https://example.com/i.ipa"}]}
+          {"name":"Memtree-0.5.0-macOS.zip","browser_download_url":"https://example.com/m.zip"},
+          {"name":"Memtree-0.5.0-macOS.dmg","browser_download_url":"https://example.com/m.dmg"},
+          {"name":"Memtree-0.5.0-iOS.ipa","browser_download_url":"https://example.com/i.ipa"}]}
         """
         let release = try ReleaseInfo.decode(Data(json.utf8))
-        #expect(release.version == AppVersion("0.4.0")!)
-        #expect(release.title == "Memtree 0.4.0")
+        #expect(release.version == AppVersion("0.5.0")!)
+        #expect(release.title == "Memtree 0.5.0")
         #expect(release.macArchiveURL?.absoluteString == "https://example.com/m.zip")
         #expect(release.macDiskImageURL?.absoluteString == "https://example.com/m.dmg")
         #expect(release.iosPackageURL?.absoluteString == "https://example.com/i.ipa")

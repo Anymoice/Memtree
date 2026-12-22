@@ -151,17 +151,33 @@ final class DocumentStore {
 
     private var repo: OutlineRepository { app.outline }
 
-    func setContent(_ id: RowID, _ text: String) {
-        guard tree[id]?.content != text else { return }
+    func setContent(_ id: RowID, _ text: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
+        let old = tree[id]?.content ?? ""
+        guard old != text else { return }
+        if let precountedTypedChars {
+            app.recordTypedCount(precountedTypedChars, documentID: documentID)
+        } else {
+            app.recordTypedDelta(from: old, to: text, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
+        }
         app.perform { try repo.updateNode(id, content: text) }
     }
 
-    func setNote(_ id: RowID, _ text: String) {
-        guard (tree[id]?.note ?? "") != text else { return }
+    func setNote(_ id: RowID, _ text: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
+        let old = tree[id]?.note ?? ""
+        guard old != text else { return }
+        if let precountedTypedChars {
+            app.recordTypedCount(precountedTypedChars, documentID: documentID)
+        } else {
+            app.recordTypedDelta(from: old, to: text, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
+        }
         app.perform { try repo.updateNode(id, note: .some(text.isEmpty ? nil : text)) }
     }
 
-    func rename(_ title: String) {
+    func rename(_ title: String, isPaste: Bool = false, hadIME: Bool = false) {
+        let old = self.title
+        if old != title {
+            app.recordTypedDelta(from: old, to: title, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
+        }
         app.perform { try repo.renameDocument(documentID, to: title) }
     }
 

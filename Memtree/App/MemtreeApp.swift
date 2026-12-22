@@ -13,6 +13,7 @@ struct MemtreeApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(model.preferences.appearance.colorScheme)
+                .modifier(MacDockIconSynchronizer(appearanceMode: model.preferences.appearance))
                 .task { model.bootstrap() }
                 .onOpenURL { url in open(url) }
                 #if os(macOS)
@@ -46,6 +47,42 @@ struct MemtreeApp: App {
     }
 }
 
+/// Automatically switches the macOS Dock & Cmd-Tab icon between `DockIconLight` and `DockIconDark`
+/// whenever system Dark/Light mode or the in-app appearance preference changes.
+/// (On iOS/iPadOS, SpringBoard switches `AppIcon` Light/Dark/Tinted variants automatically via Asset Catalog.)
+private struct MacDockIconSynchronizer: ViewModifier {
+    let appearanceMode: AppAppearanceMode
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            #if os(macOS)
+            .onChange(of: colorScheme, initial: true) { _, scheme in
+                applyMacDockIcon(for: scheme)
+            }
+            .onChange(of: appearanceMode) { _, _ in
+                applyMacDockIcon(for: colorScheme)
+            }
+            #endif
+    }
+
+    #if os(macOS)
+    @MainActor
+    private func applyMacDockIcon(for scheme: ColorScheme) {
+        let isDark: Bool
+        switch appearanceMode {
+        case .light: isDark = false
+        case .dark: isDark = true
+        case .system: isDark = (scheme == .dark)
+        }
+        let assetName = isDark ? "DockIconDark" : "DockIconLight"
+        if let img = NSImage(named: assetName) {
+            NSApplication.shared.applicationIconImage = img
+        }
+    }
+    #endif
+}
+
 /// Menu bar commands (macOS) and hardware-keyboard shortcuts (iPad).
 struct MemtreeCommands: Commands {
     let model: AppModel
@@ -54,13 +91,13 @@ struct MemtreeCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("新建思维导图") { model.createDocument() }
                 .keyboardShortcut("n")
-            Button("导入思维导图 / AI 结构识别…") {
+            Button("导入思维导图") {
                 model.transfer.beginMindMapImport(targetDocument: model.selectedDocumentID)
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
-            Button("导入 Anki 牌组 (.apkg)…") { model.transfer.beginImport(into: nil) }
+            Button("导入 Anki 牌组") { model.transfer.beginImport(into: nil) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
-            Button("导出当前文档为 .apkg…") {
+            Button("导出当前文档为 Anki 牌组…") {
                 if let id = model.selectedDocumentID { model.transfer.beginExport(documentIDs: [id]) }
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
@@ -75,7 +112,7 @@ struct MemtreeCommands: Commands {
         CommandMenu("卡片") {
             Button("开始今日复习") { model.startReview(.daily(documentID: nil)) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-            Button("复习当前导图") {
+            Button("复习当前文档") {
                 if let id = model.selectedDocumentID { model.startReview(.daily(documentID: id)) }
             }
             .keyboardShortcut("r", modifiers: [.command, .option])

@@ -9,6 +9,9 @@ struct ReviewSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editContent = ""
     @State private var editNote = ""
+    @State private var prevEditContent = ""
+    @State private var prevEditNote = ""
+    @State private var editTypedChars = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -292,9 +295,9 @@ struct ReviewSessionView: View {
                             root: session.contextRoot,
                             rootTitle: session.contextRoot.flatMap { tree[$0].map { ClozeRenderer.plainText($0.content) } } ?? session.documentTitle,
                             selected: card.nodeID,
-                            highlight: session.lineage
+                            highlight: session.lineage,
+                            zoomScale: 0.82
                         )
-                        .scaleEffect(0.8, anchor: .topLeading)
                     }
                     .onAppear { proxy.scrollTo("n\(card.nodeID)", anchor: .center) }
                 }
@@ -352,6 +355,9 @@ struct ReviewSessionView: View {
         guard let node = session.currentNode else { return }
         editContent = node.content
         editNote = node.note ?? ""
+        prevEditContent = editContent
+        prevEditNote = editNote
+        editTypedChars = 0
         session.isEditing = true
     }
 
@@ -359,10 +365,20 @@ struct ReviewSessionView: View {
         NavigationStack {
             Form {
                 Section("节点正文（支持 {{c1::挖空}} 与 #标签）") {
-                    TextField("内容", text: $editContent, axis: .vertical).lineLimit(2...8)
+                    TextField("内容", text: $editContent, axis: .vertical)
+                        .lineLimit(2...8)
+                        .onChange(of: editContent) { _, newValue in
+                            editTypedChars += EditCharacterCounter.typedDelta(from: prevEditContent, to: newValue)
+                            prevEditContent = newValue
+                        }
                 }
                 Section("节点备注（在导图及卡片中与正文区分显示）") {
-                    TextField("备注", text: $editNote, axis: .vertical).lineLimit(2...10)
+                    TextField("备注", text: $editNote, axis: .vertical)
+                        .lineLimit(2...10)
+                        .onChange(of: editNote) { _, newValue in
+                            editTypedChars += EditCharacterCounter.typedDelta(from: prevEditNote, to: newValue)
+                            prevEditNote = newValue
+                        }
                 }
                 Section {
                     Text("修改会直接同步回思维导图节点。")
@@ -377,7 +393,9 @@ struct ReviewSessionView: View {
                     Button("取消") { session.isEditing = false }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { session.saveEdit(content: editContent, note: editNote) }
+                    Button("保存") {
+                        session.saveEdit(content: editContent, note: editNote, typedCount: editTypedChars)
+                    }
                 }
             }
         }

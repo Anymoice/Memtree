@@ -36,10 +36,10 @@ struct NodeFormatMenu: View {
                 Button("默认") { store.setTextColor(nil, ids: targets) }
                 ForEach(NodeColor.allCases, id: \.self) { color in
                     Button { store.setTextColor(color, ids: targets) } label: {
-                        if node?.textColor == color {
-                            Label(color.title, systemImage: "checkmark")
-                        } else {
-                            Text(color.title)
+                        Label {
+                            Text(node?.textColor == color ? "✓ \(color.title)" : color.title)
+                        } icon: {
+                            color.swatchImage
                         }
                     }
                 }
@@ -48,10 +48,10 @@ struct NodeFormatMenu: View {
                 Button("无") { store.setHighlight(nil, ids: targets) }
                 ForEach(NodeColor.allCases, id: \.self) { color in
                     Button { store.setHighlight(color, ids: targets) } label: {
-                        if node?.highlight == color {
-                            Label(color.title, systemImage: "checkmark")
-                        } else {
-                            Text(color.title)
+                        Label {
+                            Text(node?.highlight == color ? "✓ \(color.title)" : color.title)
+                        } icon: {
+                            color.swatchImage
                         }
                     }
                 }
@@ -146,7 +146,7 @@ private extension View {
     }
 }
 
-/// Map appearance: structure, colour theme and connector style.
+/// Map appearance menu (used in context / menu bar fallback) with real colour swatches.
 struct MapAppearanceMenu: View {
     let store: DocumentStore
 
@@ -161,7 +161,11 @@ struct MapAppearanceMenu: View {
         Section("配色主题") {
             ForEach(MapTheme.allCases, id: \.self) { t in
                 Button { store.setMapTheme(t) } label: {
-                    if store.mapTheme == t { Label(t.title, systemImage: "checkmark") } else { Text(t.title) }
+                    Label {
+                        Text(store.mapTheme == t ? "✓ \(t.title)" : t.title)
+                    } icon: {
+                        t.swatchImage
+                    }
                 }
             }
         }
@@ -200,7 +204,6 @@ private struct NodeStyleAndWidthPopover: View {
     var body: some View {
         let node = node
         VStack(alignment: .leading, spacing: 14) {
-            // Text color swatches
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("文字颜色").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -234,7 +237,6 @@ private struct NodeStyleAndWidthPopover: View {
                 }
             }
 
-            // Highlight color swatches
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("背景高亮").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -266,7 +268,6 @@ private struct NodeStyleAndWidthPopover: View {
 
             Divider()
 
-            // Node width control
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("节点宽度")
@@ -399,19 +400,19 @@ struct NodeMarkersPopover: View {
     }
 }
 
-// MARK: - Bottom-Center Liquid Glass Floating Editing Dock
+// MARK: - High-Contrast Adaptive Liquid Glass Bottom Editing Dock
 
 /// Bottom-center Liquid Glass editing bar ordered strictly as:
-/// 1. First-level Text Styles (`H`, `B`, `I`, `U`, `S`, `颜色/高亮/宽度`)
-/// 2. Node Note (`备注`)
-/// 3. Make Flashcard (`制卡`)
-/// 4. Topic & XMind Annotations (`子主题`, `同级`, `序号`, `图标`, `箭头`, `框选打组`, `收起`, `删除`)
+/// 1. First-level Text Styles (`H`, `B`, `I`, `U`, `S`, `颜色/高亮/宽度`) — grouped in a distinct style pill well
+/// 2. Node Note (`备注`, inline editing!) & Make Flashcard (`制卡`)
+/// 3. Topic & XMind Annotations (`子主题`, `同级`, `序号`, `图标`, `箭头`, `打组`, `收起`, `删除`)
 struct MindMapBottomBar: View {
     let store: DocumentStore
     let selected: RowID?
+    let isEditingNoteInline: Bool
     let isLinkingArrow: Bool
     let isBoxSelecting: Bool
-    let onEditNote: (RowID) -> Void
+    let onToggleInlineNote: (RowID) -> Void
     let onStartArrowLink: (RowID) -> Void
     let onCancelModes: () -> Void
     let onToggleBoxSelect: () -> Void
@@ -433,6 +434,18 @@ struct MindMapBottomBar: View {
         #endif
     }
 
+    private var isDarkCanvas: Bool {
+        store.mapTheme.palette.isDark
+    }
+
+    private var wellBackground: Color {
+        isDarkCanvas ? Color.white.opacity(0.08) : Color.black.opacity(0.048)
+    }
+
+    private var wellBorder: Color {
+        isDarkCanvas ? Color.white.opacity(0.12) : Color.black.opacity(0.07)
+    }
+
     var body: some View {
         let node = selected.flatMap { store.tree[$0] }
         let hasCard = (node?.qaCardMode ?? .none) != .none
@@ -442,100 +455,102 @@ struct MindMapBottomBar: View {
         let textStyle = node?.textStyle ?? []
 
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: compact ? 3 : 5) {
+            HStack(spacing: compact ? 6 : 8) {
                 // =========================================================
-                // 1. FIRST-LEVEL TEXT STYLES (置于悬浮栏最前面的一级选项)
+                // 1. FIRST-LEVEL TEXT STYLES (独立微底色样式组，深浅色下均层次分明)
                 // =========================================================
-                Menu {
-                    ForEach(0...3, id: \.self) { level in
-                        Button {
-                            store.setHeading(level, ids: selected.map { [$0] })
-                        } label: {
-                            if heading == level {
-                                Label(NodeHeading.title(level), systemImage: "checkmark")
-                            } else {
-                                Text(NodeHeading.title(level))
+                HStack(spacing: 2) {
+                    Menu {
+                        ForEach(0...3, id: \.self) { level in
+                            Button {
+                                store.setHeading(level, ids: selected.map { [$0] })
+                            } label: {
+                                if heading == level {
+                                    Label(NodeHeading.title(level), systemImage: "checkmark")
+                                } else {
+                                    Text(NodeHeading.title(level))
+                                }
                             }
                         }
+                    } label: {
+                        Text(heading == 0 ? "H" : "H\(heading)")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (heading > 0 ? .white : Color.primary))
+                            .frame(width: 30, height: 30)
+                            .background {
+                                if heading > 0 && selected != nil {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color.accentColor)
+                                }
+                            }
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Text(heading == 0 ? "H" : "H\(heading)")
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : (heading > 0 ? Color.accentColor : Color.primary))
-                        .frame(width: 30, height: 32)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .disabled(selected == nil)
+                    .help("标题字号层级")
+
+                    inlineStyleToggle(symbol: "bold", active: textStyle.contains(.bold), help: "加粗 (⌘B)") {
+                        store.toggleStyle(.bold, ids: selected.map { [$0] })
+                    }
+                    inlineStyleToggle(symbol: "italic", active: textStyle.contains(.italic), help: "斜体 (⌘I)") {
+                        store.toggleStyle(.italic, ids: selected.map { [$0] })
+                    }
+                    inlineStyleToggle(symbol: "underline", active: textStyle.contains(.underline), help: "下划线 (⌘U)") {
+                        store.toggleStyle(.underline, ids: selected.map { [$0] })
+                    }
+                    inlineStyleToggle(symbol: "strikethrough", active: textStyle.contains(.strikethrough), help: "删除线 (⌘⇧X)") {
+                        store.toggleStyle(.strikethrough, ids: selected.map { [$0] })
+                    }
+
+                    Button {
+                        showStylePopover.toggle()
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(systemName: "paintbrush.pointed")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (node?.textColor?.color ?? Color.primary))
+                                .frame(width: 30, height: 30)
+                            if let swatch = node?.highlight?.color ?? node?.textColor?.color {
+                                Circle()
+                                    .fill(swatch)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: -3, y: -3)
+                            }
+                        }
                         .background {
-                            if heading > 0 && selected != nil {
+                            if (node?.textColor != nil || node?.highlight != nil || node?.customWidth != nil) && selected != nil {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.15))
+                                    .fill((node?.textColor?.color ?? node?.highlight?.color ?? .accentColor).opacity(0.20))
                             }
                         }
                         .contentShape(Rectangle())
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .disabled(selected == nil)
-                .help("标题字号层级")
-
-                inlineStyleToggle(symbol: "bold", active: textStyle.contains(.bold), help: "加粗 (⌘B)") {
-                    store.toggleStyle(.bold, ids: selected.map { [$0] })
-                }
-                inlineStyleToggle(symbol: "italic", active: textStyle.contains(.italic), help: "斜体 (⌘I)") {
-                    store.toggleStyle(.italic, ids: selected.map { [$0] })
-                }
-                inlineStyleToggle(symbol: "underline", active: textStyle.contains(.underline), help: "下划线 (⌘U)") {
-                    store.toggleStyle(.underline, ids: selected.map { [$0] })
-                }
-                inlineStyleToggle(symbol: "strikethrough", active: textStyle.contains(.strikethrough), help: "删除线 (⌘⇧X)") {
-                    store.toggleStyle(.strikethrough, ids: selected.map { [$0] })
-                }
-
-                // Color / Highlight / Custom Width popover button
-                Button {
-                    showStylePopover.toggle()
-                } label: {
-                    ZStack(alignment: .bottomTrailing) {
-                        Image(systemName: "paintbrush.pointed")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : (node?.textColor?.color ?? Color.primary))
-                            .frame(width: 30, height: 32)
-                        if let swatch = node?.highlight?.color ?? node?.textColor?.color {
-                            Circle()
-                                .fill(swatch)
-                                .frame(width: 7, height: 7)
-                                .offset(x: -3, y: -4)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selected == nil)
+                    .popover(isPresented: $showStylePopover) {
+                        if let selected {
+                            NodeStyleAndWidthPopover(store: store, nodeID: selected)
                         }
                     }
-                    .background {
-                        if (node?.textColor != nil || node?.highlight != nil || node?.customWidth != nil) && selected != nil {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill((node?.textColor?.color ?? node?.highlight?.color ?? .accentColor).opacity(0.14))
-                        }
-                    }
-                    .contentShape(Rectangle())
+                    .help("文字颜色、背景高亮与自定义节点宽度")
                 }
-                .buttonStyle(.plain)
-                .disabled(selected == nil)
-                .popover(isPresented: $showStylePopover) {
-                    if let selected {
-                        NodeStyleAndWidthPopover(store: store, nodeID: selected)
-                    }
-                }
-                .help("文字颜色、背景高亮与自定义节点宽度")
-
-                divider
+                .padding(3)
+                .background(Capsule().fill(wellBackground))
+                .overlay(Capsule().strokeBorder(wellBorder, lineWidth: 0.7))
 
                 // =========================================================
-                // 2. NODE NOTE (节点备注)
+                // 2. INLINE NODE NOTE (节点备注 — 直接在导图节点内编辑)
                 // =========================================================
                 dockButton(
                     title: "备注",
-                    symbol: hasNote ? "note.text" : "note.text.badge.plus",
-                    tint: hasNote ? .orange : .primary,
-                    activeBackground: hasNote ? Color.orange.opacity(0.14) : nil,
+                    symbol: hasNote || isEditingNoteInline ? "note.text" : "note.text.badge.plus",
+                    tint: isEditingNoteInline ? .white : (hasNote ? .orange : .primary),
+                    activeBackground: isEditingNoteInline ? Color.orange : (hasNote ? Color.orange.opacity(0.16) : wellBackground),
                     alwaysShowTitle: true,
-                    help: "添加或编辑节点备注 (⇧Return)"
+                    help: "直接在当前导图节点内编辑备注 (⇧Return)"
                 ) {
-                    if let selected { onEditNote(selected) }
+                    if let selected { onToggleInlineNote(selected) }
                 }
                 .disabled(selected == nil)
 
@@ -553,13 +568,17 @@ struct MindMapBottomBar: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (hasCard ? .white : Color.accentColor))
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
+                    .padding(.horizontal, 11)
+                    .frame(height: 34)
                     .background {
                         if hasCard && selected != nil {
                             Capsule().fill(Color.accentColor)
                         } else if selected != nil {
-                            Capsule().fill(Color.accentColor.opacity(0.13))
+                            Capsule()
+                                .fill(Color.accentColor.opacity(0.16))
+                                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 0.8))
+                        } else {
+                            Capsule().fill(wellBackground)
                         }
                     }
                     .contentShape(Capsule())
@@ -568,129 +587,132 @@ struct MindMapBottomBar: View {
                 .disabled(selected == nil)
                 .help("将此节点及其下属分支制作成一张闪卡 (⌘K)")
 
-                divider
-
                 // =========================================================
-                // 4. TOPIC STRUCTURE & XMIND ANNOTATIONS
+                // 4. TOPIC STRUCTURE & XMIND ANNOTATIONS (分组胶囊槽)
                 // =========================================================
-                dockButton(
-                    title: "子主题",
-                    symbol: "arrow.turn.down.right",
-                    enabledWhenUnselected: true,
-                    help: "添加子主题 (Tab)"
-                ) {
-                    store.insertChild(of: selected ?? store.hoisted)
-                }
-
-                dockButton(
-                    title: "同级",
-                    symbol: "plus",
-                    help: "添加同级主题 (Return)"
-                ) {
-                    if let selected { store.insertSibling(after: selected) }
-                }
-                .disabled(selected == nil)
-
-                // Sequence Numbering
-                Menu {
-                    NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
-                } label: {
-                    dockItemSurface(
-                        title: "序号",
-                        symbol: "list.number",
-                        tint: (node?.numbering ?? .none) != .none ? .accentColor : .primary,
-                        enabledWhenUnselected: true
-                    )
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .help("序号标注（数字、多级 1.1、圆圈、字母、罗马数字）")
-
-                // Icons / Markers
-                Button {
-                    showMarkerPopover.toggle()
-                } label: {
-                    dockItemSurface(
-                        title: "图标",
-                        symbol: !(node?.markerList.isEmpty ?? true) ? "star.circle.fill" : "star.circle",
-                        tint: !(node?.markerList.isEmpty ?? true) ? .orange : .primary
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(selected == nil)
-                .popover(isPresented: $showMarkerPopover) {
-                    if let selected {
-                        NodeMarkersPopover(store: store, nodeID: selected)
+                HStack(spacing: 3) {
+                    dockButton(
+                        title: "子主题",
+                        symbol: "arrow.turn.down.right",
+                        enabledWhenUnselected: true,
+                        help: "添加子主题 (Tab)"
+                    ) {
+                        store.insertChild(of: selected ?? store.hoisted)
                     }
-                }
-                .help("添加优先级、进度与图标标记")
 
-                // Relationship Arrow
-                dockButton(
-                    title: isLinkingArrow ? "选目标…" : "箭头",
-                    symbol: "point.topleft.down.curvedto.point.bottomright.up",
-                    tint: isLinkingArrow ? .white : .primary,
-                    activeBackground: isLinkingArrow ? Color.orange : nil,
-                    alwaysShowTitle: isLinkingArrow,
-                    help: "添加跨分支箭头引用（点击后再点目标节点）"
-                ) {
-                    if isLinkingArrow {
-                        onCancelModes()
-                    } else if let selected {
-                        onStartArrowLink(selected)
+                    dockButton(
+                        title: "同级",
+                        symbol: "plus",
+                        help: "添加同级主题 (Return)"
+                    ) {
+                        if let selected { store.insertSibling(after: selected) }
                     }
-                }
-                .disabled(selected == nil && !isLinkingArrow)
+                    .disabled(selected == nil)
 
-                // Marquee Box-Select / Boundary Group
-                Menu {
-                    Button {
-                        onToggleBoxSelect()
+                    Menu {
+                        NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
                     } label: {
-                        Label(
-                            isBoxSelecting ? "退出拖拽框选模式" : "拖拽框选多个节点打组",
-                            systemImage: isBoxSelecting ? "xmark.circle" : "selection.pin.in.out"
+                        dockItemSurface(
+                            title: "序号",
+                            symbol: "list.number",
+                            tint: (node?.numbering ?? .none) != .none ? .accentColor : .primary,
+                            activeBackground: (node?.numbering ?? .none) != .none ? Color.accentColor.opacity(0.16) : nil,
+                            enabledWhenUnselected: true
                         )
                     }
-                    if let selected {
-                        Button {
-                            onGroupCurrentBranch(selected)
-                        } label: {
-                            Label("为当前分支添加外框标注", systemImage: "rectangle.dashed")
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .help("序号标注（数字、多级 1.1、圆圈、字母、罗马数字）")
+
+                    Button {
+                        showMarkerPopover.toggle()
+                    } label: {
+                        dockItemSurface(
+                            title: "图标",
+                            symbol: !(node?.markerList.isEmpty ?? true) ? "star.circle.fill" : "star.circle",
+                            tint: !(node?.markerList.isEmpty ?? true) ? .orange : .primary,
+                            activeBackground: !(node?.markerList.isEmpty ?? true) ? Color.orange.opacity(0.16) : nil
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selected == nil)
+                    .popover(isPresented: $showMarkerPopover) {
+                        if let selected {
+                            NodeMarkersPopover(store: store, nodeID: selected)
                         }
                     }
-                } label: {
-                    dockItemSurface(
-                        title: isBoxSelecting ? "框选中" : "打组",
-                        symbol: "rectangle.dashed",
-                        tint: isBoxSelecting ? .white : .primary,
-                        activeBackground: isBoxSelecting ? Color.accentColor : nil,
-                        enabledWhenUnselected: true,
-                        alwaysShowTitle: isBoxSelecting
-                    )
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .help("框选打组或添加分支外框标注")
+                    .help("添加优先级、进度与图标标记")
 
-                if hasChildren, let selected {
                     dockButton(
-                        title: node?.isCollapsed == true ? "展开" : "收起",
-                        symbol: node?.isCollapsed == true ? "chevron.right.circle" : "chevron.down.circle",
-                        help: "折叠或展开下属分支 (⌘.)"
+                        title: isLinkingArrow ? "选目标…" : "箭头",
+                        symbol: "point.topleft.down.curvedto.point.bottomright.up",
+                        tint: isLinkingArrow ? .white : .primary,
+                        activeBackground: isLinkingArrow ? Color.orange : nil,
+                        alwaysShowTitle: isLinkingArrow,
+                        help: "添加跨分支箭头引用（点击后再点目标节点）"
                     ) {
-                        store.toggleCollapsed(selected)
+                        if isLinkingArrow {
+                            onCancelModes()
+                        } else if let selected {
+                            onStartArrowLink(selected)
+                        }
+                    }
+                    .disabled(selected == nil && !isLinkingArrow)
+
+                    Menu {
+                        Button {
+                            onToggleBoxSelect()
+                        } label: {
+                            Label(
+                                isBoxSelecting ? "退出拖拽框选模式" : "拖拽框选多个节点打组",
+                                systemImage: isBoxSelecting ? "xmark.circle" : "selection.pin.in.out"
+                            )
+                        }
+                        if let selected {
+                            Button {
+                                onGroupCurrentBranch(selected)
+                            } label: {
+                                Label("为当前分支添加外框标注", systemImage: "rectangle.dashed")
+                            }
+                        }
+                    } label: {
+                        dockItemSurface(
+                            title: isBoxSelecting ? "框选中" : "打组",
+                            symbol: "rectangle.dashed",
+                            tint: isBoxSelecting ? .white : .primary,
+                            activeBackground: isBoxSelecting ? Color.accentColor : nil,
+                            enabledWhenUnselected: true,
+                            alwaysShowTitle: isBoxSelecting
+                        )
+                    }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .help("框选打组或添加分支外框标注")
+
+                    if hasChildren, let selected {
+                        dockButton(
+                            title: node?.isCollapsed == true ? "展开" : "收起",
+                            symbol: node?.isCollapsed == true ? "chevron.right.circle" : "chevron.down.circle",
+                            help: "折叠或展开下属分支 (⌘.)"
+                        ) {
+                            store.toggleCollapsed(selected)
+                        }
                     }
                 }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(wellBackground))
+                .overlay(Capsule().strokeBorder(wellBorder, lineWidth: 0.7))
 
                 // Delete Node
                 Button(role: .destructive) {
                     if let selected { onDelete(selected) }
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : .red)
-                        .frame(width: 30, height: 32)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(selected == nil ? wellBackground : Color.red.opacity(0.12)))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -701,16 +723,10 @@ struct MindMapBottomBar: View {
             .padding(.vertical, 6)
         }
         .fixedSize(horizontal: !compact, vertical: true)
-        .appleGlassBar(cornerRadius: 24)
+        .appleGlassBar(cornerRadius: 26, overDarkCanvas: isDarkCanvas)
         .frame(maxWidth: compact ? .infinity : nil)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
-    }
-
-    private var divider: some View {
-        Divider()
-            .frame(height: 18)
-            .padding(.horizontal, 2)
     }
 
     private func inlineStyleToggle(
@@ -722,12 +738,12 @@ struct MindMapBottomBar: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 13.5, weight: active ? .bold : .semibold))
-                .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : (active ? Color.accentColor : Color.primary))
-                .frame(width: 29, height: 32)
+                .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (active ? .white : Color.primary))
+                .frame(width: 29, height: 30)
                 .background {
                     if active && selected != nil {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.15))
+                            .fill(Color.accentColor)
                     }
                 }
                 .contentShape(Rectangle())
@@ -765,7 +781,7 @@ struct MindMapBottomBar: View {
         return dockLabel(title: title, symbol: symbol, alwaysShowTitle: alwaysShowTitle)
             .foregroundStyle(disabled ? Color.secondary.opacity(0.42) : tint)
             .padding(.horizontal, (compact && !alwaysShowTitle) ? 7 : 9)
-            .frame(height: 32)
+            .frame(height: 30)
             .background {
                 if let activeBackground, !disabled {
                     Capsule().fill(activeBackground)

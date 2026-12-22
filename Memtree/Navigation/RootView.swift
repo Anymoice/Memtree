@@ -2,9 +2,7 @@ import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Navigation route inside the compact (iPhone) Mind Map tab.
-/// Keeping folders and documents in a single homogeneous route enum prevents
-/// `NavigationStack(path:)` stack desynchronisation when opening/returning from subfolders.
+/// Navigation route inside the compact (iPhone) `文件` tab.
 enum MindMapRoute: Hashable {
     case folder(id: RowID, title: String)
     case document(RowID)
@@ -50,60 +48,150 @@ struct RootView: View {
     }
 }
 
-// MARK: - iOS & iPadOS 4-Tab Liquid Glass Shell
+// MARK: - iOS & iPadOS Floating Liquid Glass 4-Tab Shell
 
 #if os(iOS)
 struct IOSTabShellView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Hidden automatically on iPhone when a document canvas is pushed so the mind-map
+    /// floating editing dock occupies the bottom space cleanly.
+    @State private var isCompactDocumentOpen = false
 
     var body: some View {
         @Bindable var app = app
-        TabView(selection: $app.tab) {
-            Group {
-                if horizontalSizeClass == .regular {
-                    MindMapSplitWorkspace()
-                } else {
-                    MindMapCompactWorkspace()
+        ZStack(alignment: .bottom) {
+            TabView(selection: $app.tab) {
+                Group {
+                    if horizontalSizeClass == .regular {
+                        MindMapSplitWorkspace()
+                    } else {
+                        MindMapCompactWorkspace(isDocumentOpen: $isCompactDocumentOpen)
+                    }
                 }
-            }
-            .tabItem {
-                Label(AppSection.mindMap.title, systemImage: AppSection.mindMap.systemImage)
-            }
-            .tag(AppSection.mindMap)
+                .toolbar(.hidden, for: .tabBar)
+                .tag(AppSection.mindMap)
 
-            NavigationStack {
-                CardsView()
-            }
-            .tabItem {
-                Label(AppSection.cards.title, systemImage: AppSection.cards.systemImage)
-            }
-            .badge(app.totalDue)
-            .tag(AppSection.cards)
+                NavigationStack {
+                    CardsView()
+                }
+                .toolbar(.hidden, for: .tabBar)
+                .tag(AppSection.cards)
 
-            NavigationStack {
-                StatisticsView()
-            }
-            .tabItem {
-                Label(AppSection.statistics.title, systemImage: AppSection.statistics.systemImage)
-            }
-            .tag(AppSection.statistics)
+                NavigationStack {
+                    StatisticsView()
+                }
+                .toolbar(.hidden, for: .tabBar)
+                .tag(AppSection.statistics)
 
-            NavigationStack {
-                SettingsView(embeddedInTab: true)
+                NavigationStack {
+                    SettingsView(embeddedInTab: true)
+                }
+                .toolbar(.hidden, for: .tabBar)
+                .tag(AppSection.settings)
             }
-            .tabItem {
-                Label(AppSection.settings.title, systemImage: AppSection.settings.systemImage)
+
+            if !(app.tab == .mindMap && horizontalSizeClass != .regular && isCompactDocumentOpen) {
+                IOSLiquidGlassTabBar(
+                    selection: $app.tab,
+                    dueBadge: app.totalDue,
+                    hapticsEnabled: app.preferences.enableHaptics
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(30)
             }
-            .tag(AppSection.settings)
         }
-        .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isCompactDocumentOpen)
+        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: app.tab)
     }
 }
 
-/// Compact (iPhone) mind-map tab: folders & documents pushing cleanly into `DocumentView`.
+/// Floating capsule Liquid Glass Tab Bar aligned with modern iOS glass UI design:
+/// hovers above the bottom safe area with real optical blur refraction, specular rim,
+/// spring-animated sliding active pill, and floating due-card badge.
+private struct IOSLiquidGlassTabBar: View {
+    @Binding var selection: AppSection
+    let dueBadge: Int
+    let hapticsEnabled: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var glassTabNamespace
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(AppSection.allCases) { section in
+                let isSelected = selection == section
+                Button {
+                    if selection != section {
+                        Haptics.softTap(enabled: hapticsEnabled)
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                            selection = section
+                        }
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: section.systemImage)
+                                .symbolVariant(isSelected ? .fill : .none)
+                                .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
+                                .frame(height: 21)
+
+                            if section == .cards && dueBadge > 0 {
+                                Text(dueBadge > 99 ? "99+" : "\(dueBadge)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.red))
+                                    .offset(x: 11, y: -4)
+                            }
+                        }
+
+                        Text(section.title)
+                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.68))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(
+                                    colorScheme == .dark
+                                        ? Color.white.opacity(0.15)
+                                        : Color.accentColor.opacity(0.14)
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            colorScheme == .dark
+                                                ? Color.white.opacity(0.22)
+                                                : Color.accentColor.opacity(0.28),
+                                            lineWidth: 0.8
+                                        )
+                                )
+                                .matchedGeometryEffect(id: "activeIOSLiquidTab", in: glassTabNamespace)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .frame(maxWidth: 420)
+        .appleGlassBar(cornerRadius: 31)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+    }
+}
+
+/// Compact (iPhone) `文件` tab: folders & documents pushing cleanly into `DocumentView`.
 struct MindMapCompactWorkspace: View {
     @Environment(AppModel.self) private var app
+    @Binding var isDocumentOpen: Bool
     @State private var path: [MindMapRoute] = []
 
     var body: some View {
@@ -130,6 +218,15 @@ struct MindMapCompactWorkspace: View {
                     }
                 }
         }
+        .onChange(of: path, initial: true) { _, newPath in
+            let hasDoc = newPath.contains {
+                if case .document = $0 { return true }
+                return false
+            }
+            if isDocumentOpen != hasDoc {
+                isDocumentOpen = hasDoc
+            }
+        }
         .onChange(of: app.openDocumentToken) { _, _ in
             guard let docID = app.selectedDocumentID else { return }
             let targetPath = buildRouteChain(for: docID)
@@ -144,8 +241,6 @@ struct MindMapCompactWorkspace: View {
         }
     }
 
-    /// Reconstructs the folder drill-down chain leading to `docID` so tapping `<`
-    /// from an opened/created/revealed document returns cleanly to its containing folder.
     private func buildRouteChain(for docID: RowID) -> [MindMapRoute] {
         var folderRoutes: [MindMapRoute] = []
         if let doc = app.document(docID) {
@@ -206,13 +301,13 @@ struct MacSidebarShellView: View {
                         }
                     }
                 } else {
-                    Section("思维导图文档") {
+                    Section("文件夹与文档") {
                         MacFolderTree(parentID: nil, prompt: $prompt, deleteTarget: $deleteTarget)
                     }
                 }
             }
             .listStyle(.sidebar)
-            .searchable(text: $query, placement: .sidebar, prompt: "搜索节点或 #标签")
+            .searchable(text: $query, placement: .sidebar, prompt: "搜索文件节点或 #标签")
             .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
             .navigationTitle("Memtree")
@@ -242,7 +337,6 @@ struct MacSidebarShellView: View {
         .onChange(of: app.tab) { _, newTab in
             switch newTab {
             case .mindMap:
-                // Preserve explicit user click on `.tab(.mindMap)` or an already open `.document(...)`.
                 if sidebarSelection == .tab(.mindMap) { break }
                 if case .document = sidebarSelection { break }
                 sidebarSelection = .tab(.mindMap)
@@ -329,10 +423,14 @@ private struct MacFolderRow: View {
                     isExpanded.toggle()
                 }
             } label: {
-                Label(folder.name, systemImage: isExpanded ? "folder.fill" : "folder")
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Image(systemName: isExpanded ? "folder.fill" : "folder")
+                        .foregroundStyle(folder.displayColor)
+                    Text(folder.name)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -347,7 +445,7 @@ private struct MacFolderRow: View {
 }
 #endif
 
-// MARK: - iPad Regular-width Mind Map Split Workspace
+// MARK: - iPad Regular-width Files Split Workspace
 
 struct MindMapSplitWorkspace: View {
     @Environment(AppModel.self) private var app
@@ -383,16 +481,19 @@ struct MindMapSplitWorkspace: View {
                 }
             }
             .listStyle(.sidebar)
-            .searchable(text: $query, placement: .sidebar, prompt: "搜索导图节点或 #标签")
+            .searchable(text: $query, placement: .sidebar, prompt: "搜索文件节点或 #标签")
             .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
-            .navigationTitle("思维导图")
+            .navigationTitle("文件")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     NewAndImportMenu(folderID: nil, prompt: $prompt)
                 }
             }
             .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
+            #if os(iOS)
+            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+            #endif
         } detail: {
             if let id = app.selectedDocumentID {
                 DocumentView(
@@ -404,18 +505,14 @@ struct MindMapSplitWorkspace: View {
                     }
                 )
                 .id(id)
+                #if os(iOS)
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 68) }
+                #endif
             } else {
                 ContentUnavailableView {
-                    Label("选择或新建一份思维导图", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label("选择或新建一份文件", systemImage: "folder")
                 } description: {
-                    Text("支持新建导图，或直接导入 XMind / OPML / Markdown 与 AI 生成结构。")
-                } actions: {
-                    HStack(spacing: 12) {
-                        Button("新建思维导图") { app.createDocument() }
-                            .buttonStyle(.borderedProminent)
-                        Button("导入导图 / AI 结构…") { app.transfer.beginMindMapImport() }
-                            .buttonStyle(.bordered)
-                    }
+                    Text("轻点左上角侧边栏「+」即可新建思维导图、导入思维导图或导入 Anki 牌组。")
                 }
             }
         }

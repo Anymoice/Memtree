@@ -209,4 +209,34 @@ struct MindMapStyleTests {
         #expect(p.backText.contains("  • k1a"))
         #expect(try repo.toggleQACard(a) == .none)
     }
+
+    @Test func folderColorAndWritingStatsPersistAndSync() throws {
+        let folder = try repo.createFolder(name: "计算机", color: .teal, now: t0)
+        #expect(folder.color == .teal)
+        try repo.setFolderColor(folder.id!, .purple)
+        let updatedFolder = try #require(try db.reader.read { try Folder.fetchOne($0, key: folder.id!) })
+        #expect(updatedFolder.color == .purple)
+
+        let doc = try repo.createDocument(title: "计网", folderID: folder.id, mapTheme: .ocean, now: t0)
+        let stats = StatisticsRepository(db)
+        try stats.recordTypedCharacters(42, documentID: doc.id!, now: t0)
+        try stats.recordTypedCharacters(18, documentID: doc.id!, now: t0)
+        let overview = try stats.overview(now: t0)
+        #expect(overview.todayTypedChars == 60)
+        #expect(overview.totalTypedChars == 60)
+        let daily = try stats.dailyWriting(days: 7, documentID: doc.id!, now: t0)
+        #expect(daily.last?.typedChars == 60)
+
+        // Verify folder color round-trips through SyncRepository
+        let sync = SyncRepository(db)
+        try sync.resetOutboxForFullUpload()
+        let records = try sync.records(for: try sync.pendingChanges(limit: 1000))
+        let target = try AppDatabase.inMemory()
+        let res = try SyncRepository(target).apply(records)
+        #expect(res.failed.isEmpty && res.deferred.isEmpty)
+        let syncedFolder = try #require(try target.reader.read { try Folder.filter(Column("name") == "计算机").fetchOne($0) })
+        #expect(syncedFolder.color == .purple)
+        let syncedDoc = try #require(try target.reader.read { try Document.filter(Column("title") == "计网").fetchOne($0) })
+        #expect(syncedDoc.mapTheme == .ocean)
+    }
 }

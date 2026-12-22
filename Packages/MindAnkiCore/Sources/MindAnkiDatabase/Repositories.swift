@@ -279,6 +279,17 @@ public struct ForecastStat: Sendable, Hashable, Identifiable {
     public var count: Int
 }
 
+public struct DailyWritingStat: Sendable, Hashable, Identifiable {
+    public var id: Date { day }
+    public var day: Date
+    public var typedChars: Int
+
+    public init(day: Date, typedChars: Int) {
+        self.day = day
+        self.typedChars = typedChars
+    }
+}
+
 public struct CollectionStats: Sendable, Hashable {
     public var totalCards = 0
     public var newCards = 0
@@ -294,6 +305,10 @@ public struct CollectionStats: Sendable, Hashable {
     public var todayReviews = 0
     public var todayRetention: Double = 0
     public var averageRetrievability: Double = 0
+    /// Genuine typed/edited character count today (excludes large pasted blocks).
+    public var todayTypedChars = 0
+    /// Cumulative typed/edited character count across all study days.
+    public var totalTypedChars = 0
     public init() {}
 }
 
@@ -303,6 +318,55 @@ public struct StatisticsRepository: Sendable {
     public init(_ database: AppDatabase, studyDay: StudyDay = StudyDay()) {
         self.database = database
         self.studyDay = studyDay
+    }
+
+    /// Accumulates genuinely typed/edited characters for the given study day and document.
+    public func recordTypedCharacters(_ count: Int, documentID: RowID = 0, now: Date = .now) throws {
+        guard count > 0 else { return }
+        let dayStart = studyDay.start(of: now).timeIntervalSince1970
+        let ts = now.timeIntervalSince1970
+        try database.writer.write { db in
+            try db.execute(sql: """
+                INSERT INTO writing_stats (day_start, document_id, typed_chars, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (day_start, document_id) DO UPDATE SET
+                    typed_chars = writing_stats.typed_chars + excluded.typed_chars,
+                    updated_at  = excluded.updated_at
+                """, arguments: [dayStart, documentID, count, ts])
+        }
+    }
+
+    public func dailyWriting(days: Int = 30, documentID: RowID? = nil, now: Date = .now) throws -> [DailyWritingStat] {
+        let firstDay = studyDay.calendar.date(byAdding: .day, value: -(days - 1), to: studyDay.start(of: now)) ?? now
+        return try database.reader.read { db in
+            var buckets: [Date: Int] = [:]
+            for i in 0..<days {
+                let d = studyDay.calendar.date(byAdding: .day, value: i, to: firstDay) ?? firstDay
+                buckets[d] = 0
+            }
+            let rows: [Row]
+            if let documentID {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT day_start, SUM(typed_chars) FROM writing_stats
+                    WHERE day_start >= ? AND document_id = ?
+                    GROUP BY day_start
+                    """, arguments: [firstDay.timeIntervalSince1970, documentID])
+            } else {
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT day_start, SUM(typed_chars) FROM writing_stats
+                    WHERE day_start >= ?
+                    GROUP BY day_start
+                    """, arguments: [firstDay.timeIntervalSince1970])
+            }
+            for row in rows {
+                let day = studyDay.start(of: Date(timeIntervalSince1970: row[0]))
+                if buckets[day] != nil {
+                    buckets[day, default: 0] += (row[1] as Int?) ?? 0
+                }
+            }
+            return buckets.map { DailyWritingStat(day: $0.key, typedChars: $0.value) }
+                .sorted { $0.day < $1.day }
+        }
     }
 
     public func daily(days: Int = 30, documentID: RowID? = nil, now: Date = .now) throws -> [DailyReviewStat] {
@@ -346,10 +410,15 @@ public struct StatisticsRepository: Sendable {
         }
     }
 
-    public func overview(now: Date = .now, scheduler: FSRSScheduler = FSRSScheduler()) throws -> CollectionStats {
+    public func overview(documentID: RowID? = nil, now: Date = .now, scheduler: FSRSScheduler = FSRSScheduler()) throws -> CollectionStats {
         try database.reader.read { db in
             var s = CollectionStats()
-            let cards = try Flashcard.fetchAll(db)
+            let cards: [Flashcard]
+            if let documentID {
+                cards = try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
+            } else {
+                cards = try Flashcard.fetchAll(db)
+            }
             s.totalCards = cards.count
             var rSum = 0.0, rN = 0
             for c in cards {
@@ -375,6 +444,16 @@ public struct StatisticsRepository: Sendable {
             s.todayReviews = today?[0] ?? 0
             let again: Int = today?[1] ?? 0
             s.todayRetention = s.todayReviews == 0 ? 0 : Double(s.todayReviews - again) / Double(s.todayReviews)
+
+            // Typed/edited characters (today & cumulative, filtered by documentID if selected).
+            if let documentID {
+                s.todayTypedChars = try Int.fetchOne(db, sql: "SELECT IFNULL(SUM(typed_chars), 0) FROM writing_stats WHERE day_start = ? AND document_id = ?", arguments: [todayStart, documentID]) ?? 0
+                s.totalTypedChars = try Int.fetchOne(db, sql: "SELECT IFNULL(SUM(typed_chars), 0) FROM writing_stats WHERE document_id = ?", arguments: [documentID]) ?? 0
+            } else {
+                s.todayTypedChars = try Int.fetchOne(db, sql: "SELECT IFNULL(SUM(typed_chars), 0) FROM writing_stats WHERE day_start = ?", arguments: [todayStart]) ?? 0
+                s.totalTypedChars = try Int.fetchOne(db, sql: "SELECT IFNULL(SUM(typed_chars), 0) FROM writing_stats") ?? 0
+            }
+
             // Streak: consecutive study days ending today (or yesterday if nothing yet today).
             let times = try Double.fetchAll(db, sql: "SELECT reviewed_at FROM review_logs ORDER BY reviewed_at DESC")
             let days = Set(times.map { studyDay.start(of: Date(timeIntervalSince1970: $0)) })

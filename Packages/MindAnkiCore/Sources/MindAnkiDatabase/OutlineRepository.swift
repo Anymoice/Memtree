@@ -24,10 +24,16 @@ public struct OutlineRepository: Sendable {
     // MARK: - Folders
 
     @discardableResult
-    public func createFolder(name: String, parentID: RowID? = nil, now: Date = .now) throws -> Folder {
+    public func createFolder(name: String, parentID: RowID? = nil, color: NodeColor? = nil, now: Date = .now) throws -> Folder {
         try writer.write { db in
             let order = try nextOrder(db, sql: "SELECT MAX(sort_order) FROM folders WHERE parent_id IS ?", parentID)
-            var folder = Folder(parentID: parentID, name: Self.cleanName(name, fallback: "新建文件夹"), sortOrder: order, createdAt: now)
+            var folder = Folder(
+                parentID: parentID,
+                name: Self.cleanName(name, fallback: "新建文件夹"),
+                sortOrder: order,
+                createdAt: now,
+                color: color
+            )
             try folder.insert(db)
             return folder
         }
@@ -36,6 +42,12 @@ public struct OutlineRepository: Sendable {
     public func renameFolder(_ id: RowID, to name: String) throws {
         try writer.write { db in
             try db.execute(sql: "UPDATE folders SET name = ? WHERE id = ?", arguments: [Self.cleanName(name, fallback: "未命名"), id])
+        }
+    }
+
+    public func setFolderColor(_ id: RowID, _ color: NodeColor?) throws {
+        try writer.write { db in
+            try db.execute(sql: "UPDATE folders SET color = ? WHERE id = ?", arguments: [color?.rawValue, id])
         }
     }
 

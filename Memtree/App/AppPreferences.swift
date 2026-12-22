@@ -101,7 +101,7 @@ final class AppPreferences {
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearanceMode.init(rawValue:)) ?? .system
         defaultViewMode = defaults.string(forKey: DocumentViewMode.defaultsKey).flatMap(DocumentViewMode.init(rawValue:)) ?? .mindMap
         defaultMapStructure = defaults.string(forKey: Keys.mapStructure).flatMap(MapStructure.init(rawValue:)) ?? .balanced
-        defaultMapTheme = defaults.string(forKey: Keys.mapTheme).flatMap(MapTheme.init(rawValue:)) ?? .mist
+        defaultMapTheme = defaults.string(forKey: Keys.mapTheme).flatMap(MapTheme.init(rawValue:)) ?? .ocean
         defaultMapEdge = defaults.string(forKey: Keys.mapEdge).flatMap(MapEdgeStyle.init(rawValue:)) ?? .curve
         let storedLimit = defaults.object(forKey: Keys.dailyNewLimit) as? Int
         defaultDailyNewLimit = max(0, storedLimit ?? Document.defaultDailyNewLimit)

@@ -226,9 +226,10 @@ final class ReviewSession: Identifiable {
 
     // MARK: Editing (writes to the outline node — single source of truth)
 
-    func saveEdit(content: String, note: String) {
+    func saveEdit(content: String, note: String, typedCount: Int = 0) {
         guard let card else { return }
         do {
+            app.recordTypedCount(typedCount, documentID: card.documentID)
             try app.outline.updateNode(card.nodeID, content: content, note: .some(note.isEmpty ? nil : note))
             trees[card.documentID] = nil
             isEditing = false

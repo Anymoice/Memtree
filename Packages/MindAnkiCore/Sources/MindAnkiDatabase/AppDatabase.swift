@@ -72,6 +72,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v5_xmind_annotations") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV5"))
         }
+        // Folder colour customisation & paste-filtered daily writing character statistics.
+        migrator.registerMigration("v6_folder_color_and_writing_stats") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV6"))
+        }
         return migrator
     }
 }

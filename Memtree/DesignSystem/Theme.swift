@@ -8,9 +8,10 @@ import UIKit
 
 /// Apple Human Interface Guidelines & iOS Liquid Glass design tokens.
 enum Theme {
-    static let corner: CGFloat = 14
-    static let cardCorner: CGFloat = 20
+    static let corner: CGFloat = 16
+    static let cardCorner: CGFloat = 22
     static let clozeOrange = Color.orange
+    static let defaultFolderBlue = Color(red: 0.20, green: 0.58, blue: 0.98)
 
     static var windowBackground: Color {
         #if os(macOS)
@@ -37,50 +38,153 @@ enum Theme {
     }
 }
 
-/// iOS Liquid Glass / macOS vibrancy floating capsule surface:
-/// refractive `.ultraThinMaterial`, directional specular rim highlight, and soft depth shadow.
+/// High-contrast adaptive Liquid Glass floating surface for iOS & macOS:
+/// - In Light mode (including over bright mind-map canvases): frosted optical glass with
+///   both an inner specular white highlight and a crisp outer hairline border + dual-depth shadow,
+///   preventing floating bars from ever blending into light backgrounds.
+/// - In Dark mode: deep refractive dark glass with luminous specular rim lighting.
 struct LiquidGlassModifier: ViewModifier {
     var cornerRadius: CGFloat = 24
-    @Environment(\.colorScheme) private var colorScheme
+    /// Optional explicit surface darkness override (e.g. when floating over a dark or light mind-map theme).
+    var overDarkCanvas: Bool? = nil
+    @Environment(\.colorScheme) private var systemScheme
+
+    private var isDark: Bool {
+        overDarkCanvas ?? (systemScheme == .dark)
+    }
 
     func body(content: Content) -> some View {
-        let topRim = colorScheme == .dark ? Color.white.opacity(0.28) : Color.white.opacity(0.72)
-        let bottomRim = colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.08)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         content
+            .environment(\.colorScheme, isDark ? .dark : .light)
             .background {
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22),
-                                Color.white.opacity(0.01),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                    if isDark {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.14, green: 0.16, blue: 0.20, opacity: 0.78),
+                                    Color(red: 0.09, green: 0.10, blue: 0.13, opacity: 0.84),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
+                    } else {
+                        shape.fill(.regularMaterial)
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.84),
+                                    Color(red: 0.95, green: 0.97, blue: 0.99, opacity: 0.76),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
                 }
             }
             .overlay {
+                // Inner specular highlight rim
+                shape
+                    .inset(by: 0.75)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isDark
+                                ? [Color.white.opacity(0.32), Color.white.opacity(0.06)]
+                                : [Color.white.opacity(0.95), Color.white.opacity(0.35)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
+            }
+            .overlay {
+                // Crisp outer definition keyline so light bars never wash out against light canvases
                 shape.strokeBorder(
-                    LinearGradient(
-                        colors: [topRim, bottomRim],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.85
+                    isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.12),
+                    lineWidth: 0.75
                 )
             }
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 16, y: 6)
+            .shadow(color: .black.opacity(isDark ? 0.42 : 0.12), radius: 18, y: 7)
+            .shadow(color: .black.opacity(isDark ? 0.22 : 0.05), radius: 3, y: 1.5)
     }
 }
 
 extension View {
-    func appleGlassBar(cornerRadius: CGFloat = 24) -> some View {
-        modifier(LiquidGlassModifier(cornerRadius: cornerRadius))
+    func appleGlassBar(cornerRadius: CGFloat = 24, overDarkCanvas: Bool? = nil) -> some View {
+        modifier(LiquidGlassModifier(cornerRadius: cornerRadius, overDarkCanvas: overDarkCanvas))
+    }
+}
+
+extension Folder {
+    var displayColor: Color {
+        color?.color ?? Theme.defaultFolderBlue
+    }
+}
+
+extension NodeColor {
+    var rgbTuple: (CGFloat, CGFloat, CGFloat) {
+        switch self {
+        case .red: (0.90, 0.28, 0.30)
+        case .orange: (0.94, 0.53, 0.24)
+        case .yellow: (0.89, 0.72, 0.07)
+        case .green: (0.25, 0.65, 0.42)
+        case .teal: (0.12, 0.65, 0.65)
+        case .blue: (0.23, 0.51, 0.96)
+        case .purple: (0.55, 0.36, 0.96)
+        case .gray: (0.54, 0.56, 0.60)
+        }
+    }
+
+    /// Non-template (`alwaysOriginal`) swatch image so native UIMenu / NSMenu displays real folder & node colours.
+    @MainActor
+    var swatchImage: Image {
+        if let cached = NodeColorSwatchCache.images[self] { return cached }
+        let (r, g, b) = rgbTuple
+        let img = ColorSwatchRenderer.circleImage(r: r, g: g, b: b)
+        NodeColorSwatchCache.images[self] = img
+        return img
+    }
+
+    @MainActor
+    static var defaultFolderSwatchImage: Image {
+        if let cached = NodeColorSwatchCache.defaultFolder { return cached }
+        let img = ColorSwatchRenderer.circleImage(r: 0.20, g: 0.58, b: 0.98)
+        NodeColorSwatchCache.defaultFolder = img
+        return img
+    }
+}
+
+@MainActor
+private enum NodeColorSwatchCache {
+    static var images: [NodeColor: Image] = [:]
+    static var defaultFolder: Image?
+}
+
+@MainActor
+enum ColorSwatchRenderer {
+    static func circleImage(r: CGFloat, g: CGFloat, b: CGFloat) -> Image {
+        #if os(macOS)
+        let size = NSSize(width: 14, height: 14)
+        let nsImage = NSImage(size: size, flipped: false) { rect in
+            NSColor(srgbRed: r, green: g, blue: b, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        nsImage.isTemplate = false
+        return Image(nsImage: nsImage)
+        #else
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14))
+        let uiImage = renderer.image { ctx in
+            UIColor(red: r, green: g, blue: b, alpha: 1).setFill()
+            ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 12, height: 12))
+        }.withRenderingMode(.alwaysOriginal)
+        return Image(uiImage: uiImage)
+        #endif
     }
 }
 
@@ -186,24 +290,7 @@ extension CardFlag {
     var swatchImage: Image {
         if let cached = FlagSwatchCache.images[self] { return cached }
         let (r, g, b) = rgbComponents
-        #if os(macOS)
-        let size = NSSize(width: 14, height: 14)
-        let nsImage = NSImage(size: size, flipped: false) { rect in
-            NSColor(srgbRed: r, green: g, blue: b, alpha: 1).setFill()
-            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-            circle.fill()
-            return true
-        }
-        nsImage.isTemplate = false
-        let img = Image(nsImage: nsImage)
-        #else
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14))
-        let uiImage = renderer.image { ctx in
-            UIColor(red: r, green: g, blue: b, alpha: 1).setFill()
-            ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 12, height: 12))
-        }.withRenderingMode(.alwaysOriginal)
-        let img = Image(uiImage: uiImage)
-        #endif
+        let img = ColorSwatchRenderer.circleImage(r: r, g: g, b: b)
         FlagSwatchCache.images[self] = img
         return img
     }

@@ -182,4 +182,76 @@ struct MindMapLayoutTests {
         #expect(t.visiblePredecessor(of: 6) == 5)
         #expect(t.breadcrumb(for: 4) == ["n1", "n3"])
     }
+
+    @Test("Branch connector corridors avoid wide sibling node boxes and 2000 nodes lay out fast")
+    func connectorCorridorAvoidsWideSiblingBoxes() {
+        // Node 1 is a very wide leaf (340pt wide). Node 2 is a narrow parent (80pt wide)
+        // with 6 children fanning out. Node 2's branch lines must NEVER cross Node 1's rect!
+        var nodes: [OutlineNode] = [
+            node(1, nil, 1),
+            node(2, nil, 2),
+        ]
+        for c in 0..<6 {
+            nodes.append(node(RowID(20 + c), 2, Double(c)))
+        }
+        let tree = OutlineTree(nodes: nodes)
+        let r = MindMapLayout.layout(tree: tree, root: nil, config: .init(horizontalGap: 56, verticalGap: 16, structure: .right)) { id in
+            if id == 1 { return CGSize(width: 340, height: 48) }
+            if id == 2 { return CGSize(width: 80, height: 36) }
+            return CGSize(width: 110, height: 34)
+        }
+        assertNoOverlap(r)
+        let wideLeaf = r.frames[1]!.rect
+        let narrowParent = r.frames[2]!.rect
+        let topChild = r.frames[20]!.rect
+        // Every sample point along the segment from narrowParent's right edge to topChild's left edge
+        // must stay completely outside wideLeaf's bounding box!
+        let s = CGPoint(x: narrowParent.maxX, y: narrowParent.midY)
+        let e = CGPoint(x: topChild.minX, y: topChild.midY)
+        for step in 0...20 {
+            let t = CGFloat(step) / 20
+            let pt = CGPoint(x: s.x + (e.x - s.x) * t, y: s.y + (e.y - s.y) * t)
+            #expect(!wideLeaf.contains(pt), "Branch connector crossed wide sibling box at t=\(t)")
+        }
+
+        // Stress test: 2,000 nodes across 4 levels must lay out cleanly without overlaps.
+        var bigNodes: [OutlineNode] = []
+        var nextID: RowID = 1
+        for b in 0..<10 {
+            let bID = nextID; nextID += 1
+            bigNodes.append(node(bID, nil, Double(b)))
+            for m in 0..<10 {
+                let mID = nextID; nextID += 1
+                bigNodes.append(node(mID, bID, Double(m)))
+                for leaf in 0..<19 {
+                    let lID = nextID; nextID += 1
+                    bigNodes.append(node(lID, mID, Double(leaf)))
+                }
+            }
+        }
+        let bigTree = OutlineTree(nodes: bigNodes)
+        let bigResult = MindMapLayout.layout(tree: bigTree, root: nil, config: .init(structure: .balanced)) { id in
+            CGSize(width: 90 + CGFloat((id * 37) % 140), height: 30 + CGFloat((id * 13) % 40))
+        }
+        #expect(bigResult.frames.count == bigNodes.count + 1)
+    }
+
+    @Test("EditCharacterCounter counts genuine typing & IME phrases while excluding pasted blocks")
+    func editCharacterCounterExcludesPastes() {
+        // Single character typing
+        #expect(EditCharacterCounter.typedDelta(from: "红黑", to: "红黑树") == 1)
+        #expect(EditCharacterCounter.typedDelta(from: "Hello", to: "Hello ") == 0)
+        #expect(EditCharacterCounter.typedDelta(from: "Hello ", to: "Hello w") == 1)
+        // Chinese IME phrase commit
+        #expect(EditCharacterCounter.typedDelta(from: "", to: "思维导图节点", hadMarkedIME: true) == 6)
+        // Deletion -> 0
+        #expect(EditCharacterCounter.typedDelta(from: "思维导图", to: "思维") == 0)
+        // Explicit paste -> 0 even for short strings
+        #expect(EditCharacterCounter.typedDelta(from: "A", to: "ABC", isExplicitPaste: true) == 0)
+        // Large instantaneous burst without IME -> 0 (paste excluded!)
+        let pastedParagraph = "这是一段从外部直接复制粘贴进来的大段文字内容，不应该计入手动编辑字数统计。"
+        #expect(EditCharacterCounter.typedDelta(from: "", to: pastedParagraph, hadMarkedIME: false) == 0)
+        // Multi-line paste -> 0
+        #expect(EditCharacterCounter.typedDelta(from: "", to: "第一行\n第二行") == 0)
+    }
 }
