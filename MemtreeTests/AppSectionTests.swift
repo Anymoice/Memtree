@@ -149,8 +149,8 @@ struct UpdaterTests {
         ]
         """
         let best = try ReleaseInfo.decodeList(Data(listJSON.utf8))
-        #expect(best?.version == AppVersion("0.7.0")!)
-        #expect(best?.hasMacArchive == true)
+        #expect(best.version == AppVersion("0.7.0")!)
+        #expect(best.hasMacArchive == true)
     }
 
     @Test func decodesGitHubReleasesAtomFeedWithoutRateLimit() throws {
@@ -166,8 +166,7 @@ struct UpdaterTests {
           </entry>
         </feed>
         """
-        let parsed = ReleaseInfo.decodeAtomFeed(Data(atomXML.utf8))
-        let release = try #require(parsed)
+        let release = try ReleaseInfo.decodeAtomFeed(Data(atomXML.utf8))
         #expect(release.version == AppVersion("0.7.0")!)
         #expect(release.tagName == "v0.7.0")
         #expect(release.macArchiveURL?.absoluteString.hasSuffix("/releases/download/v0.7.0/Memtree-0.7.0-macOS.zip") == true)

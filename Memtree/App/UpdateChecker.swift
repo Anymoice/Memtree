@@ -196,11 +196,23 @@ struct ReleaseInfo: Equatable, Sendable {
         let ver = found.version.description
         let tag = found.tag
         let baseDownload = "https://github.com/\(repository)/releases/download/\(tag)"
+        var extractedNotes = ""
+        if let contentRegex = try? NSRegularExpression(pattern: #"<content[^>]*>([\s\S]*?)</content>"#, options: []),
+           let firstMatch = contentRegex.firstMatch(in: xml, range: nsRange),
+           firstMatch.numberOfRanges > 1,
+           let cr = Range(firstMatch.range(at: 1), in: xml) {
+            extractedNotes = String(xml[cr])
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         return ReleaseInfo(
             version: found.version,
             tagName: tag,
             title: "Memtree \(ver)",
-            notes: "",
+            notes: extractedNotes,
             pageURL: URL(string: "https://github.com/\(repository)/releases/tag/\(tag)")!,
             publishedAt: nil,
             macArchiveURL: URL(string: "\(baseDownload)/Memtree-\(ver)-macOS.zip"),
@@ -275,14 +287,14 @@ final class UpdateChecker {
         case failed(String)
     }
 
-    static let repository = "Anymoice/Memtree"
-    static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
-    static let releasesListAPI = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=10")!
-    static let releasesAtomURL = URL(string: "https://github.com/\(repository)/releases.atom")!
-    static let releasesPage = URL(string: "https://github.com/\(repository)/releases")!
+    nonisolated static let repository = "Anymoice/Memtree"
+    nonisolated static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
+    nonisolated static let releasesListAPI = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=10")!
+    nonisolated static let releasesAtomURL = URL(string: "https://github.com/\(repository)/releases.atom")!
+    nonisolated static let releasesPage = URL(string: "https://github.com/\(repository)/releases")!
     /// AltStore / SideStore source published with every release.
-    static let altStoreSource = URL(string: "https://github.com/\(repository)/releases/latest/download/altstore-source.json")!
-    static var altStoreAddSourceURL: URL {
+    nonisolated static let altStoreSource = URL(string: "https://github.com/\(repository)/releases/latest/download/altstore-source.json")!
+    nonisolated static var altStoreAddSourceURL: URL {
         var c = URLComponents(string: "altstore://source")!
         c.queryItems = [URLQueryItem(name: "url", value: altStoreSource.absoluteString)]
         return c.url!
