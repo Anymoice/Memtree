@@ -733,7 +733,7 @@ private struct CardBrowserRowView: View {
                 Button(action: onToggleSelect) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? .primary : .secondary.opacity(0.5))
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.5))
                 }
                 .buttonStyle(.plain)
             }

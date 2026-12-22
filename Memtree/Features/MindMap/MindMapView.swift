@@ -835,8 +835,7 @@ struct MindMapCanvas: View {
             }
 
             // 4. Active Selected / Inline-Editing Node Overlay (ONLY 1 live SwiftUI subtree!)
-            if let activeKey: RowID? = (selected ?? editing ?? noteEditing),
-               let activeID = activeKey,
+            if let activeID = selected ?? editing ?? noteEditing,
                let frame = result.frames[activeID] {
                 activeNodeOverlay(id: activeID, frame: frame, margin: m, scale: s)
             }

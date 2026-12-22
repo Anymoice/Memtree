@@ -417,7 +417,7 @@ public enum MathAndMediaFormatter {
     }
 
     private static func applyScriptMap(_ input: String, trigger: Character, table: [Character: Character]) -> String {
-        var chars = Array(input)
+        let chars = Array(input)
         var out: [Character] = []
         var i = 0
         while i < chars.count {

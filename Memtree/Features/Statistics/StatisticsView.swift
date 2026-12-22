@@ -251,11 +251,12 @@ struct StatisticsView: View {
 
     private var forecastChartCard: some View {
         let totalForecast = forecast.reduce(0) { $0 + $1.count }
-        let subtitle: String = if let pt = activeForecastPoint {
+        let subtitle: String
+        if let pt = activeForecastPoint {
             let label = pt.dayOffset == 0 ? "今天" : "+\(pt.dayOffset) 天后"
-            return "\(label) · 预计到期 \(pt.count) 张"
+            subtitle = "\(label) · 预计到期 \(pt.count) 张"
         } else {
-            "合计 \(totalForecast) 张"
+            subtitle = "合计 \(totalForecast) 张"
         }
 
         return ChartCard(title: "未来 30 天到期预测", subtitle: subtitle, highlightSubtitle: activeForecastPoint != nil) {
