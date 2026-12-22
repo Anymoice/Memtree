@@ -189,6 +189,8 @@ public struct CardProjection: Sendable, Hashable {
     public var richFrontHTML: String?
     public var richBackHTML: String?
     public var richCSS: String?
+    /// Structured payload when created via standalone「新建卡片」preset templates.
+    public var standalonePayload: StandaloneCardPayload?
 
     public var hasRichHTML: Bool {
         if let f = richFrontHTML, !f.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
@@ -207,7 +209,8 @@ public struct CardProjection: Sendable, Hashable {
         breadcrumb: [String],
         richFrontHTML: String? = nil,
         richBackHTML: String? = nil,
-        richCSS: String? = nil
+        richCSS: String? = nil,
+        standalonePayload: StandaloneCardPayload? = nil
     ) {
         self.cardType = cardType
         self.clozeIndex = clozeIndex
@@ -220,6 +223,7 @@ public struct CardProjection: Sendable, Hashable {
         self.richFrontHTML = richFrontHTML
         self.richBackHTML = richBackHTML
         self.richCSS = richCSS
+        self.standalonePayload = standalonePayload
     }
 
     public init?(card: Flashcard, tree: OutlineTree) {
@@ -245,7 +249,8 @@ public struct CardProjection: Sendable, Hashable {
             breadcrumb: tree.breadcrumb(for: card.nodeID),
             richFrontHTML: frontRich,
             richBackHTML: backRich,
-            richCSS: node.richCSS
+            richCSS: node.richCSS,
+            standalonePayload: node.standaloneCardPayload
         )
     }
 

@@ -59,7 +59,7 @@ public enum MindMapLayout {
     /// Direction in which a node sits relative to its parent (and in which its
     /// own children grow). The root carries the structure's main direction.
     public enum Direction: Sendable, Hashable {
-        case right, left, down, indent
+        case right, left, down, up, indent, indentLeft
     }
 
     public struct Frame: Sendable, Equatable {
@@ -145,6 +145,9 @@ public enum MindMapLayout {
         case .down:
             engine.placeRoot(rootIndex, direction: .down)
             engine.layoutSide(rootIndex, kids: rootKids, direction: .down)
+        case .up:
+            engine.placeRoot(rootIndex, direction: .up)
+            engine.layoutSide(rootIndex, kids: rootKids, direction: .up)
         case .balanced:
             engine.placeRoot(rootIndex, direction: .right)
             let (right, left) = engine.split(rootKids)
@@ -160,8 +163,14 @@ public enum MindMapLayout {
             }
             engine.layoutSide(rootIndex, kids: right, direction: .right)
             engine.layoutSide(rootIndex, kids: left, direction: .left)
+        case .timelineHorizontal:
+            engine.layoutTimelineHorizontal(rootIndex)
+        case .timelineVertical:
+            engine.layoutTimelineVertical(rootIndex)
         case .tree:
-            engine.layoutIndented(rootIndex)
+            engine.layoutIndented(rootIndex, leftward: false)
+        case .treeLeft:
+            engine.layoutIndented(rootIndex, leftward: true)
         }
         return engine.result(rootIndex: rootIndex)
     }
@@ -305,7 +314,7 @@ public enum MindMapLayout {
 
         mutating func layoutSide(_ rootIndex: Int, kids: [Int], direction: Direction) {
             guard !kids.isEmpty else { return }
-            let vertical = direction == .down
+            let vertical = (direction == .down || direction == .up)
             let siblingGap = vertical ? config.downSiblingGap : config.verticalGap
             let levelGap = vertical ? config.downLevelGap : config.horizontalGap
             func breadth(_ i: Int) -> CGFloat { vertical ? items[i].size.width : items[i].size.height }
@@ -344,8 +353,6 @@ public enum MindMapLayout {
                         y = 0
                     } else {
                         let shift = acc.requiredShift(for: c, gap: siblingGap)
-                        // Even if a tiny leaf doesn't overlap horizontally with deep branches,
-                        // keep sibling order monotonic along the breadth axis.
                         let prevPos = positions[idx - 1]
                         let minOrderY = prevPos + (breadth(children[idx - 1]) + breadth(child)) / 2 + siblingGap
                         y = max(shift, acc.slots.isEmpty ? minOrderY : shift)
@@ -359,7 +366,6 @@ public enum MindMapLayout {
             func contour(_ i: Int) -> SpatialContour {
                 let b = breadth(i)
                 var env = SpatialContour()
-                // Node's own bounding box (include trailing clearance when collapsed pill exists).
                 let pillExtra: CGFloat = items[i].hidden ? 14 : 0
                 env.insert(dMin: dStart[i], dMax: dEnd[i] + pillExtra, lo: -b / 2, hi: b / 2)
 
@@ -372,12 +378,8 @@ public enum MindMapLayout {
                     offset[child] = positions[k] - mid
                 }
 
-                // Add shifted child subtrees into our spatial contour.
                 env.formUnion(with: childAcc, shift: -mid)
 
-                // Add the branch connector fan corridor between `dEnd[i]` and `dStart[firstChild]`
-                // (starting right after the trunk stem so same-column siblings tuck cleanly while
-                // any wide neighbouring box extending into the connector zone is pushed clear!).
                 let corridorStart = (ceil(dEnd[i] / Self.bucketStep) + 1) * Self.bucketStep
                 let corridorEnd = dStart[children[0]]
                 if corridorEnd > corridorStart {
@@ -418,7 +420,9 @@ public enum MindMapLayout {
                     rect = CGRect(x: -start - s.width, y: centre - s.height / 2, width: s.width, height: s.height)
                 case .down:
                     rect = CGRect(x: centre - s.width / 2, y: start, width: s.width, height: s.height)
-                case .indent:
+                case .up:
+                    rect = CGRect(x: centre - s.width / 2, y: -start - s.height, width: s.width, height: s.height)
+                case .indent, .indentLeft:
                     rect = .zero
                 }
                 rects[i] = rect
@@ -432,24 +436,122 @@ public enum MindMapLayout {
             }
         }
 
-        // MARK: Indented tree
+        // MARK: Subtree helpers for Timelines
 
-        mutating func layoutIndented(_ rootIndex: Int) {
-            let s = items[rootIndex].size
-            rects[rootIndex] = CGRect(origin: .zero, size: s)
-            directions[rootIndex] = .indent
-            let rowGap = max(config.verticalGap * 0.85, 12)
-            var cursor = s.height + config.verticalGap * 1.4
-            func walk(_ i: Int, x: CGFloat) {
-                for child in items[i].children {
-                    let size = items[child].size
-                    rects[child] = CGRect(x: x, y: cursor, width: size.width, height: size.height)
-                    directions[child] = .indent
-                    cursor += size.height + rowGap
-                    walk(child, x: x + config.treeIndent)
+        private func subtreeBounds(_ i: Int) -> CGRect {
+            var b = rects[i] ?? .null
+            for child in items[i].children {
+                let cb = subtreeBounds(child)
+                if !cb.isNull {
+                    b = b.isNull ? cb : b.union(cb)
                 }
             }
-            walk(rootIndex, x: config.treeIndent)
+            return b
+        }
+
+        private mutating func shiftSubtree(_ i: Int, dx: CGFloat, dy: CGFloat) {
+            if let r = rects[i] {
+                rects[i] = r.offsetBy(dx: dx, dy: dy)
+            }
+            for child in items[i].children {
+                shiftSubtree(child, dx: dx, dy: dy)
+            }
+        }
+
+        // MARK: Horizontal Alternating Timeline
+
+        mutating func layoutTimelineHorizontal(_ rootIndex: Int) {
+            placeRoot(rootIndex, direction: .right)
+            let rootRect = rects[rootIndex] ?? .zero
+            let milestones = items[rootIndex].children
+            guard !milestones.isEmpty else { return }
+
+            let armGap: CGFloat = config.compact ? 18 : max(26, config.verticalGap * 1.55)
+            let stepGap: CGFloat = config.compact ? 24 : max(38, config.horizontalGap * 0.72)
+            var topRightEdge = rootRect.maxX + stepGap * 0.85
+            var bottomRightEdge = rootRect.maxX + stepGap * 0.85
+            var minSpineX = rootRect.maxX + stepGap * 0.65
+
+            for (idx, ms) in milestones.enumerated() {
+                let msSize = items[ms].size
+                rects[ms] = CGRect(x: -msSize.width / 2, y: -msSize.height / 2, width: msSize.width, height: msSize.height)
+                let subKids = items[ms].children
+                if !subKids.isEmpty {
+                    layoutSide(ms, kids: subKids, direction: .right)
+                }
+                let sub = subtreeBounds(ms)
+                let isTop = (idx % 2 == 0)
+                let targetCenterX: CGFloat
+                let targetCenterY: CGFloat
+                if isTop {
+                    targetCenterX = max(topRightEdge, minSpineX) - sub.minX
+                    targetCenterY = -armGap - sub.maxY
+                } else {
+                    targetCenterX = max(bottomRightEdge, minSpineX) - sub.minX
+                    targetCenterY = armGap - sub.minY
+                }
+                shiftSubtree(ms, dx: targetCenterX, dy: targetCenterY)
+                directions[ms] = isTop ? .up : .down
+
+                let shiftedSub = sub.offsetBy(dx: targetCenterX, dy: targetCenterY)
+                let msMinX = rects[ms]?.minX ?? shiftedSub.minX
+                if isTop {
+                    topRightEdge = shiftedSub.maxX + stepGap
+                } else {
+                    bottomRightEdge = shiftedSub.maxX + stepGap
+                }
+                minSpineX = max(minSpineX + (config.compact ? 24 : 36), msMinX + (config.compact ? 22 : 34))
+            }
+        }
+
+        // MARK: Vertical Timeline
+
+        mutating func layoutTimelineVertical(_ rootIndex: Int) {
+            placeRoot(rootIndex, direction: .down)
+            let rootRect = rects[rootIndex] ?? .zero
+            let milestones = items[rootIndex].children
+            guard !milestones.isEmpty else { return }
+
+            let rowGap: CGFloat = config.compact ? 16 : max(26, config.verticalGap * 1.45)
+            var cursorY = rootRect.maxY + (config.compact ? 22 : 34)
+
+            for ms in milestones {
+                let msSize = items[ms].size
+                rects[ms] = CGRect(x: -msSize.width / 2, y: -msSize.height / 2, width: msSize.width, height: msSize.height)
+                let subKids = items[ms].children
+                if !subKids.isEmpty {
+                    layoutSide(ms, kids: subKids, direction: .right)
+                }
+                let sub = subtreeBounds(ms)
+                let targetCenterY = cursorY - sub.minY
+                shiftSubtree(ms, dx: 0, dy: targetCenterY)
+                directions[ms] = .down
+                cursorY = targetCenterY + sub.maxY + rowGap
+            }
+        }
+
+        // MARK: Indented tree (rightward & leftward)
+
+        mutating func layoutIndented(_ rootIndex: Int, leftward: Bool) {
+            let s = items[rootIndex].size
+            let dir: Direction = leftward ? .indentLeft : .indent
+            rects[rootIndex] = leftward
+                ? CGRect(x: -s.width, y: 0, width: s.width, height: s.height)
+                : CGRect(origin: .zero, size: s)
+            directions[rootIndex] = dir
+            let rowGap = max(config.verticalGap * 0.85, 12)
+            var cursor = s.height + config.verticalGap * 1.4
+            func walk(_ i: Int, indentOffset: CGFloat) {
+                for child in items[i].children {
+                    let size = items[child].size
+                    let x = leftward ? (-indentOffset - size.width) : indentOffset
+                    rects[child] = CGRect(x: x, y: cursor, width: size.width, height: size.height)
+                    directions[child] = dir
+                    cursor += size.height + rowGap
+                    walk(child, indentOffset: indentOffset + config.treeIndent)
+                }
+            }
+            walk(rootIndex, indentOffset: config.treeIndent)
         }
 
         // MARK: Output

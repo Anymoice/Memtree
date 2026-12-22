@@ -397,10 +397,15 @@ private struct MacFolderTree: View {
         ForEach(app.documents(in: parentID)) { doc in
             if let docID = doc.id {
                 NavigationLink(value: MacSidebarItem.document(docID)) {
-                    Label(
-                        doc.title,
-                        systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
-                    )
+                    Label {
+                        Text(doc.title)
+                    } icon: {
+                        if doc.isCardDeck {
+                            Image(systemName: "rectangle.stack.fill")
+                        } else {
+                            Image.mindMapModeIcon
+                        }
+                    }
                     .badge(app.library.counts[docID]?.dueTotal ?? 0)
                 }
                 .contextMenu {
@@ -532,6 +537,13 @@ struct SessionPresenter: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var app = app
         content
+            .sheet(isPresented: $app.isPresentingNewStandaloneCard) {
+                StandaloneCardCreatorSheet(
+                    initialDeckID: app.newStandaloneCardDeckID,
+                    initialFolderID: app.newStandaloneCardFolderID
+                )
+                .environment(app)
+            }
         #if os(iOS)
             .fullScreenCover(item: $app.session) { session in
                 ZStack {

@@ -130,7 +130,7 @@ struct MindMapImportSheet: View {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(Array(parsed.topics.prefix(6).enumerated()), id: \.offset) { _, topic in
                                 HStack(spacing: 6) {
-                                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                                    Image.mindMapModeIcon
                                         .font(.caption2)
                                         .foregroundStyle(.primary)
                                     Text(topic.title)
@@ -260,7 +260,7 @@ struct ApkgImportPromptSheet: View {
                         SettingsRowLabel(title: "重置原有学习进度为新卡", systemImage: "arrow.counterclockwise")
                     }
                     Toggle(isOn: $transfer.importOptions.groupSubdecksAsChapters) {
-                        SettingsRowLabel(title: "子牌组转为导图内章节", systemImage: "list.bullet.indent")
+                        SettingsRowLabel(title: "子牌组转为导图内章节", systemImage: "list.bullet")
                     }
                     Picker(selection: $transfer.importOptions.duplicatePolicy) {
                         Text("更新已有节点").tag(ApkgImportOptions.DuplicatePolicy.update)

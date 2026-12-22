@@ -31,13 +31,23 @@ struct ImportedDeckDetailView: View {
                                 .foregroundStyle(.indigo)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("外部导入学习牌组")
+                            Text("独立学习卡片牌组")
                                 .font(.subheadline.weight(.semibold))
-                            Text("仅作为学习背诵卡片使用 · 完整保留原卡片排版样式与折叠效果")
+                            Text("仅作为学习背诵卡片使用 · 支持五种预设题型与外部导入卡片")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        Button {
+                            app.presentNewStandaloneCard(deckID: store.documentID)
+                        } label: {
+                            Label("新建卡片", systemImage: "plus")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     HStack(spacing: 16) {
@@ -120,6 +130,9 @@ struct ImportedDeckDetailView: View {
                                     }
                                 }
                                 Spacer(minLength: 6)
+                                if let presetKind = store.tree[row.card.nodeID]?.standaloneCardPayload?.kind {
+                                    Pill(text: presetKind.title, tint: .indigo)
+                                }
                                 if row.card.isStarred {
                                     Image(systemName: "star.fill")
                                         .font(.caption)
@@ -181,7 +194,12 @@ struct ImportedDeckDetailView: View {
             await observeDeckCards()
         }
         .sheet(item: $previewCard) { card in
-            DeckRichCardPreviewSheet(card: card, tree: store.tree)
+            DeckRichCardPreviewSheet(
+                card: card,
+                tree: store.tree,
+                onUpdated: { store.reload() }
+            )
+            .environment(app)
         }
     }
 
@@ -216,23 +234,32 @@ struct ImportedDeckDetailView: View {
 }
 
 private struct DeckRichCardPreviewSheet: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let card: Flashcard
     let tree: OutlineTree
+    var onUpdated: (() -> Void)? = nil
     @State private var showBack = true
+    @State private var isEditingStandalone = false
+
+    private var standalonePayload: StandaloneCardPayload? {
+        tree[card.nodeID]?.standaloneCardPayload
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("预览面", selection: $showBack) {
-                        Text("正面（问题）").tag(false)
-                        Text("背面（完整样式与解析）").tag(true)
+                    if standalonePayload?.kind != .singleSided {
+                        Picker("预览面", selection: $showBack) {
+                            Text("正面（问题）").tag(false)
+                            Text("背面（完整样式与解析）").tag(true)
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
 
                     if let projection = CardProjection(card: card, tree: tree) {
-                        CardFace(projection: projection, revealed: showBack)
+                        CardFace(projection: projection, revealed: standalonePayload?.kind == .singleSided ? true : showBack)
                     }
                 }
                 .padding(18)
@@ -243,9 +270,25 @@ private struct DeckRichCardPreviewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                if standalonePayload != nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("编辑") { isEditingStandalone = true }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $isEditingStandalone) {
+                StandaloneCardCreatorSheet(
+                    editingNodeID: card.nodeID,
+                    initialPayload: standalonePayload,
+                    onSaved: {
+                        onUpdated?()
+                        dismiss()
+                    }
+                )
+                .environment(app)
             }
         }
         #if os(macOS)

@@ -16,8 +16,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
-    MARKETING_VERSION: "0.11.0"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "0.12.0"
+    CURRENT_PROJECT_VERSION: "12"
     DEVELOPMENT_TEAM: ""
     # YES only for builds signed with a team that owns iCloud.com.anymoice.memtree
     # (also set CODE_SIGN_ENTITLEMENTS=Memtree/Supporting/Memtree-CloudKit.entitlements).
@@ -60,6 +60,9 @@ targets:
       properties:
         MemtreeCloudKitEnabled: $(MEMTREE_CLOUDKIT)
         NSFaceIDUsageDescription: 使用面容 ID 解锁并保护您的本地思维导图与闪卡知识库。
+        NSLocalNetworkUsageDescription: 在同一局域网内发现您的 Mac、iPhone 与 iPad，实现免账号毫秒级实时直连同步。
+        NSBonjourServices:
+          - _memtree-sync._tcp
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
         CFBundleDocumentTypes:

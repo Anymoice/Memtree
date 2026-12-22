@@ -98,6 +98,20 @@ final class ReviewSession: Identifiable {
     /// Plain expected answer string for character-level LCS recall comparison ("默写校验").
     var expectedAnswerPlainText: String {
         guard let p = projection else { return "" }
+        if let payload = p.standalonePayload {
+            switch payload.kind {
+            case .qa, .singleSided, .vocabulary:
+                return payload.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .multipleChoice:
+                return payload.options
+                    .enumerated()
+                    .filter(\.element.isCorrect)
+                    .map { "\(StandaloneCardPayload.optionLetter($0.offset)). \($0.element.text)" }
+                    .joined(separator: " ")
+            case .cloze:
+                break
+            }
+        }
         switch p.cardType {
         case .cloze:
             return ClozeRenderer.runs(for: p.source, activeIndex: p.clozeIndex, side: .back)
@@ -123,6 +137,37 @@ final class ReviewSession: Identifiable {
     /// Clean spoken utterance text for the current card face (front before flip; full prompt + answer after flip).
     var speechText: String {
         guard let p = projection else { return "" }
+        if let payload = p.standalonePayload {
+            switch payload.kind {
+            case .vocabulary:
+                if revealed {
+                    let parts = [payload.prompt, payload.answer, payload.exampleSentence]
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    return parts.joined(separator: "。")
+                }
+                return payload.prompt
+            case .singleSided:
+                return [payload.prompt, payload.answer]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "。")
+            case .multipleChoice:
+                if revealed {
+                    let correct = payload.options
+                        .enumerated()
+                        .filter(\.element.isCorrect)
+                        .map { "\(StandaloneCardPayload.optionLetter($0.offset)) \($0.element.text)" }
+                        .joined(separator: "，")
+                    return "\(payload.prompt)。正确答案：\(correct)"
+                }
+                return payload.prompt
+            case .qa:
+                return revealed ? "\(payload.prompt)。\(payload.answer)" : payload.prompt
+            case .cloze:
+                break
+            }
+        }
         switch p.cardType {
         case .cloze:
             let body = ClozeRenderer.plainText(p.source, activeIndex: p.clozeIndex, side: revealed ? .back : .front)
@@ -336,6 +381,14 @@ final class ReviewSession: Identifiable {
         }
     }
 
+    func reloadAfterStandaloneEdit() {
+        if let card {
+            trees[card.documentID] = nil
+        }
+        isEditing = false
+        refreshCurrent()
+    }
+
     var currentNode: OutlineNode? {
         guard let card else { return nil }
         return tree?[card.nodeID]
@@ -351,6 +404,10 @@ final class ReviewSession: Identifiable {
         showContext = false
         while position < queue.count {
             if load(queue[position]) {
+                if projection?.standalonePayload?.kind == .singleSided {
+                    revealed = true
+                    revealedBranchCount = totalBranchItems
+                }
                 shownAt = Date()
                 return
             }
@@ -369,8 +426,9 @@ final class ReviewSession: Identifiable {
         if !load(queue[position]) {
             loadCurrent()
         } else {
-            revealed = wasRevealed
-            if wasRevealed {
+            let isSingleSided = projection?.standalonePayload?.kind == .singleSided
+            revealed = wasRevealed || isSingleSided
+            if revealed {
                 revealedBranchCount = totalBranchItems
             }
         }

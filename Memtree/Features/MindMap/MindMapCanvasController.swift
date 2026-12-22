@@ -472,7 +472,8 @@ final class MacCanvasInteractionNSView: NSView {
         case .magnify:
             let ptInScroll = scrollView.convert(event.locationInWindow, from: nil)
             guard scrollView.bounds.contains(ptInScroll) else { return event }
-            let factor = max(0.25, min(2.5, 1.0 + event.magnification))
+            let damped = event.magnification * 0.45
+            let factor = max(0.82, min(1.22, 1.0 + damped))
             let anchor = viewportPoint(for: event.locationInWindow, in: scrollView)
             onFocalZoomFactor?(factor, anchor)
             return nil
@@ -482,9 +483,9 @@ final class MacCanvasInteractionNSView: NSView {
             guard !mods.isEmpty else { return event }
             let ptInScroll = scrollView.convert(event.locationInWindow, from: nil)
             guard scrollView.bounds.contains(ptInScroll) else { return event }
-            let rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 0.0085) : (event.scrollingDeltaY * 0.075)
-            guard abs(rawDelta) > 0.0002 else { return nil }
-            let factor = max(0.72, min(1.38, exp(rawDelta)))
+            let rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 0.0032) : (event.scrollingDeltaY * 0.032)
+            guard abs(rawDelta) > 0.00015 else { return nil }
+            let factor = max(0.88, min(1.14, exp(rawDelta)))
             let anchor = viewportPoint(for: event.locationInWindow, in: scrollView)
             onFocalZoomFactor?(factor, anchor)
             return nil

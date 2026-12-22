@@ -195,68 +195,30 @@ private struct SystemAndPrivacySettingsSection: View {
     }
 }
 
-// MARK: - 2. Cloud Sync (iCloud & Baidu Netdisk)
+// MARK: - 2. Unified Sync Entry (iCloud, WebDAV, LAN Direct, Baidu Netdisk)
 
 private struct CloudSyncOverviewSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let cloud = app.cloud
-        let baidu = app.baiduPan
-
         Section {
-            Toggle(
-                isOn: Binding(
-                    get: { cloud.isEnabled },
-                    set: { cloud.setEnabled($0) }
-                )
-            ) {
-                SettingsRowLabel(title: "iCloud 同步", systemImage: "icloud")
-            }
-            .disabled(!CloudSyncController.isCapable)
-
-            if CloudSyncController.isCapable && cloud.isEnabled {
-                Button {
-                    Task { await cloud.syncNow() }
-                } label: {
-                    HStack {
-                        SettingsRowLabel(title: "立即同步 iCloud", systemImage: "arrow.triangle.2.circlepath.icloud")
-                        Spacer()
-                        if case .syncing = cloud.status {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(cloud.status.label)
-                                .font(.footnote)
-                                .foregroundStyle(cloud.status.isError ? .red : .secondary)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-
             NavigationLink {
-                BaiduPanSyncSubpage()
+                SyncCenterSubpage()
             } label: {
                 HStack {
-                    SettingsRowLabel(title: "百度网盘同步", systemImage: "externaldrive.badge.icloud")
+                    SettingsRowLabel(title: "同步", systemImage: "arrow.triangle.2.circlepath")
                     Spacer()
-                    if baidu.status.isBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(baidu.isConnected ? (baidu.accountName.isEmpty ? "已绑定" : baidu.accountName) : "未绑定")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(app.activeSyncSummaryLabel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
+        } header: {
+            Text("多端同步")
         } footer: {
-            Text(
-                CloudSyncController.isCapable
-                    ? "可任选 Apple iCloud 私有数据库或百度网盘应用目录进行多端增量合并同步，所有冲突均按最新修改时间自动合并。"
-                    : "当前未携带付费 Apple 开发者 CloudKit 签名，可直接使用「百度网盘同步」在 Mac、iPhone 与 iPad 间同步数据。"
-            )
+            Text("整合局域网毫秒级实时直连、WebDAV（坚果云 / NAS）、iCloud 与百度网盘同步。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }

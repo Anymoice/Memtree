@@ -2,9 +2,68 @@ import Charts
 import MindAnkiCore
 import SwiftUI
 
-/// 学习统计: overview metrics (including paste-filtered edited characters & longest streak),
-/// 365-day activity heatmap matrix, interactive Swift Charts with `.chartXSelection` scrubbing probes,
-/// per-document mastery progress leaderboard, FSRS memory stability tiers, and 24-hour golden study distribution.
+enum StatisticsModule: String, CaseIterable, Identifiable {
+    case overview
+    case heatmap
+    case writing
+    case dailyReviews
+    case retention
+    case forecast
+    case leaderboard
+    case stability
+    case hourly
+    case cardStates
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: "总览指标卡片"
+        case .heatmap: "365 天年度热力矩阵"
+        case .writing: "每日编辑文字"
+        case .dailyReviews: "每日复习"
+        case .retention: "正确率趋势"
+        case .forecast: "未来 30 天到期预测"
+        case .leaderboard: "各导图知识库掌握度榜"
+        case .stability: "FSRS 记忆半衰期阶梯分布"
+        case .hourly: "24 小时黄金学习时段"
+        case .cardStates: "卡片状态分布"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .overview: "square.grid.2x2"
+        case .heatmap: "square.grid.3x3.topleft.filled"
+        case .writing: "character.cursor.ibeam"
+        case .dailyReviews: "chart.bar.xaxis"
+        case .retention: "chart.xyaxis.line"
+        case .forecast: "calendar.badge.clock"
+        case .leaderboard: "list.number"
+        case .stability: "brain.head.profile"
+        case .hourly: "clock"
+        case .cardStates: "chart.pie"
+        }
+    }
+
+    static func resolvedOrder(from savedRawValues: [String]) -> [StatisticsModule] {
+        var ordered: [StatisticsModule] = []
+        var seen = Set<StatisticsModule>()
+        for raw in savedRawValues {
+            if let m = StatisticsModule(rawValue: raw), seen.insert(m).inserted {
+                ordered.append(m)
+            }
+        }
+        for m in allCases where seen.insert(m).inserted {
+            ordered.append(m)
+        }
+        return ordered
+    }
+}
+
+/// 学习统计: customizable & reorderable visualization modules, 365-day activity heatmap matrix,
+/// interactive Swift Charts with `.chartXSelection` scrubbing probes, per-document mastery leaderboard,
+/// FSRS memory stability tiers, and 24-hour golden study distribution.
 struct StatisticsView: View {
     @Environment(AppModel.self) private var app
     @State private var range = 30
@@ -18,6 +77,7 @@ struct StatisticsView: View {
     @State private var leaderboard: [DocumentMasteryStat] = []
     @State private var stabilityBuckets: [StabilityBucketStat] = []
     @State private var hourlyStats: [HourlyReviewStat] = []
+    @State private var isCustomizingModules = false
 
     // Interactive Swift Charts scrubbing selections
     @State private var selectedWritingDate: Date?
@@ -25,45 +85,39 @@ struct StatisticsView: View {
     @State private var selectedRetentionDate: Date?
     @State private var selectedForecastOffset: Int?
 
-    private let columns = [GridItem(.adaptive(minimum: 155), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
+
+    private var visibleModules: [StatisticsModule] {
+        let hidden = app.preferences.hiddenStatisticsSections
+        return StatisticsModule.resolvedOrder(from: app.preferences.statisticsSectionOrder)
+            .filter { !hidden.contains($0.rawValue) }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                overviewGrid
-
-                YearlyActivityHeatmapCard(
-                    reviews: yearlyReviews,
-                    writing: yearlyWriting,
-                    streakDays: overview.streakDays,
-                    longestStreakDays: overview.longestStreakDays,
-                    activeStudyDays: overview.activeStudyDays
-                )
-
-                writingChartCard
-                dailyReviewChartCard
-                retentionChartCard
-                forecastChartCard
-
-                if !leaderboard.isEmpty {
-                    DocumentMasteryLeaderboardCard(
-                        items: leaderboard,
-                        onOpenMap: { docID in
-                            app.open(docID)
-                        },
-                        onReviewMap: { docID in
-                            app.startReview(.document(docID), updatesSchedule: false)
-                        }
-                    )
+            let activeModules = visibleModules
+            if activeModules.isEmpty {
+                ContentUnavailableView {
+                    Label("已隐藏全部统计卡片", systemImage: "eye.slash")
+                } description: {
+                    Text("轻点右上角筛选与排序按钮，勾选想要展示的可视化模块。")
+                } actions: {
+                    Button("筛选与排序") {
+                        isCustomizingModules = true
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-
-                stabilityChartCard
-                hourlyChartCard
-                cardStateDonutCard
+                .padding(.top, 80)
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(activeModules) { module in
+                        moduleView(for: module)
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: 920)
+                .frame(maxWidth: .infinity)
             }
-            .padding(20)
-            .frame(maxWidth: 920)
-            .frame(maxWidth: .infinity)
         }
         .background(Theme.groupedBackground)
         .refreshable {
@@ -72,12 +126,65 @@ struct StatisticsView: View {
         }
         .navigationTitle("统计")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
                 rangeFilterMenu
+
+                Button {
+                    isCustomizingModules = true
+                } label: {
+                    Label("筛选与排序", systemImage: "slider.horizontal.3")
+                }
+                .help("筛选和排序可视化统计卡片")
             }
+        }
+        .sheet(isPresented: $isCustomizingModules) {
+            StatisticsModulesCustomizeSheet()
+                .environment(app)
         }
         .task(id: Reload(library: app.library, range: range, documentID: documentID)) {
             load()
+        }
+    }
+
+    @ViewBuilder
+    private func moduleView(for module: StatisticsModule) -> some View {
+        switch module {
+        case .overview:
+            overviewGrid
+        case .heatmap:
+            YearlyActivityHeatmapCard(
+                reviews: yearlyReviews,
+                writing: yearlyWriting,
+                streakDays: overview.streakDays,
+                longestStreakDays: overview.longestStreakDays,
+                activeStudyDays: overview.activeStudyDays
+            )
+        case .writing:
+            writingChartCard
+        case .dailyReviews:
+            dailyReviewChartCard
+        case .retention:
+            retentionChartCard
+        case .forecast:
+            forecastChartCard
+        case .leaderboard:
+            if !leaderboard.isEmpty {
+                DocumentMasteryLeaderboardCard(
+                    items: leaderboard,
+                    onOpenMap: { docID in
+                        app.open(docID)
+                    },
+                    onReviewMap: { docID in
+                        app.startReview(.document(docID), updatesSchedule: false)
+                    }
+                )
+            }
+        case .stability:
+            stabilityChartCard
+        case .hourly:
+            hourlyChartCard
+        case .cardStates:
+            cardStateDonutCard
         }
     }
 
@@ -97,7 +204,7 @@ struct StatisticsView: View {
             StatTile(
                 title: "编辑文字",
                 value: "\(overview.todayTypedChars.formatted()) 字",
-                detail: "累计 \(overview.totalTypedChars.formatted()) 字（不含大段粘贴）",
+                detail: "累计 \(overview.totalTypedChars.formatted()) 字",
                 systemImage: "character.cursor.ibeam",
                 tint: .indigo
             )
@@ -135,9 +242,9 @@ struct StatisticsView: View {
     private var writingChartCard: some View {
         let totalTyped = dailyWriting.reduce(0) { $0 + $1.typedChars }
         let subtitle: String = if let pt = activeWritingPoint {
-            "\(Self.shortDayLabel(pt.day)) · 手打编辑 \(pt.typedChars.formatted()) 字"
+            "\(Self.shortDayLabel(pt.day)) · 编辑 \(pt.typedChars.formatted()) 字"
         } else {
-            "最近 \(range) 天 · 合计 \(totalTyped.formatted()) 字（已排除粘贴）"
+            "最近 \(range) 天 · 合计 \(totalTyped.formatted()) 字"
         }
 
         return ChartCard(title: "每日编辑文字", subtitle: subtitle, highlightSubtitle: activeWritingPoint != nil) {
@@ -158,10 +265,11 @@ struct StatisticsView: View {
                 }
             }
             .chartXSelection(value: $selectedWritingDate)
+            .padding(.trailing, 6)
             .frame(height: 165)
             .overlay {
                 if dailyWriting.allSatisfy({ $0.typedChars == 0 }) {
-                    Text("暂无手打编辑字数记录（大段粘贴与导入不计入）")
+                    Text("暂无编辑字数记录")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -179,7 +287,7 @@ struct StatisticsView: View {
         let subtitle: String = if let pt = activeReviewPoint {
             "\(Self.shortDayLabel(pt.day)) · 共 \(pt.count) 次（复习 \(max(0, pt.count - pt.newCards)) · 新卡 \(pt.newCards)）"
         } else {
-            "最近 \(range) 天 · 合计 \(totalPeriodReviews) 次（手指按住滑动可探查单日）"
+            "最近 \(range) 天 · 合计 \(totalPeriodReviews) 次（按住图表滑动可探查单日）"
         }
 
         return ChartCard(title: "每日复习", subtitle: subtitle, highlightSubtitle: activeReviewPoint != nil) {
@@ -201,6 +309,7 @@ struct StatisticsView: View {
             }
             .chartForegroundStyleScale(["复习": Color.green, "新卡": Color.blue])
             .chartXSelection(value: $selectedReviewDate)
+            .padding(.trailing, 6)
             .frame(height: 180)
         }
     }
@@ -219,7 +328,7 @@ struct StatisticsView: View {
             "非「重来」评分占比"
         }
 
-        return ChartCard(title: "正确率", subtitle: subtitle, highlightSubtitle: activeRetentionPoint != nil) {
+        return ChartCard(title: "正确率趋势", subtitle: subtitle, highlightSubtitle: activeRetentionPoint != nil) {
             Chart {
                 ForEach(nonZero) { stat in
                     LineMark(x: .value("日期", stat.day, unit: .day), y: .value("正确率", stat.retention))
@@ -239,6 +348,7 @@ struct StatisticsView: View {
             }
             .foregroundStyle(.orange)
             .chartXSelection(value: $selectedRetentionDate)
+            .padding(.trailing, 6)
             .frame(height: 160)
             .overlay {
                 if nonZero.isEmpty {
@@ -260,7 +370,7 @@ struct StatisticsView: View {
             let label = pt.dayOffset == 0 ? "今天" : "+\(pt.dayOffset) 天后"
             subtitle = "\(label) · 预计到期 \(pt.count) 张"
         } else {
-            subtitle = "合计 \(totalForecast) 张"
+            subtitle = "未来 30 天合计 \(totalForecast) 张"
         }
 
         return ChartCard(title: "未来 30 天到期预测", subtitle: subtitle, highlightSubtitle: activeForecastPoint != nil) {
@@ -286,6 +396,7 @@ struct StatisticsView: View {
                 }
             }
             .chartXSelection(value: $selectedForecastOffset)
+            .padding(.trailing, 6)
             .frame(height: 160)
         }
     }
@@ -306,7 +417,7 @@ struct StatisticsView: View {
     private var stabilityChartCard: some View {
         let total = stabilityBuckets.reduce(0) { $0 + $1.count }
         let strongCount = stabilityBuckets.filter { $0.id >= 3 }.reduce(0) { $0 + $1.count }
-        let subtitle = total > 0 ? "半衰期 ≥ 15 天稳固卡片 \(strongCount)/\(total) 张" : "基于 FSRS 记忆半衰期（Stability）分层"
+        let subtitle = total > 0 ? "半衰期 ≥ 15 天稳固卡片 \(strongCount)/\(total) 张" : "基于 FSRS 记忆半衰期分层"
 
         return ChartCard(title: "FSRS 记忆半衰期阶梯分布", subtitle: subtitle) {
             Chart(stabilityBuckets) { bucket in
@@ -338,7 +449,7 @@ struct StatisticsView: View {
     private var hourlyChartCard: some View {
         let peak = hourlyStats.max(by: { $0.count < $1.count })
         let subtitle: String = if let peak, peak.count > 0 {
-            "黄金时段 \(peak.hour):00–\(peak.hour + 1):00 · 复习 \(peak.count) 次（正确率 \(peak.retention.formatted(.percent.precision(.fractionLength(0))))）"
+            "黄金时段 \(peak.hour):00–\(peak.hour + 1):00 · 复习 \(peak.count) 次 · 正确率 \(peak.retention.formatted(.percent.precision(.fractionLength(0))))"
         } else {
             "最近 90 天按小时统计"
         }
@@ -361,6 +472,7 @@ struct StatisticsView: View {
                     }
                 }
             }
+            .padding(.trailing, 8)
             .frame(height: 155)
             .overlay {
                 if hourlyStats.allSatisfy({ $0.count == 0 }) {
@@ -380,24 +492,30 @@ struct StatisticsView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
-                HStack(spacing: 24) {
+                HStack(spacing: 16) {
                     Chart(stateSlices, id: \.label) { slice in
                         SectorMark(angle: .value("数量", slice.count), innerRadius: .ratio(0.62), angularInset: 1.5)
                             .foregroundStyle(slice.color)
                             .cornerRadius(3)
                     }
-                    .frame(width: 140, height: 140)
-                    VStack(alignment: .leading, spacing: 8) {
+                    .frame(width: 124, height: 124)
+
+                    VStack(alignment: .leading, spacing: 7) {
                         ForEach(stateSlices, id: \.label) { slice in
-                            HStack {
-                                Circle().fill(slice.color).frame(width: 9, height: 9)
+                            HStack(spacing: 6) {
+                                Circle().fill(slice.color).frame(width: 8, height: 8)
                                 Text(slice.label)
-                                Spacer()
-                                Text("\(slice.count)").monospacedDigit().foregroundStyle(.secondary)
+                                    .font(.footnote)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.84)
+                                Spacer(minLength: 4)
+                                Text("\(slice.count)")
+                                    .font(.footnote.monospacedDigit().weight(.medium))
+                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
-                    .frame(maxWidth: 230)
+                    .frame(maxWidth: 240)
                 }
             }
         }
@@ -596,29 +714,33 @@ private struct YearlyActivityHeatmapCard: View {
         }
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 10) {
                     Text("365 天年度热力矩阵")
                         .font(.headline)
-                    if let inspectedCell {
-                        Text("\(inspectedCell.day.formatted(date: .abbreviated, time: .omitted)) · 复习 \(inspectedCell.reviewCount) 次 · 手打编辑 \(inspectedCell.typedChars.formatted()) 字")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(mode == .reviews ? .green : .indigo)
-                    } else {
-                        Text("累计活跃 \(activeStudyDays) 天 · 当前连续 \(streakDays) 天 · 历史最长 \(longestStreakDays) 天")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Picker("热力维度", selection: $mode) {
+                        ForEach(MetricMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 152)
                 }
-                Spacer(minLength: 8)
-                Picker("热力维度", selection: $mode) {
-                    ForEach(MetricMode.allCases) { m in
-                        Text(m.rawValue).tag(m)
-                    }
+
+                if let inspectedCell {
+                    Text("\(inspectedCell.day.formatted(date: .abbreviated, time: .omitted)) · 复习 \(inspectedCell.reviewCount) 次 · 编辑 \(inspectedCell.typedChars.formatted()) 字")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mode == .reviews ? .green : .indigo)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("累计活跃 \(activeStudyDays) 天 · 当前连续 \(streakDays) 天 · 历史最长 \(longestStreakDays) 天")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 168)
             }
 
             HStack(alignment: .bottom, spacing: 6) {
@@ -730,17 +852,18 @@ private struct DocumentMasteryLeaderboardCard: View {
     var body: some View {
         ChartCard(title: "各导图知识库掌握度榜", subtitle: "按薄弱难点与制卡规模排序") {
             VStack(spacing: 14) {
-                HStack(spacing: 12) {
-                    legendDot("已稳固/熟悉", .green)
-                    legendDot("学习中", .blue)
-                    legendDot("薄弱难点", .red)
-                    legendDot("未学新卡", Color.secondary.opacity(0.35))
-                    Spacer()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        legendDot("已稳固/熟悉", .green)
+                        legendDot("学习中", .blue)
+                        legendDot("薄弱难点", .red)
+                        legendDot("未学新卡", Color.secondary.opacity(0.35))
+                    }
                 }
 
                 ForEach(items.prefix(10)) { item in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Button {
                                 onOpenMap(item.documentID)
                             } label: {
@@ -751,18 +874,9 @@ private struct DocumentMasteryLeaderboardCard: View {
                             }
                             .buttonStyle(.plain)
 
-                            Text("\(item.totalNodes) 节点 · \(item.totalCards) 卡")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-
-                            Spacer()
+                            Spacer(minLength: 6)
 
                             if item.totalCards > 0 {
-                                Text("掌握 \(item.masteryRatio.formatted(.percent.precision(.fractionLength(0))))")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.green)
-
                                 Button {
                                     onReviewMap(item.documentID)
                                 } label: {
@@ -781,6 +895,20 @@ private struct DocumentMasteryLeaderboardCard: View {
                                 .nativeGlassButton()
                                 .controlSize(.mini)
                             }
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("\(item.totalNodes) 节点 · \(item.totalCards) 卡")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+
+                            if item.totalCards > 0 {
+                                Text("掌握 \(item.masteryRatio.formatted(.percent.precision(.fractionLength(0))))")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.green)
+                            }
+                            Spacer()
                         }
 
                         GeometryReader { geo in
@@ -819,12 +947,12 @@ private struct DocumentMasteryLeaderboardCard: View {
     private func legendDot(_ title: String, _ color: Color) -> some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(title).font(.caption2).foregroundStyle(.secondary).fixedSize()
         }
     }
 }
 
-// MARK: - Shared Tile & Card Surfaces
+// MARK: - Shared Tile & Card Surfaces (Stacked Headers — Never Truncates Titles or Subtitles)
 
 private struct StatTile: View {
     var title: String
@@ -838,13 +966,18 @@ private struct StatTile: View {
             Label(title, systemImage: systemImage)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(tint)
+                .lineLimit(1)
             Text(value)
                 .font(.title2.weight(.bold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Text(detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(2)
+                .minimumScaleFactor(0.88)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -864,14 +997,15 @@ private struct ChartCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.headline)
-                Spacer()
-                if let subtitle {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption.weight(highlightSubtitle ? .semibold : .regular))
-                        .foregroundStyle(highlightSubtitle ? .primary : .secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(highlightSubtitle ? Color.primary : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             content
@@ -882,5 +1016,134 @@ private struct ChartCard<Content: View>: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
         )
+    }
+}
+
+// MARK: - Visualization Cards Filter & Reorder Sheet (Item #10)
+
+private struct StatisticsModulesCustomizeSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var orderedModules: [StatisticsModule] = []
+    @State private var hiddenSet: Set<String> = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(orderedModules) { module in
+                        HStack(spacing: 12) {
+                            Image(systemName: module.systemImage)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 24)
+
+                            Text(module.title)
+                                .font(.body)
+
+                            Spacer()
+
+                            #if os(macOS)
+                            HStack(spacing: 2) {
+                                Button {
+                                    moveModule(module, offset: -1)
+                                } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.caption.weight(.bold))
+                                        .frame(width: 22, height: 22)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(orderedModules.first == module)
+
+                                Button {
+                                    moveModule(module, offset: 1)
+                                } label: {
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption.weight(.bold))
+                                        .frame(width: 22, height: 22)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(orderedModules.last == module)
+                            }
+                            .foregroundStyle(.secondary)
+                            #endif
+
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { !hiddenSet.contains(module.rawValue) },
+                                    set: { isVisible in
+                                        if isVisible {
+                                            hiddenSet.remove(module.rawValue)
+                                        } else {
+                                            hiddenSet.insert(module.rawValue)
+                                        }
+                                        persist()
+                                    }
+                                )
+                            )
+                            .labelsHidden()
+                            .tint(Theme.monoToggleTint(colorScheme))
+                        }
+                    }
+                    .onMove { from, to in
+                        orderedModules.move(fromOffsets: from, toOffset: to)
+                        persist()
+                    }
+                } header: {
+                    Text("勾选要显示的可视化卡片，按住右侧拖柄可自由调整顺序")
+                }
+
+                Section {
+                    Button("显示全部并恢复默认排序") {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            orderedModules = StatisticsModule.allCases
+                            hiddenSet.removeAll()
+                            persist()
+                        }
+                    }
+                }
+            }
+            #if os(iOS)
+            .environment(\.editMode, .constant(.active))
+            #endif
+            .navigationTitle("筛选与排序")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        persist()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                orderedModules = StatisticsModule.resolvedOrder(from: app.preferences.statisticsSectionOrder)
+                hiddenSet = app.preferences.hiddenStatisticsSections
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, idealWidth: 500, minHeight: 500, idealHeight: 580)
+        #endif
+    }
+
+    private func moveModule(_ module: StatisticsModule, offset: Int) {
+        guard let idx = orderedModules.firstIndex(of: module) else { return }
+        let target = idx + offset
+        guard orderedModules.indices.contains(target) else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            orderedModules.swapAt(idx, target)
+            persist()
+        }
+    }
+
+    private func persist() {
+        app.preferences.statisticsSectionOrder = orderedModules.map(\.rawValue)
+        app.preferences.hiddenStatisticsSections = hiddenSet
     }
 }

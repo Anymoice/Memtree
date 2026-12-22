@@ -55,6 +55,12 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var mapUniformWidth: Bool
     /// `true` when the mind map uses compact level & sibling spacing ("紧凑导图布局").
     public var mapCompact: Bool
+    /// Node box silhouette (`roundedRect` or `capsule`, schema v9).
+    public var mapNodeShape: MapNodeShape
+    /// Optional custom `#RRGGBB` canvas background hex (`nil` = theme default canvas background, schema v9).
+    public var mapBackgroundHex: String?
+    /// `true` when node note text is expanded inline; `false` collapses to compact yellow note badge (schema v9).
+    public var mapShowNotes: Bool
 
     public init(
         id: RowID? = nil,
@@ -65,13 +71,16 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         createdAt: Date = .now,
         updatedAt: Date = .now,
         mapStructure: MapStructure = .balanced,
-        mapTheme: MapTheme = .mist,
-        mapEdge: MapEdgeStyle = .curve,
+        mapTheme: MapTheme = .mistSlate,
+        mapEdge: MapEdgeStyle = .elbow,
         mapRelationsJson: String = "[]",
         mapGroupsJson: String = "[]",
         isCardDeck: Bool = false,
         mapUniformWidth: Bool = false,
-        mapCompact: Bool = false
+        mapCompact: Bool = false,
+        mapNodeShape: MapNodeShape = .roundedRect,
+        mapBackgroundHex: String? = nil,
+        mapShowNotes: Bool = true
     ) {
         self.id = id
         self.folderID = folderID
@@ -88,6 +97,9 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.isCardDeck = isCardDeck
         self.mapUniformWidth = mapUniformWidth
         self.mapCompact = mapCompact
+        self.mapNodeShape = mapNodeShape
+        self.mapBackgroundHex = HexColorValidator.normalize(mapBackgroundHex)
+        self.mapShowNotes = mapShowNotes
     }
 
     public var mapRelations: [MindMapRelation] {
@@ -120,6 +132,14 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
                 mapGroupsJson = "[]"
             }
         }
+    }
+
+    /// Whether the effective canvas background (custom override or theme default) is dark.
+    public var hasDarkCanvasBackground: Bool {
+        if let hex = mapBackgroundHex, let customDark = HexColorValidator.isDark(hex) {
+            return customDark
+        }
+        return mapTheme.isDarkTheme
     }
 }
 
@@ -157,6 +177,8 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
     public var richFrontHTML: String?
     public var richBackHTML: String?
     public var richCSS: String?
+    // Standalone preset card payload JSON (schema v9, used in `isCardDeck` standalone decks)
+    public var cardTemplateJson: String?
 
     public init(
         id: RowID? = nil,
@@ -179,7 +201,8 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         markers: String = "",
         richFrontHTML: String? = nil,
         richBackHTML: String? = nil,
-        richCSS: String? = nil
+        richCSS: String? = nil,
+        cardTemplateJson: String? = nil
     ) {
         self.id = id
         self.documentID = documentID
@@ -202,6 +225,12 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         self.richFrontHTML = richFrontHTML
         self.richBackHTML = richBackHTML
         self.richCSS = richCSS
+        self.cardTemplateJson = cardTemplateJson
+    }
+
+    public var standaloneCardPayload: StandaloneCardPayload? {
+        get { StandaloneCardPayload.decode(cardTemplateJson) }
+        set { cardTemplateJson = newValue?.encodedJSON() }
     }
 
     /// Clamped heading level (`0...4`, where `0` = body `T` and `1...4` = `H1`…`H4`).

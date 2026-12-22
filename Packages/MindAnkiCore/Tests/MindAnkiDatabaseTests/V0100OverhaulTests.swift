@@ -13,7 +13,7 @@ struct V0100OverhaulTests {
         let doc = try outlineA.createDocument(
             title: "v0.10 导图模板测试",
             mapStructure: .right,
-            mapTheme: .underline,
+            mapTheme: .pureLine,
             mapEdge: .elbow,
             mapUniformWidth: true,
             mapCompact: true
@@ -21,21 +21,21 @@ struct V0100OverhaulTests {
         let docID = try #require(doc.id)
 
         let loaded = try #require(try outlineA.document(docID))
-        #expect(loaded.mapTheme == .underline)
+        #expect(loaded.mapTheme == .pureLine)
         #expect(loaded.mapEdge == .elbow)
         #expect(loaded.mapUniformWidth == true)
         #expect(loaded.mapCompact == true)
 
         let snapBefore = try outlineA.captureUndoSnapshot(docID)
-        try outlineA.setMapPresentation(docID, theme: .capsule, uniformWidth: false, compact: false)
+        try outlineA.setMapPresentation(docID, theme: .plainPage, uniformWidth: false, compact: false)
         let toggled = try #require(try outlineA.document(docID))
-        #expect(toggled.mapTheme == .capsule)
+        #expect(toggled.mapTheme == .plainPage)
         #expect(toggled.mapUniformWidth == false)
         #expect(toggled.mapCompact == false)
 
         try outlineA.restoreUndoSnapshot(snapBefore)
         let restored = try #require(try outlineA.document(docID))
-        #expect(restored.mapTheme == .underline)
+        #expect(restored.mapTheme == .pureLine)
         #expect(restored.mapUniformWidth == true)
         #expect(restored.mapCompact == true)
 
@@ -52,7 +52,7 @@ struct V0100OverhaulTests {
 
         let docsB = try OutlineRepository(dbB).documents()
         let docB = try #require(docsB.first(where: { $0.title == "v0.10 导图模板测试" }))
-        #expect(docB.mapTheme == .underline)
+        #expect(docB.mapTheme == .pureLine)
         #expect(docB.mapUniformWidth == true)
         #expect(docB.mapCompact == true)
 
@@ -61,11 +61,14 @@ struct V0100OverhaulTests {
         #expect(settingsB.countdownGoal()?.title == "期末大考")
     }
 
-    @Test("MapTheme includes 12 templates and NodeMarker provides 64 categorized symbols & stickers")
+    @Test("MapTheme includes 15 light/dark palettes and NodeMarker provides 64 categorized symbols & stickers")
     func templatesAndSixtyFourMarkers() {
-        #expect(MapTheme.allCases.count == 12)
-        #expect(MapTheme.underline.rawValue == "underline")
-        #expect(MapTheme.capsule.rawValue == "capsule")
+        #expect(MapTheme.allCases.count == 15)
+        #expect(MapTheme.themes(in: .minimal).count == 3)
+        #expect(MapTheme.themes(in: .light).count == 6)
+        #expect(MapTheme.themes(in: .dark).count == 6)
+        #expect(MapTheme.compatible(rawValue: "underline") == .pureLine)
+        #expect(MapTheme.compatible(rawValue: "capsule") == .plainPage)
 
         #expect(NodeMarker.allCases.count == 64)
         let groupedCount = NodeMarker.Category.allCases.reduce(0) { $0 + NodeMarker.markers(in: $1).count }

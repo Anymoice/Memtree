@@ -54,13 +54,36 @@ final class AppModel {
     let updater = UpdateChecker()
     let cloud = CloudSyncController()
     let baiduPan = BaiduPanSyncController()
+    let webdav = WebDAVSyncController()
+    let folderSync = FolderSyncController()
+    let lanSync = LanPeerSyncController()
     let transfer = TransferController()
     let biometricLock = BiometricLockController()
     let reminders = ReviewReminderController()
     let snapshots = LocalSnapshotManager()
 
+    /// Global presentation state for standalone「新建卡片」sheet (pure card decks only, never mind map).
+    var isPresentingNewStandaloneCard = false
+    var newStandaloneCardDeckID: RowID?
+    var newStandaloneCardFolderID: RowID?
+
     init() {
         transfer.app = self
+    }
+
+    func presentNewStandaloneCard(deckID: RowID? = nil, folderID: RowID? = nil) {
+        newStandaloneCardDeckID = deckID
+        newStandaloneCardFolderID = folderID
+        isPresentingNewStandaloneCard = true
+    }
+
+    var activeSyncSummaryLabel: String {
+        var active: [String] = []
+        if lanSync.isEnabled { active.append("局域网") }
+        if webdav.isConfigured { active.append("WebDAV") }
+        if folderSync.isConfigured || (CloudSyncController.isCapable && cloud.isEnabled) { active.append("iCloud") }
+        if baiduPan.isConnected { active.append("百度网盘") }
+        return active.isEmpty ? "未开启" : active.joined(separator: " · ")
     }
 
     struct Banner: Identifiable, Equatable {
@@ -97,6 +120,9 @@ final class AppModel {
             SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
             cloud.start(database: db)
             baiduPan.start(database: db)
+            webdav.start(database: db)
+            folderSync.start(database: db)
+            lanSync.start(database: db)
             updater.checkAutomaticallyIfDue()
         } catch {
             launchState = .failed(String(describing: error))
@@ -189,6 +215,7 @@ final class AppModel {
                         }
                         self.library = snapshot
                         self.reminders.reschedule(dueCount: self.totalDue)
+                        self.lanSync.notifyLocalChange()
                         if docsChanged {
                             SpotlightIndexer.reindex(database: db, enabled: self.preferences.enableSpotlightIndexing)
                         }
@@ -470,24 +497,51 @@ final class AppModel {
     }
 
     /// Native Apple pull-to-refresh action for `文件`, `卡片`, and `统计`:
-    /// synchronizes with Baidu Netdisk (and iCloud if enabled) and refreshes due counts.
+    /// synchronizes across any enabled sync channels (LAN, WebDAV, iCloud Drive Folder, CloudKit, Baidu Netdisk).
     func pullToRefreshSync() async {
         guard let db = database else { return }
-        var ranRemoteSync = false
+        var syncedChannels: [String] = []
+        var firstError: String?
+
+        if lanSync.isEnabled && !lanSync.peers.isEmpty {
+            await lanSync.syncWithAllPeers()
+            if case let .failed(msg) = lanSync.status {
+                firstError = firstError ?? msg
+            } else {
+                syncedChannels.append("局域网")
+            }
+        }
+
+        if webdav.isConfigured {
+            await webdav.syncNow()
+            if case let .failed(msg) = webdav.status {
+                firstError = firstError ?? msg
+            } else {
+                syncedChannels.append("WebDAV")
+            }
+        }
+
+        if folderSync.isConfigured {
+            await folderSync.syncNow()
+            if case let .failed(msg) = folderSync.status {
+                firstError = firstError ?? msg
+            } else {
+                syncedChannels.append("iCloud 文件夹")
+            }
+        }
 
         if baiduPan.isConnected {
-            ranRemoteSync = true
             await baiduPan.syncNow()
             if case let .failed(msg) = baiduPan.status {
-                banner = Banner(message: "百度网盘同步失败：\(msg)", isError: true)
+                firstError = firstError ?? "百度网盘同步失败：\(msg)"
             } else {
-                info("已与百度网盘完成同步")
+                syncedChannels.append("百度网盘")
             }
         }
 
         if cloud.isEnabled {
-            ranRemoteSync = true
             await cloud.syncNow()
+            syncedChannels.append("iCloud")
         }
 
         reloadSettings()
@@ -503,8 +557,12 @@ final class AppModel {
             reminders.reschedule(dueCount: totalDue)
         }
 
-        if !ranRemoteSync {
-            info("尚未绑定百度网盘，前往「设置 → 百度网盘同步」绑定后即可下拉同步")
+        if let firstError {
+            banner = Banner(message: firstError, isError: true)
+        } else if !syncedChannels.isEmpty {
+            info("已完成同步：\(syncedChannels.joined(separator: " · "))")
+        } else {
+            info("前往「设置 → 同步」开启局域网、WebDAV、iCloud 或百度网盘后即可下拉同步")
         }
     }
 
@@ -543,7 +601,8 @@ final class AppModel {
                 dailyNewLimit: preferences.defaultDailyNewLimit,
                 mapStructure: preferences.defaultMapStructure,
                 mapTheme: preferences.defaultMapTheme,
-                mapEdge: preferences.defaultMapEdge
+                mapEdge: preferences.defaultMapEdge,
+                mapNodeShape: preferences.defaultMapNodeShape
             )
             if let docID = doc.id {
                 open(docID)

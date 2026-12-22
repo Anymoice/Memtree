@@ -166,8 +166,8 @@ public struct MindMapImporter: Sendable {
         into folderID: RowID? = nil,
         dailyNewLimit: Int = Document.defaultDailyNewLimit,
         mapStructure: MapStructure = .balanced,
-        mapTheme: MapTheme = .mist,
-        mapEdge: MapEdgeStyle = .curve,
+        mapTheme: MapTheme = .mistSlate,
+        mapEdge: MapEdgeStyle = .elbow,
         now: Date = .now
     ) throws -> [Document] {
         guard !maps.isEmpty else { throw MindMapImportError.emptyContent }

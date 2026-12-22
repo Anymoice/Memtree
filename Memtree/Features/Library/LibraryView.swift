@@ -52,6 +52,11 @@ struct NewAndImportMenu: View {
                 Label("新建思维导图", systemImage: "doc.badge.plus")
             }
             Button {
+                app.presentNewStandaloneCard(folderID: folderID)
+            } label: {
+                Label("新建卡片", systemImage: "rectangle.stack.badge.plus")
+            }
+            Button {
                 prompt = NamePrompt(kind: .newFolder(parent: folderID), text: "")
             } label: {
                 Label("新建文件夹", systemImage: "folder.badge.plus")
@@ -118,6 +123,11 @@ struct FolderContextMenuItems: View {
             prompt = NamePrompt(kind: .newDocument(folder: folder.id), text: "")
         } label: {
             Label("新建思维导图", systemImage: "doc.badge.plus")
+        }
+        Button {
+            app.presentNewStandaloneCard(folderID: folder.id)
+        } label: {
+            Label("新建卡片", systemImage: "rectangle.stack.badge.plus")
         }
         Button {
             prompt = NamePrompt(kind: .newFolder(parent: folder.id), text: "")
@@ -260,10 +270,15 @@ struct FolderContents: View {
         ForEach(app.documents(in: parentID)) { doc in
             if let docID = doc.id {
                 NavigationLink(value: docID) {
-                    Label(
-                        doc.title,
-                        systemImage: doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
-                    )
+                    Label {
+                        Text(doc.title)
+                    } icon: {
+                        if doc.isCardDeck {
+                            Image(systemName: "rectangle.stack.fill")
+                        } else {
+                            Image.mindMapModeIcon
+                        }
+                    }
                     .badge(app.library.counts[docID]?.dueTotal ?? 0)
                 }
                 .contextMenu {
@@ -391,6 +406,7 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
 /// - System `ToolbarItemGroup` grouping `+` and `⋯` into a genuine Liquid Glass toolbar capsule
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     var folderID: RowID? = nil
     var folderTitle: String? = nil
     @State private var query = ""
@@ -590,10 +606,11 @@ struct LibraryView: View {
     @ViewBuilder
     private func documentRow(_ doc: Document, docID did: RowID) -> some View {
         let c = app.library.counts[did] ?? DeckCounts()
-        let iconTint: Color = doc.isCardDeck ? .indigo : doc.mapTheme.palette.rootFill
-        let iconName = doc.isCardDeck ? "rectangle.stack.fill" : "point.3.connected.trianglepath.dotted"
+        let iconTint: Color = doc.isCardDeck
+            ? (colorScheme == .dark ? Color(hex: 0x8B93FF) : .indigo)
+            : doc.mapTheme.uiIconTint(for: colorScheme)
         let subtitle: String = if doc.isCardDeck {
-            "导入牌组 · \(c.total) 张卡片"
+            "卡片牌组 · \(c.total) 张卡片"
         } else if c.total > 0 {
             "\(c.total) 张卡片 · \(doc.mapTheme.title)"
         } else {
@@ -603,11 +620,21 @@ struct LibraryView: View {
         let rowContent = HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(iconTint.opacity(0.14))
+                    .fill(iconTint.opacity(colorScheme == .dark ? 0.22 : 0.14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(iconTint.opacity(colorScheme == .dark ? 0.34 : 0.10), lineWidth: 0.7)
+                    )
                     .frame(width: 32, height: 32)
-                Image(systemName: iconName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(iconTint)
+                if doc.isCardDeck {
+                    Image(systemName: "rectangle.stack.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(iconTint)
+                } else {
+                    Image.mindMapModeIcon
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(iconTint)
+                }
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(doc.title)

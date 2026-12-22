@@ -36,9 +36,17 @@ enum DocumentViewMode: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .outline: "list.bullet.indent"
-        case .mindMap: "point.3.connected.trianglepath.dotted"
+        case .outline: "list.bullet"
+        case .mindMap: "list.bullet.indent"
         case .split: "rectangle.split.2x1"
+        }
+    }
+
+    var iconImage: Image {
+        switch self {
+        case .outline: Image.outlineModeIcon
+        case .mindMap: Image.mindMapModeIcon
+        case .split: Image(systemName: "rectangle.split.2x1")
         }
     }
 }
@@ -663,12 +671,32 @@ final class DocumentStore {
     // MARK: Map presentation & XMind annotations
 
     var mapStructure: MapStructure { document?.mapStructure ?? .balanced }
-    var mapTheme: MapTheme { document?.mapTheme ?? .mist }
-    var mapEdge: MapEdgeStyle { document?.mapEdge ?? .curve }
+    var mapTheme: MapTheme { document?.mapTheme ?? .mistSlate }
+    var mapEdge: MapEdgeStyle { document?.mapEdge ?? .elbow }
+    var mapNodeShape: MapNodeShape { document?.mapNodeShape ?? .roundedRect }
+    var mapBackgroundHex: String? { document?.mapBackgroundHex }
+    var mapShowNotes: Bool { document?.mapShowNotes ?? true }
+    var hasDarkCanvas: Bool { document?.hasDarkCanvasBackground ?? mapTheme.isDarkTheme }
     var mapUniformWidth: Bool { document?.mapUniformWidth ?? false }
     var mapCompact: Bool { document?.mapCompact ?? false }
     var mapRelations: [MindMapRelation] { document?.mapRelations ?? [] }
     var mapGroups: [MindMapGroup] { document?.mapGroups ?? [] }
+
+    var currentStructurePreset: MapStructurePreset {
+        MapStructurePreset(structure: mapStructure, nodeShape: mapNodeShape, edgeStyle: mapEdge)
+    }
+
+    func setMapStructurePreset(_ preset: MapStructurePreset) {
+        recordUndoCheckpoint()
+        app.perform {
+            try repo.setMapPresentation(
+                documentID,
+                structure: preset.structure,
+                edge: preset.edgeStyle,
+                nodeShape: preset.nodeShape
+            )
+        }
+    }
 
     func setMapStructure(_ structure: MapStructure) {
         recordUndoCheckpoint()
@@ -677,13 +705,26 @@ final class DocumentStore {
 
     func setMapTheme(_ theme: MapTheme) {
         recordUndoCheckpoint()
-        let autoEdge: MapEdgeStyle? = ((theme.isUnderlineTemplate || theme.isCapsuleTemplate) && mapEdge == .curve) ? .elbow : nil
-        app.perform { try repo.setMapPresentation(documentID, theme: theme, edge: autoEdge) }
+        app.perform { try repo.setMapPresentation(documentID, theme: theme) }
     }
 
     func setMapEdge(_ edge: MapEdgeStyle) {
         recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, edge: edge) }
+    }
+
+    func setMapNodeShape(_ shape: MapNodeShape) {
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, nodeShape: shape) }
+    }
+
+    func setMapBackgroundHex(_ hex: String?) {
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, backgroundHex: .some(hex)) }
+    }
+
+    func setMapShowNotes(_ showNotes: Bool) {
+        app.perform { try repo.setMapPresentation(documentID, showNotes: showNotes) }
     }
 
     func setMapUniformWidth(_ uniformWidth: Bool) {

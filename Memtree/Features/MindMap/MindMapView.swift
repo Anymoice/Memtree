@@ -9,18 +9,22 @@ import UniformTypeIdentifiers
 /// map structure, theme template, custom width, XMind markers/numbering, and inline note.
 struct MapNodeStyle: Hashable {
     var depth: Int
-    var theme: MapTheme = .ocean
+    var theme: MapTheme = .mistSlate
+    var nodeShape: MapNodeShape = .roundedRect
     var compact: Bool = false
     var heading: Int = 0
     var textStyle: NodeTextStyle = []
     var underlineTopic = false
-    /// Primary topic (`depth == 1`) in `.underline` template (`image1.png`): unboxed bold text over a thick colored bar.
+    /// Primary topic (`depth == 1`) in underline-accent themes: unboxed bold text over a thick colored bar.
     var thickPrimaryUnderline = false
-    /// Root or primary topic (`depth <= 1`) in `.capsule` template (`image2.png`): full pill capsule.
+    /// Boxed node using stadium pill silhouette (`nodeShape == .capsule`).
     var fullCapsule = false
     var isDone = false
     var markerCount: Int = 0
     var numberPrefix: String?
+    /// True whenever the node has a non-empty note (renders the yellow note badge next to the title even when `showNotes == false`).
+    var hasNoteBadge = false
+    /// Populated only when `showNotes == true` so toggling off note display collapses inline note boxes while keeping `hasNoteBadge`.
     var noteText: String?
     var imageFilenames: [String] = []
     var isEditingNote = false
@@ -32,7 +36,9 @@ struct MapNodeStyle: Hashable {
         depth: Int,
         node: OutlineNode?,
         structure: MapStructure,
-        theme: MapTheme = .ocean,
+        theme: MapTheme = .mistSlate,
+        nodeShape: MapNodeShape = .roundedRect,
+        showNotes: Bool = true,
         compact: Bool = false,
         numberPrefix: String? = nil,
         overrideWidth: CGFloat? = nil,
@@ -40,6 +46,7 @@ struct MapNodeStyle: Hashable {
     ) {
         self.depth = depth
         self.theme = theme
+        self.nodeShape = nodeShape
         self.compact = compact
         heading = node?.heading ?? 0
         textStyle = node?.textStyle ?? []
@@ -49,9 +56,15 @@ struct MapNodeStyle: Hashable {
         self.isEditingNote = isEditingNote
         imageFilenames = node.map { MathAndMediaFormatter.extractImageFilenames($0.content) } ?? []
         if let rawNote = node?.note?.trimmingCharacters(in: .whitespacesAndNewlines), !rawNote.isEmpty {
-            let formattedNote = MathAndMediaFormatter.formatInlineMath(MathAndMediaFormatter.stripImageMarkdown(rawNote))
-            noteText = formattedNote.isEmpty ? rawNote : formattedNote
+            hasNoteBadge = true
+            if showNotes {
+                let formattedNote = MathAndMediaFormatter.formatInlineMath(MathAndMediaFormatter.stripImageMarkdown(rawNote))
+                noteText = formattedNote.isEmpty ? rawNote : formattedNote
+            } else {
+                noteText = nil
+            }
         } else {
+            hasNoteBadge = false
             noteText = nil
         }
         if let overrideWidth {
@@ -62,9 +75,10 @@ struct MapNodeStyle: Hashable {
             customWidth = nil
         }
         let plainSingleBlock = noteText == nil && imageFilenames.isEmpty && !isEditingNote
-        thickPrimaryUnderline = theme.isUnderlineTemplate && depth == 1 && structure.usesUnderlineTopics && plainSingleBlock
-        fullCapsule = theme.isCapsuleTemplate && (depth == 0 || depth == 1)
-        underlineTopic = (depth >= 2 && structure.usesUnderlineTopics && plainSingleBlock) || thickPrimaryUnderline
+        thickPrimaryUnderline = theme.isUnderlineTemplate && depth == 1 && structure.usesUnderlineTopics && plainSingleBlock && nodeShape != .capsule
+        underlineTopic = (depth >= 2 && structure.usesUnderlineTopics && plainSingleBlock && nodeShape != .capsule && theme.palette.subtopicCardFill == nil)
+            || thickPrimaryUnderline
+        fullCapsule = (nodeShape == .capsule) && !underlineTopic && !(depth == 0 && theme.palette.rootIsUnderline)
     }
 
     var fontSize: CGFloat {
@@ -110,7 +124,7 @@ struct MapNodeStyle: Hashable {
         if underlineTopic {
             return CGSize(width: 7, height: max(3.5, 5 - vTrim * 0.7))
         }
-        return CGSize(width: 11, height: max(5, 7 - vTrim))
+        return CGSize(width: fullCapsule ? 14 : 11, height: max(5, 7 - vTrim))
     }
 
     var cornerRadius: CGFloat {
@@ -122,7 +136,7 @@ struct MapNodeStyle: Hashable {
         }
     }
 
-    /// Leading width occupied by completion checkmark + XMind markers + sequence number prefix.
+    /// Leading width occupied by completion checkmark + markers + sequence number prefix.
     var leadingAccessoryWidth: CGFloat {
         var w: CGFloat = 0
         if isDone { w += 19 }
@@ -131,6 +145,11 @@ struct MapNodeStyle: Hashable {
             w += CGFloat(prefix.count) * (fontSize * 0.58) + 8
         }
         return w
+    }
+
+    /// Trailing width reserved for the warm-yellow note indicator icon next to the title.
+    var trailingAccessoryWidth: CGFloat {
+        hasNoteBadge ? 20 : 0
     }
 }
 
@@ -144,6 +163,8 @@ final class MindMapMeasurer {
         var themeKind: Int
         var compact: Bool
         var underline: Bool
+        var hasNoteBadge: Bool
+        var showNoteBody: Bool
         var numberPrefix: String?
         var customWidth: Int
         var isEditingNote: Bool
@@ -165,6 +186,8 @@ final class MindMapMeasurer {
                 themeKind: themeKind,
                 compact: style.compact,
                 underline: style.underlineTopic,
+                hasNoteBadge: style.hasNoteBadge,
+                showNoteBody: style.noteText != nil,
                 numberPrefix: style.numberPrefix,
                 customWidth: style.customWidth.map { Int($0.rounded()) } ?? -1,
                 isEditingNote: style.isEditingNote
@@ -186,7 +209,8 @@ final class MindMapMeasurer {
         let pad = style.padding
         let fixedOuterWidth = style.customWidth.map { min(max($0, CGFloat(NodeWidth.min)), CGFloat(NodeWidth.max)) }
         let availableContentWidth = fixedOuterWidth.map { max(44, $0 - pad.width * 2 - 4) } ?? defaultMaxWidth
-        let titleAvailWidth = max(36, availableContentWidth - style.leadingAccessoryWidth)
+        let accessoryWidth = style.leadingAccessoryWidth + style.trailingAccessoryWidth
+        let titleAvailWidth = max(36, availableContentWidth - accessoryWidth)
 
         let fs = style.fontSize * (style.isBold ? 1.04 : 1.0)
         let lineHeight = ceil(style.fontSize * 1.32)
@@ -212,8 +236,8 @@ final class MindMapMeasurer {
             maxLineWidth = max(maxLineWidth, min(lineW, titleAvailWidth))
         }
 
-        let contentWidth = ceil(max(maxLineWidth, fs)) + style.leadingAccessoryWidth
-        let contentHeight = max(CGFloat(max(totalLines, 1)) * lineHeight, style.markerCount > 0 ? 18 : 0)
+        let contentWidth = ceil(max(maxLineWidth, fs)) + accessoryWidth
+        let contentHeight = max(CGFloat(max(totalLines, 1)) * lineHeight, (style.markerCount > 0 || style.hasNoteBadge) ? 18 : 0)
         let finalWidth = fixedOuterWidth ?? (contentWidth + pad.width * 2 + 8)
         let finalHeight = contentHeight + pad.height * 2
         return CGSize(width: ceil(finalWidth), height: ceil(finalHeight))
@@ -221,7 +245,8 @@ final class MindMapMeasurer {
 
     func size(_ text: String, style: MapNodeStyle) -> CGSize {
         let widthTag = style.customWidth.map { "\(Int($0.rounded()))" } ?? "auto"
-        let key = "\(style.fontSize)|\(style.isBold)|\(style.isSemibold)|\(Int(style.leadingAccessoryWidth))|\(style.depth)|\(style.padding.width)x\(style.padding.height)|\(style.underlineTopic)|\(style.isEditingNote)|\(style.imageFilenames.count)|\(widthTag)|\(text)|\(style.noteText ?? "")"
+        let accessoryWidth = style.leadingAccessoryWidth + style.trailingAccessoryWidth
+        let key = "\(style.fontSize)|\(style.isBold)|\(style.isSemibold)|\(Int(accessoryWidth))|\(style.depth)|\(style.padding.width)x\(style.padding.height)|\(style.underlineTopic)|\(style.fullCapsule)|\(style.isEditingNote)|\(style.imageFilenames.count)|\(widthTag)|\(text)|\(style.noteText ?? "")"
         if let cached = cache[key] { return cached }
 
         let pad = style.padding
@@ -233,7 +258,7 @@ final class MindMapMeasurer {
             availableContentWidth = defaultMaxWidth
         }
 
-        let titleAvailWidth = max(36, availableContentWidth - style.leadingAccessoryWidth)
+        let titleAvailWidth = max(36, availableContentWidth - accessoryWidth)
         let label = text.isEmpty ? " " : text
         let titleRect = NSAttributedString(string: label, attributes: [.font: style.platformFont])
             .boundingRect(
@@ -242,8 +267,8 @@ final class MindMapMeasurer {
                 context: nil
             )
 
-        var contentWidth = ceil(min(titleRect.width, titleAvailWidth)) + style.leadingAccessoryWidth
-        var contentHeight = max(ceil(titleRect.height), style.markerCount > 0 ? 18 : 0)
+        var contentWidth = ceil(min(titleRect.width, titleAvailWidth)) + accessoryWidth
+        var contentHeight = max(ceil(titleRect.height), (style.markerCount > 0 || style.hasNoteBadge) ? 18 : 0)
 
         if !style.imageFilenames.isEmpty {
             contentWidth = max(contentWidth, min(availableContentWidth, 148))
@@ -531,15 +556,22 @@ enum MindMapEdges {
             let border = CGPoint(x: a.midX, y: a.maxY)
             let fork = CGPoint(x: a.midX, y: min(a.maxY + stem, b.minY - 6))
             return (border, fork, CGPoint(x: b.midX, y: b.minY))
+        case .up:
+            let border = CGPoint(x: a.midX, y: a.minY)
+            let fork = CGPoint(x: a.midX, y: max(a.minY - stem, b.maxY + 6))
+            return (border, fork, CGPoint(x: b.midX, y: b.maxY))
         case .indent:
             let border = CGPoint(x: a.minX + 14, y: a.maxY)
             return (border, border, CGPoint(x: b.minX, y: b.midY))
+        case .indentLeft:
+            let border = CGPoint(x: a.maxX - 14, y: a.maxY)
+            return (border, border, CGPoint(x: b.maxX, y: b.midY))
         }
     }
 
     static func controls(_ s: CGPoint, _ e: CGPoint, _ direction: MindMapLayout.Direction) -> (CGPoint, CGPoint) {
         switch direction {
-        case .down:
+        case .down, .up:
             let dy = (e.y - s.y) * 0.48
             return (CGPoint(x: s.x, y: s.y + dy), CGPoint(x: e.x, y: e.y - dy))
         default:
@@ -554,9 +586,9 @@ enum MindMapEdges {
         if border != s {
             p.addLine(to: s)
         }
-        if direction == .indent {
+        if direction == .indent || direction == .indentLeft {
             let corner = CGPoint(x: s.x, y: e.y)
-            if style == .straight {
+            if style == .orthogonal {
                 p.addLine(to: corner)
             } else {
                 let r = min(8, abs(e.y - s.y), abs(e.x - s.x))
@@ -566,13 +598,22 @@ enum MindMapEdges {
             return p
         }
         switch style {
-        case .curve, .tapered:
+        case .curve:
             let (c1, c2) = controls(s, e, direction)
             p.addCurve(to: e, control1: c1, control2: c2)
-        case .straight:
+        case .orthogonal:
+            if direction == .down || direction == .up {
+                let midY = s.y + (e.y - s.y) * 0.5
+                p.addLine(to: CGPoint(x: s.x, y: midY))
+                p.addLine(to: CGPoint(x: e.x, y: midY))
+            } else {
+                let midX = s.x + (e.x - s.x) * 0.5
+                p.addLine(to: CGPoint(x: midX, y: s.y))
+                p.addLine(to: CGPoint(x: midX, y: e.y))
+            }
             p.addLine(to: e)
         case .elbow:
-            if direction == .down {
+            if direction == .down || direction == .up {
                 let midY = s.y + (e.y - s.y) * 0.5
                 if abs(e.x - s.x) < 0.5 { p.addLine(to: e); return p }
                 let r = min(9, abs(e.x - s.x) / 2, abs(midY - s.y))
@@ -590,40 +631,10 @@ enum MindMapEdges {
         return p
     }
 
-    static func tapered(_ s: CGPoint, _ e: CGPoint, direction: MindMapLayout.Direction, w0: CGFloat, w1: CGFloat) -> Path {
-        let (c1, c2) = controls(s, e, direction)
-        let n = 18
-        var left: [CGPoint] = []
-        var right: [CGPoint] = []
-        left.reserveCapacity(n + 1)
-        right.reserveCapacity(n + 1)
-        for i in 0...n {
-            let t = CGFloat(i) / CGFloat(n), u = 1 - t
-            let pt = CGPoint(
-                x: u * u * u * s.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * e.x,
-                y: u * u * u * s.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * e.y
-            )
-            var d = CGPoint(
-                x: 3 * u * u * (c1.x - s.x) + 6 * u * t * (c2.x - c1.x) + 3 * t * t * (e.x - c2.x),
-                y: 3 * u * u * (c1.y - s.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (e.y - c2.y)
-            )
-            let len = max(hypot(d.x, d.y), 0.0001)
-            d = CGPoint(x: d.x / len, y: d.y / len)
-            let half = (w0 + (w1 - w0) * t) / 2
-            left.append(CGPoint(x: pt.x - d.y * half, y: pt.y + d.x * half))
-            right.append(CGPoint(x: pt.x + d.y * half, y: pt.y - d.x * half))
-        }
-        var p = Path()
-        p.addLines(left)
-        p.addLines(right.reversed())
-        p.closeSubpath()
-        return p
-    }
-
     static func lineWidth(childDepth: Int) -> CGFloat {
         switch childDepth {
-        case 1: 2.6
-        case 2: 1.9
+        case 1: 2.4
+        case 2: 1.85
         default: 1.45
         }
     }
@@ -639,8 +650,11 @@ struct MindMapCanvas: View {
     let root: RowID?
     let rootTitle: String
     var structure: MapStructure = .right
-    var theme: MapTheme = .ocean
-    var edgeStyle: MapEdgeStyle = .curve
+    var theme: MapTheme = .mistSlate
+    var nodeShape: MapNodeShape = .roundedRect
+    var edgeStyle: MapEdgeStyle = .elbow
+    var customBackgroundHex: String? = nil
+    var showNotes: Bool = true
     var uniformWidth = false
     var compact = false
     var relations: [MindMapRelation] = []
@@ -717,7 +731,9 @@ struct MindMapCanvas: View {
         var id: String { "\(col)_\(row)" }
     }
 
-    private var palette: MapPalette { theme.palette }
+    private var palette: MapPalette {
+        theme.palette.resolved(customBackgroundHex: customBackgroundHex)
+    }
 
     static func nodeLabel(_ id: RowID, in tree: OutlineTree) -> String {
         guard let n = tree[id] else { return "" }
@@ -735,7 +751,9 @@ struct MindMapCanvas: View {
         root: RowID?,
         rootTitle: String,
         structure: MapStructure,
-        theme: MapTheme = .ocean,
+        theme: MapTheme = .mistSlate,
+        nodeShape: MapNodeShape = .roundedRect,
+        showNotes: Bool = true,
         uniformWidth: Bool = false,
         compact: Bool = false,
         liveWidths: [RowID: CGFloat] = [:],
@@ -762,17 +780,20 @@ struct MindMapCanvas: View {
             node: rootNode,
             structure: structure,
             theme: theme,
+            nodeShape: nodeShape,
+            showNotes: showNotes,
             compact: compact,
             numberPrefix: nil,
             overrideWidth: root.flatMap { liveWidths[$0] },
             isEditingNote: root != nil && root == noteEditing
         )
+        let isTreeLayout = structure == .tree || structure == .treeLeft
         return MindMapLayout.layout(
             tree: tree,
             root: root,
             rootSize: measurer.size(rootTitle, style: rootStyle),
             config: MindMapLayout.Config(
-                horizontalGap: structure == .tree ? 44 : 62,
+                horizontalGap: isTreeLayout ? 44 : 62,
                 verticalGap: structure.usesUnderlineTopics ? 15 : 18,
                 structure: structure,
                 treeIndent: 36,
@@ -787,6 +808,8 @@ struct MindMapCanvas: View {
                 node: node,
                 structure: structure,
                 theme: theme,
+                nodeShape: nodeShape,
+                showNotes: showNotes,
                 compact: compact,
                 numberPrefix: depth == 0 ? nil : tree.numberPrefix(for: id),
                 overrideWidth: liveWidths[id],
@@ -806,6 +829,8 @@ struct MindMapCanvas: View {
             node: key.flatMap { tree[$0] },
             structure: structure,
             theme: theme,
+            nodeShape: nodeShape,
+            showNotes: showNotes,
             compact: compact,
             numberPrefix: (depth == 0 || key == nil) ? nil : key.flatMap { tree.numberPrefix(for: $0) },
             overrideWidth: key.flatMap { liveWidths[$0] },
@@ -821,6 +846,8 @@ struct MindMapCanvas: View {
             rootTitle: rootTitle,
             structure: structure,
             theme: theme,
+            nodeShape: nodeShape,
+            showNotes: showNotes,
             uniformWidth: uniformWidth,
             compact: compact,
             liveWidths: liveWidths,
@@ -839,16 +866,19 @@ struct MindMapCanvas: View {
         case .right: return CGPoint(x: r.maxX + 11, y: anchorY)
         case .left: return CGPoint(x: r.minX - 11, y: anchorY)
         case .down: return CGPoint(x: r.midX, y: r.maxY + 11)
+        case .up: return CGPoint(x: r.midX, y: r.minY - 11)
         case .indent: return CGPoint(x: r.minX - 12, y: r.midY)
+        case .indentLeft: return CGPoint(x: r.maxX + 12, y: r.midY)
         }
     }
 
     static func rootQuickAddChildCenter(frame: MindMapLayout.Frame, structure: MapStructure, margin m: CGPoint) -> CGPoint {
         let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
         switch structure {
-        case .left: return CGPoint(x: r.minX - 16, y: r.midY)
-        case .down: return CGPoint(x: r.midX, y: r.maxY + 16)
-        case .balanced, .right, .tree: return CGPoint(x: r.maxX + 16, y: r.midY)
+        case .left, .treeLeft: return CGPoint(x: r.minX - 16, y: r.midY)
+        case .down, .timelineVertical: return CGPoint(x: r.midX, y: r.maxY + 16)
+        case .up: return CGPoint(x: r.midX, y: r.minY - 16)
+        case .balanced, .right, .timelineHorizontal, .tree: return CGPoint(x: r.maxX + 16, y: r.midY)
         }
     }
 
@@ -867,10 +897,12 @@ struct MindMapCanvas: View {
         let hasCollapse = frame.depth > 0 && tree.hasChildren(id)
         let anchorY = isUnderline ? r.maxY : r.midY
         switch frame.direction {
-        case .left:
+        case .left, .indentLeft:
             return CGPoint(x: r.minX - (hasCollapse ? 31 : 15), y: anchorY)
         case .down:
             return CGPoint(x: r.midX, y: r.maxY + (hasCollapse ? 31 : 15))
+        case .up:
+            return CGPoint(x: r.midX, y: r.minY - (hasCollapse ? 31 : 15))
         case .right, .indent:
             return CGPoint(x: r.maxX + (hasCollapse ? 31 : 15), y: anchorY)
         }
@@ -882,7 +914,7 @@ struct MindMapCanvas: View {
     ) -> CGPoint? {
         guard frame.depth > 0 else { return nil }
         let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
-        if frame.direction == .down {
+        if frame.direction == .down || frame.direction == .up {
             return CGPoint(x: r.maxX + 15, y: r.midY)
         }
         return CGPoint(x: r.midX, y: r.maxY + 15)
@@ -891,7 +923,7 @@ struct MindMapCanvas: View {
     private func groupIsLeftBranch(_ group: MindMapGroup, result: MindMapLayout.Result) -> Bool {
         let frames = group.nodeIDs.compactMap { result.frames[$0] }
         guard !frames.isEmpty else { return false }
-        return frames.allSatisfy { $0.direction == .left }
+        return frames.allSatisfy { $0.direction == .left || $0.direction == .indentLeft }
     }
 
     private func groupBoundingRect(_ group: MindMapGroup, result: MindMapLayout.Result, margin m: CGPoint) -> CGRect? {
@@ -1202,7 +1234,7 @@ struct MindMapCanvas: View {
     private func activeRootEditorOverlay(frame: MindMapLayout.Frame, margin m: CGPoint, scale s: CGFloat) -> some View {
         let style = self.style(for: nil, depth: 0)
         let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
-        let cr = min(style.cornerRadius, 22) * s
+        let cr = (style.fullCapsule ? min(r.height * 0.5, 42) : min(style.cornerRadius, 22)) * s
         let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
         let cardWidth = max(r.width * s, 176)
 
@@ -1227,7 +1259,19 @@ struct MindMapCanvas: View {
         .padding(.vertical, style.padding.height * s)
         .frame(width: cardWidth, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(shape.fill(palette.rootFill))
+        .background {
+            if palette.rootIsUnderline {
+                shape.fill(palette.canvas)
+                    .overlay(alignment: .bottom) {
+                        Capsule().fill(palette.text).frame(height: 2.6 * s)
+                    }
+            } else if let border = palette.rootBorder {
+                shape.fill(palette.rootFill)
+                    .overlay(shape.strokeBorder(border, lineWidth: 1.8))
+            } else {
+                shape.fill(palette.rootFill)
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: cr + 3, style: .continuous)
                 .strokeBorder(Self.selectionSkyBlue, lineWidth: 2.4)
@@ -1246,11 +1290,10 @@ struct MindMapCanvas: View {
         let isEditingTitle = editing == id
         let isEditingNote = noteEditing == id
         let branch = palette.branchColor(frame.branchIndex)
-        let cr = min(style.cornerRadius, 18) * s
+        let cr = (style.fullCapsule ? min(r.height * 0.5, 42) : min(style.cornerRadius, 18)) * s
         let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
         let cardWidth = max(r.width * s, isEditingNote ? 228 : 156)
-        let isCandyPrimary = style.fullCapsule && !isRoot
-        let effectiveEditTextColor: Color = isRoot ? palette.rootText : (isCandyPrimary ? Color(hex: 0x111317) : palette.text)
+        let effectiveEditTextColor: Color = isRoot ? palette.rootText : palette.text
 
         VStack(alignment: .leading, spacing: 5 * s) {
             if isEditingTitle {
@@ -1298,13 +1341,24 @@ struct MindMapCanvas: View {
         .fixedSize(horizontal: false, vertical: true)
         .background {
             if isRoot {
-                shape.fill(palette.rootFill)
-            } else if isCandyPrimary {
-                shape.fill(branch)
+                if palette.rootIsUnderline {
+                    shape.fill(palette.canvas)
+                } else if let border = palette.rootBorder {
+                    shape.fill(palette.rootFill)
+                        .overlay(shape.strokeBorder(border, lineWidth: 1.8))
+                } else {
+                    shape.fill(palette.rootFill)
+                }
+            } else if style.depth == 1, let cardFill = palette.primaryCardFill {
+                shape.fill(cardFill)
+                    .overlay(shape.strokeBorder(branch.opacity(0.55), lineWidth: 1.2))
             } else if style.depth == 1 {
                 shape.fill(palette.canvas)
                     .overlay(shape.fill(branch.opacity(palette.topicFillOpacity)))
                     .overlay(shape.strokeBorder(branch.opacity(0.85), lineWidth: 1.2))
+            } else if let subFill = palette.subtopicCardFill {
+                shape.fill(subFill)
+                    .overlay(shape.strokeBorder(branch.opacity(0.42), lineWidth: 1))
             } else {
                 shape.fill(palette.boxFill)
                     .overlay(shape.strokeBorder(branch.opacity(0.55), lineWidth: 1))
@@ -1385,12 +1439,13 @@ struct MindMapCanvas: View {
     }
 
     private func isUnderline(_ frame: MindMapLayout.Frame, key: RowID?) -> Bool {
-        let eligibleDepth = (frame.depth >= 2 && structure.usesUnderlineTopics)
+        guard nodeShape != .capsule else { return false }
+        let eligibleDepth = (frame.depth >= 2 && structure.usesUnderlineTopics && palette.subtopicCardFill == nil)
             || (theme.isUnderlineTemplate && frame.depth == 1 && structure.usesUnderlineTopics)
         guard eligibleDepth else { return false }
         if let key, key == noteEditing { return false }
         if let key, let n = tree[key] {
-            if n.hasNote { return false }
+            if showNotes && n.hasNote { return false }
             if !MathAndMediaFormatter.extractImageFilenames(n.content).isEmpty { return false }
         }
         return true
@@ -1416,12 +1471,66 @@ struct MindMapCanvas: View {
             }
         }
 
-        let isBlackTrunkTemplate = theme.isUnderlineTemplate || theme.isCapsuleTemplate
+        let trunkInk = palette.rootBorder ?? (palette.rootIsUnderline ? palette.text : palette.rootFill)
+        let isBlackTrunkTemplate = theme.isUnderlineTemplate
+
+        // Clean continuous timeline axis for root -> primary milestones in Horizontal & Vertical Timelines
+        if structure == .timelineHorizontal || structure == .timelineVertical,
+           let rootFrame = result.frames[root] {
+            let rootRect = rootFrame.rect.offsetBy(dx: m.x, dy: m.y)
+            let primaryEdges = result.edges.filter { $0.from == root }
+            if !primaryEdges.isEmpty {
+                var prevRect = rootRect
+                for edge in primaryEdges {
+                    guard let b = result.frames[edge.to] else { continue }
+                    let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
+                    let segBounds = prevRect.union(rb).insetBy(dx: -8, dy: -8)
+                    if cullRect == nil || segBounds.intersects(cullRect!) {
+                        var seg = Path()
+                        if structure == .timelineHorizontal {
+                            seg.move(to: CGPoint(x: prevRect.maxX, y: rootRect.midY))
+                            seg.addLine(to: CGPoint(x: rb.minX, y: rb.midY))
+                        } else {
+                            seg.move(to: CGPoint(x: rootRect.midX, y: prevRect.maxY))
+                            seg.addLine(to: CGPoint(x: rb.midX, y: rb.minY))
+                        }
+                        let branchTint = palette.branchColor(b.branchIndex)
+                        let segColor = isBlackTrunkTemplate ? trunkInk : branchTint
+                        ctx.stroke(
+                            seg,
+                            with: .color(segColor.opacity(0.90)),
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                        )
+                    }
+                    prevRect = rb
+                }
+            }
+        }
 
         for groupKey in orderedKeys {
             guard let edges = grouped[groupKey],
                   let firstEdge = edges.first,
                   let a = result.frames[firstEdge.from] else { continue }
+
+            // Root -> primary timeline milestones were already connected along the timeline spine above
+            if (structure == .timelineHorizontal || structure == .timelineVertical) && firstEdge.from == root {
+                for edge in edges {
+                    guard let b = result.frames[edge.to], isUnderline(b, key: edge.to) else { continue }
+                    let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
+                    if let cullRect, !rb.intersects(cullRect) { continue }
+                    let isThickPrimaryUnder = theme.isUnderlineTemplate && b.depth == 1
+                    var bar = Path()
+                    bar.move(to: CGPoint(x: rb.minX, y: rb.maxY))
+                    bar.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
+                    ctx.stroke(
+                        bar,
+                        with: .color(palette.branchColor(b.branchIndex)),
+                        style: StrokeStyle(lineWidth: isThickPrimaryUnder ? 4.2 : 2.2, lineCap: .round)
+                    )
+                }
+                continue
+            }
+
             let ra = a.rect.offsetBy(dx: m.x, dy: m.y)
             let parentUnder = isUnderline(a, key: firstEdge.from)
             let dir = groupKey.direction
@@ -1442,7 +1551,6 @@ struct MindMapCanvas: View {
                     maxChildNearX = max(maxChildNearX, rb.maxX)
                 }
             }
-            // Reserve orthogonal bus spine strictly for ultra-dense 28+ sibling mega-fans so normal maps preserve fluid curves!
             let useSharedSpine = isHorizontalFan && edges.count >= 28 && (maxTargetY - minTargetY) > 1200
 
             if useSharedSpine {
@@ -1466,7 +1574,7 @@ struct MindMapCanvas: View {
                 )
                 let firstB = edges.first.flatMap { result.frames[$0.to] }
                 let firstDepth = firstB?.depth ?? (a.depth + 1)
-                let spineColor = (isBlackTrunkTemplate && firstDepth == 1) ? palette.rootFill : palette.branchColor(firstB?.branchIndex)
+                let spineColor = (isBlackTrunkTemplate && firstDepth == 1) ? trunkInk : palette.branchColor(firstB?.branchIndex)
                 let spineWidth = MindMapEdges.lineWidth(childDepth: firstDepth)
 
                 if cullRect == nil || spineBounds.intersects(cullRect!) {
@@ -1503,7 +1611,7 @@ struct MindMapCanvas: View {
 
                     let emphasised = edge.to.map { highlight.contains($0) } ?? false
                     let branchTint = palette.branchColor(b.branchIndex)
-                    var connectorColor = (isBlackTrunkTemplate && b.depth == 1) ? palette.rootFill : branchTint
+                    var connectorColor = (isBlackTrunkTemplate && b.depth == 1) ? trunkInk : branchTint
                     if heatmap, let id = edge.to, let level = mastery[id], level != .noCards { connectorColor = level.color }
                     if emphasised { connectorColor = Self.selectionSkyBlue }
                     let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.6 : 0)
@@ -1529,13 +1637,13 @@ struct MindMapCanvas: View {
                 continue
             }
 
-            // Standard organic curves / rounded elbows / tapered trunks
+            // Orthogonal / Rounded Elbow / Cubic Curve branch lines
             for edge in edges {
                 guard let b = result.frames[edge.to] else { continue }
                 let rb = b.rect.offsetBy(dx: m.x, dy: m.y)
                 if let cullRect, !ra.union(rb).intersects(cullRect) { continue }
 
-                let parentHasStem = a.depth > 0 && b.direction != .indent
+                let parentHasStem = a.depth > 0 && b.direction != .indent && b.direction != .indentLeft
                 let childUnder = isUnderline(b, key: edge.to)
                 let isThickPrimaryUnder = theme.isUnderlineTemplate && b.depth == 1 && childUnder
                 let (border, fork, target) = MindMapEdges.anchors(
@@ -1548,7 +1656,7 @@ struct MindMapCanvas: View {
                 )
                 let emphasised = edge.to.map { highlight.contains($0) } ?? false
                 let branchTint = palette.branchColor(b.branchIndex)
-                var connectorColor = (isBlackTrunkTemplate && b.depth == 1) ? palette.rootFill : branchTint
+                var connectorColor = (isBlackTrunkTemplate && b.depth == 1) ? trunkInk : branchTint
                 var underlineColor = branchTint
                 if heatmap, let id = edge.to, let level = mastery[id], level != .noCards {
                     connectorColor = level.color
@@ -1559,54 +1667,31 @@ struct MindMapCanvas: View {
                 }
                 let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.6 : 0)
 
-                if edgeStyle == .tapered, b.direction != .indent {
-                    if border != fork {
-                        var stemPath = Path()
-                        stemPath.move(to: border)
-                        stemPath.addLine(to: fork)
-                        ctx.stroke(stemPath, with: .color(connectorColor.opacity(0.92)), style: StrokeStyle(lineWidth: width * 1.35, lineCap: .round))
-                    }
-                    let w0 = b.depth == 1 ? 5.2 : MindMapEdges.lineWidth(childDepth: max(b.depth - 1, 1)) * 1.9
-                    let path = MindMapEdges.tapered(fork, target, direction: b.direction, w0: w0, w1: width * 0.78)
-                    ctx.fill(path, with: .color(connectorColor.opacity(0.92)))
-                } else {
-                    var path = MindMapEdges.path(border: border, fork: fork, target: target, direction: b.direction, style: edgeStyle)
-                    if childUnder && !isThickPrimaryUnder && connectorColor == underlineColor {
-                        path.addLine(to: CGPoint(x: b.direction == .left ? rb.minX : rb.maxX, y: rb.maxY))
-                        ctx.stroke(
-                            path,
-                            with: .color(connectorColor.opacity(0.92)),
-                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-                        )
-                    } else {
-                        ctx.stroke(
-                            path,
-                            with: .color(connectorColor.opacity(0.92)),
-                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-                        )
-                        if childUnder {
-                            var line = Path()
-                            line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
-                            line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
-                            ctx.stroke(
-                                line,
-                                with: .color(underlineColor.opacity(isThickPrimaryUnder ? 1.0 : 0.92)),
-                                style: StrokeStyle(lineWidth: isThickPrimaryUnder ? 4.5 : width, lineCap: .round)
-                            )
-                        }
-                    }
-                    continue
-                }
-
-                if childUnder {
-                    var line = Path()
-                    line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
-                    line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
+                var path = MindMapEdges.path(border: border, fork: fork, target: target, direction: b.direction, style: edgeStyle)
+                if childUnder && !isThickPrimaryUnder && connectorColor == underlineColor {
+                    let endX = (b.direction == .left || b.direction == .indentLeft) ? rb.minX : rb.maxX
+                    path.addLine(to: CGPoint(x: endX, y: rb.maxY))
                     ctx.stroke(
-                        line,
-                        with: .color(underlineColor.opacity(isThickPrimaryUnder ? 1.0 : 0.92)),
-                        style: StrokeStyle(lineWidth: isThickPrimaryUnder ? 4.5 : width, lineCap: .round)
+                        path,
+                        with: .color(connectorColor.opacity(0.92)),
+                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
                     )
+                } else {
+                    ctx.stroke(
+                        path,
+                        with: .color(connectorColor.opacity(0.92)),
+                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                    )
+                    if childUnder {
+                        var line = Path()
+                        line.move(to: CGPoint(x: rb.minX, y: rb.maxY))
+                        line.addLine(to: CGPoint(x: rb.maxX, y: rb.maxY))
+                        ctx.stroke(
+                            line,
+                            with: .color(underlineColor.opacity(isThickPrimaryUnder ? 1.0 : 0.92)),
+                            style: StrokeStyle(lineWidth: isThickPrimaryUnder ? 4.5 : width, lineCap: .round)
+                        )
+                    }
                 }
             }
         }
@@ -1645,17 +1730,30 @@ struct MindMapCanvas: View {
             let effectiveRadius = style.fullCapsule ? min(r.height * 0.5, 42) : style.cornerRadius
             let shape = Path(roundedRect: r, cornerRadius: effectiveRadius)
             if isRoot {
-                nodeCtx.drawLayer { layer in
-                    layer.addFilter(.shadow(color: .black.opacity(palette.isDark ? 0.32 : 0.11), radius: 7, y: 2))
-                    layer.fill(shape, with: .color(palette.rootFill))
+                if palette.rootIsUnderline {
+                    var bar = Path()
+                    bar.move(to: CGPoint(x: r.minX + 2, y: r.maxY - 1.5))
+                    bar.addLine(to: CGPoint(x: r.maxX - 2, y: r.maxY - 1.5))
+                    nodeCtx.stroke(bar, with: .color(palette.text), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                } else if let rootBorder = palette.rootBorder {
+                    nodeCtx.fill(shape, with: .color(palette.rootFill))
+                    nodeCtx.stroke(shape, with: .color(rootBorder), lineWidth: 1.8)
+                } else {
+                    nodeCtx.drawLayer { layer in
+                        layer.addFilter(.shadow(color: .black.opacity(palette.isDark ? 0.32 : 0.11), radius: 7, y: 2))
+                        layer.fill(shape, with: .color(palette.rootFill))
+                    }
                 }
             } else if style.thickPrimaryUnderline {
                 if let heat {
                     nodeCtx.fill(shape, with: .color(heat.opacity(0.16)))
                 }
-            } else if style.fullCapsule && style.depth == 1 {
+            } else if style.depth == 1, let cardFill = palette.primaryCardFill {
                 let tint = heat ?? branch
-                nodeCtx.fill(shape, with: .color(tint))
+                nodeCtx.fill(shape, with: .color(heat.map { $0.opacity(0.24) } ?? cardFill))
+                if heat != nil || palette.isDark {
+                    nodeCtx.stroke(shape, with: .color(tint.opacity(0.45)), lineWidth: 1.1)
+                }
             } else if style.depth == 1 {
                 let tint = heat ?? branch
                 nodeCtx.fill(shape, with: .color(palette.canvas))
@@ -1665,6 +1763,10 @@ struct MindMapCanvas: View {
                 if let heat {
                     nodeCtx.fill(shape, with: .color(heat.opacity(0.18)))
                 }
+            } else if let subFill = palette.subtopicCardFill {
+                let tint = heat ?? branch
+                nodeCtx.fill(shape, with: .color(heat.map { $0.opacity(0.20) } ?? subFill))
+                nodeCtx.stroke(shape, with: .color(tint.opacity(0.32)), lineWidth: 0.95)
             } else {
                 let tint = heat ?? branch
                 nodeCtx.fill(shape, with: .color(heat.map { $0.opacity(0.20) } ?? palette.boxFill))
@@ -1729,10 +1831,8 @@ struct MindMapCanvas: View {
             if let prefix = style.numberPrefix, !prefix.isEmpty {
                 let prefixColor: Color = if isRoot {
                     palette.rootText.opacity(0.9)
-                } else if style.fullCapsule && style.depth == 1 {
-                    Color(hex: 0x111317).opacity(0.85)
                 } else {
-                    palette.rootFill
+                    branch
                 }
                 let resolvedPrefix = nodeCtx.resolve(
                     Text(prefix)
@@ -1745,15 +1845,7 @@ struct MindMapCanvas: View {
             }
 
             let titleString = (isRoot && root == nil) ? rootTitle : (id.map(label) ?? rootTitle)
-            let defaultNodeTextColor: Color = if isRoot {
-                palette.rootText
-            } else if style.fullCapsule && style.depth == 1 {
-                Color(hex: 0x111317)
-            } else if theme.isCapsuleTemplate && style.depth >= 2 && style.underlineTopic {
-                branch
-            } else {
-                palette.text
-            }
+            let defaultNodeTextColor: Color = isRoot ? palette.rootText : palette.text
             let baseTextColor = node?.textColor?.color ?? defaultNodeTextColor
             let effectiveTextColor = style.isDone ? baseTextColor.opacity(0.55) : baseTextColor
             var titleText = Text(titleString)
@@ -1762,7 +1854,7 @@ struct MindMapCanvas: View {
             if style.textStyle.contains(.underline) { titleText = titleText.underline() }
             if style.textStyle.contains(.strikethrough) || style.isDone { titleText = titleText.strikethrough() }
 
-            let availTitleWidth = max(24, contentMaxX - cursorX)
+            let availTitleWidth = max(24, contentMaxX - cursorX - style.trailingAccessoryWidth)
             let resolvedTitle = nodeCtx.resolve(titleText)
             let titleMeasured = resolvedTitle.measure(in: CGSize(width: availTitleWidth, height: r.height))
 
@@ -1775,7 +1867,32 @@ struct MindMapCanvas: View {
                 in: CGRect(x: cursorX, y: contentTop, width: availTitleWidth, height: ceil(titleMeasured.height) + 4)
             )
 
-            let titleRowHeight = max(ceil(titleMeasured.height), style.markerCount > 0 ? 18 : 16)
+            // Warm-yellow rounded note indicator icon right after the node title (`#F5C63C` + 3 white lines)
+            if style.hasNoteBadge {
+                let badgeSize: CGFloat = 15
+                let badgeX = min(cursorX + ceil(min(titleMeasured.width, availTitleWidth)) + 5, contentMaxX - badgeSize)
+                let firstLineH = min(ceil(titleMeasured.height), ceil(style.fontSize * 1.32))
+                let badgeY = contentTop + max(0, (firstLineH - badgeSize) * 0.5)
+                let badgeRect = CGRect(x: badgeX, y: badgeY, width: badgeSize, height: badgeSize)
+                nodeCtx.fill(
+                    Path(roundedRect: badgeRect, cornerRadius: 3.8),
+                    with: .color(Color(hex: 0xF5C63C))
+                )
+                var lines = Path()
+                let lx = badgeRect.minX + 3.2
+                for (rowIdx, lineLen) in [(0, CGFloat(8.6)), (1, CGFloat(8.6)), (2, CGFloat(5.6))] {
+                    let ly = badgeRect.minY + 4.2 + CGFloat(rowIdx) * 3.2
+                    lines.move(to: CGPoint(x: lx, y: ly))
+                    lines.addLine(to: CGPoint(x: lx + lineLen, y: ly))
+                }
+                nodeCtx.stroke(
+                    lines,
+                    with: .color(.white.opacity(0.96)),
+                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round)
+                )
+            }
+
+            let titleRowHeight = max(ceil(titleMeasured.height), (style.markerCount > 0 || style.hasNoteBadge) ? 18 : 16)
             var bodyBottomY = contentTop + titleRowHeight
 
             if let firstImgName = style.imageFilenames.first {
@@ -2532,6 +2649,8 @@ private struct LayoutMemoKey: Equatable {
     var rootTitle: String
     var structure: MapStructure
     var theme: MapTheme
+    var nodeShape: MapNodeShape
+    var showNotes: Bool
     var uniformWidth: Bool
     var compact: Bool
     var liveWidths: [RowID: CGFloat]
@@ -2601,6 +2720,10 @@ struct MindMapView: View {
     @FocusState private var focused: Bool
     @FocusState private var isSearchFieldFocused: Bool
 
+    private var resolvedPalette: MapPalette {
+        store.mapTheme.palette.resolved(customBackgroundHex: store.mapBackgroundHex)
+    }
+
     private var currentLayoutKey: LayoutMemoKey {
         LayoutMemoKey(
             tree: store.tree,
@@ -2608,6 +2731,8 @@ struct MindMapView: View {
             rootTitle: rootTitle,
             structure: store.mapStructure,
             theme: store.mapTheme,
+            nodeShape: store.mapNodeShape,
+            showNotes: store.mapShowNotes,
             uniformWidth: store.mapUniformWidth,
             compact: store.mapCompact,
             liveWidths: liveWidths,
@@ -2626,6 +2751,8 @@ struct MindMapView: View {
             rootTitle: rootTitle,
             structure: store.mapStructure,
             theme: store.mapTheme,
+            nodeShape: store.mapNodeShape,
+            showNotes: store.mapShowNotes,
             uniformWidth: store.mapUniformWidth,
             compact: store.mapCompact,
             liveWidths: liveWidths,
@@ -2665,7 +2792,8 @@ struct MindMapView: View {
             ? hitNodeAt(arrowHoverPoint, in: layout, excluding: arrowSourceID)
             : nil
 
-        let isDarkCanvas = store.mapTheme.palette.isDark
+        let activePalette = resolvedPalette
+        let isDarkCanvas = activePalette.isDark
         let searchQueryTrimmed = store.mapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let searchMatchesList = store.mapSearchMatches
         let showEditingBar = selected != nil || !multiSelected.isEmpty || isBoxSelecting || arrowSourceID != nil
@@ -2756,7 +2884,10 @@ struct MindMapView: View {
                             rootTitle: rootTitle,
                             structure: store.mapStructure,
                             theme: store.mapTheme,
+                            nodeShape: store.mapNodeShape,
                             edgeStyle: store.mapEdge,
+                            customBackgroundHex: store.mapBackgroundHex,
+                            showNotes: store.mapShowNotes,
                             uniformWidth: store.mapUniformWidth,
                             compact: store.mapCompact,
                             relations: effectiveRelations,
@@ -2960,12 +3091,13 @@ struct MindMapView: View {
                     }
                 )
                 .scrollDisabled(isBoxSelecting || isDirectMarqueeDragging)
-                .background(store.mapTheme.palette.canvas)
+                .background(activePalette.canvas)
                 #if !os(macOS)
                 .simultaneousGesture(
-                    MagnifyGesture(minimumScaleDelta: 0.005)
+                    MagnifyGesture(minimumScaleDelta: 0.008)
                         .onChanged { value in
-                            let next = clamp(baseScale * value.magnification)
+                            let dampedMag = pow(max(value.magnification, 0.1), 0.55)
+                            let next = clamp(baseScale * dampedMag)
                             scale = next
                             store.mapZoomScale = next
                         }
@@ -3001,6 +3133,8 @@ struct MindMapView: View {
                         rootTitle: newKey.rootTitle,
                         structure: newKey.structure,
                         theme: newKey.theme,
+                        nodeShape: newKey.nodeShape,
+                        showNotes: newKey.showNotes,
                         uniformWidth: newKey.uniformWidth,
                         compact: newKey.compact,
                         liveWidths: newKey.liveWidths,
@@ -3268,12 +3402,13 @@ struct MindMapView: View {
     // MARK: Direct Empty-Canvas Marquee Guard & Spatial Hit-Testing
 
     private func isNodeUnderlineInCurrentTheme(_ frame: MindMapLayout.Frame, id: RowID) -> Bool {
-        let eligibleDepth = (frame.depth >= 2 && store.mapStructure.usesUnderlineTopics)
+        guard store.mapNodeShape != .capsule else { return false }
+        let eligibleDepth = (frame.depth >= 2 && store.mapStructure.usesUnderlineTopics && resolvedPalette.subtopicCardFill == nil)
             || (store.mapTheme.isUnderlineTemplate && frame.depth == 1 && store.mapStructure.usesUnderlineTopics)
         guard eligibleDepth else { return false }
         if id == noteEditing { return false }
         if let n = store.tree[id] {
-            if n.hasNote { return false }
+            if store.mapShowNotes && n.hasNote { return false }
             if !MathAndMediaFormatter.extractImageFilenames(n.content).isEmpty { return false }
         }
         return true
@@ -3337,7 +3472,7 @@ struct MindMapView: View {
                 return false
             }
             let r = selFrame.rect.offsetBy(dx: m.x, dy: m.y)
-            let gripX = selFrame.direction == .left ? r.minX : r.maxX
+            let gripX = (selFrame.direction == .left || selFrame.direction == .indentLeft) ? r.minX : r.maxX
             if abs(pt.x - gripX) <= 16 && pt.y >= r.minY - 8 && pt.y <= r.maxY + 8 {
                 return false
             }
@@ -3431,7 +3566,7 @@ struct MindMapView: View {
 
         // 2. Check node frames (top-most first, generous +6pt hit slop)
         // Single-click = instant 0ms selection; Double-click = enter inline topic editing;
-        // Double-click again inside active native editor = select full node text!
+        // Single-tap directly on the warm-yellow note indicator badge opens inline note editing!
         for key in layout.order.reversed() {
             guard let frame = layout.frames[key] else { continue }
             let rect = frame.rect.offsetBy(dx: m.x, dy: m.y)
@@ -3508,6 +3643,17 @@ struct MindMapView: View {
                     return
                 }
 
+                // Tapping the warm-yellow note indicator badge opens/ previews inline note editing even when showNotes == false
+                if let node = store.tree[id],
+                   node.hasNote,
+                   pt.x >= rect.maxX - 28,
+                   pt.y <= rect.minY + 32 {
+                    lastTapTarget = .node(id)
+                    lastTapTimestamp = now
+                    beginInlineNoteEditing(id)
+                    return
+                }
+
                 let isDoubleTap = (lastTapTarget == .node(id) && (now - lastTapTimestamp) < 0.42)
                 lastTapTarget = .node(id)
                 lastTapTimestamp = now
@@ -3515,7 +3661,7 @@ struct MindMapView: View {
                 selectNodeInstant(id)
 
                 if isDoubleTap {
-                    if let node = store.tree[id], node.hasNote, pt.y > rect.minY + min(rect.height * 0.54, 44) {
+                    if let node = store.tree[id], store.mapShowNotes && node.hasNote, pt.y > rect.minY + min(rect.height * 0.54, 44) {
                         beginInlineNoteEditing(id)
                     } else {
                         beginEditing(id)
@@ -3781,7 +3927,7 @@ struct MindMapView: View {
                     naturalSize: naturalSize,
                     margin: margin,
                     visibleRect: visibleUnscaled,
-                    palette: store.mapTheme.palette,
+                    palette: resolvedPalette,
                     selected: selected
                 ) { canvasPoint in
                     jumpFromMinimap(to: canvasPoint, in: layout, proxy: proxy)
@@ -4030,7 +4176,7 @@ struct MindMapView: View {
 
             Button {
                 applyFocalZoom(
-                    factor: 1 / 1.2,
+                    factor: 1 / 1.12,
                     anchorInViewport: centerAnchor,
                     naturalSize: naturalSize,
                     viewportSize: viewportSize,
@@ -4059,7 +4205,7 @@ struct MindMapView: View {
 
             Button {
                 applyFocalZoom(
-                    factor: 1.2,
+                    factor: 1.12,
                     anchorInViewport: centerAnchor,
                     naturalSize: naturalSize,
                     viewportSize: viewportSize,
@@ -4303,7 +4449,10 @@ struct MindMapView: View {
             rootTitle: rootTitle,
             structure: store.mapStructure,
             theme: store.mapTheme,
+            nodeShape: store.mapNodeShape,
             edgeStyle: store.mapEdge,
+            customBackgroundHex: store.mapBackgroundHex,
+            showNotes: store.mapShowNotes,
             uniformWidth: store.mapUniformWidth,
             compact: store.mapCompact,
             relations: store.mapRelations,
@@ -4565,7 +4714,8 @@ struct MindMapView: View {
 
     private func horizontalNeighbour(of id: RowID, towardsRight: Bool, layout: MindMapLayout.Result) -> RowID {
         let direction = layout.frames[id]?.direction ?? .right
-        let towardsChildren = direction == .left ? !towardsRight : towardsRight
+        let isLeftward = direction == .left || direction == .indentLeft
+        let towardsChildren = isLeftward ? !towardsRight : towardsRight
         if towardsChildren {
             if store.tree[id]?.isCollapsed == true { return id }
             return store.tree.children(of: id).first ?? id

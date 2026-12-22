@@ -105,15 +105,18 @@ private struct NativeGlassSurfaceModifier<S: Shape>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let base = content.environment(\.colorScheme, effectiveScheme)
         if #available(iOS 26.0, macOS 26.0, *) {
             #if os(iOS)
-            base.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            content
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                .environment(\.colorScheme, effectiveScheme)
             #else
-            base.glassEffect(.regular, in: shape)
+            content
+                .glassEffect(.regular, in: shape)
+                .environment(\.colorScheme, effectiveScheme)
             #endif
         } else {
-            base
+            content
                 .background(.regularMaterial, in: shape)
                 .overlay {
                     shape.stroke(
@@ -122,7 +125,20 @@ private struct NativeGlassSurfaceModifier<S: Shape>: ViewModifier {
                     )
                 }
                 .shadow(color: .black.opacity(effectiveScheme == .dark ? 0.35 : 0.10), radius: 14, y: 5)
+                .environment(\.colorScheme, effectiveScheme)
         }
+    }
+}
+
+extension Image {
+    /// Harmonious custom Mind Map rounded-fork icon paired with `list.bullet`.
+    static var mindMapModeIcon: Image {
+        Image("MindMapSwitchIcon")
+    }
+
+    /// Native Apple Outline bullet list icon (`list.bullet`).
+    static var outlineModeIcon: Image {
+        Image(systemName: "list.bullet")
     }
 }
 

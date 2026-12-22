@@ -307,13 +307,13 @@ final class MindMapInlineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     @objc private func handleDoubleTapSelectAll() {
         guard selectsAllOnDoubleTap, markedTextRange == nil else { return }
-        let applyFullSelection = { [weak self] in
+        let fullLen = ((text ?? "") as NSString).length
+        selectedRange = NSRange(location: 0, length: fullLen)
+        DispatchQueue.main.async { [weak self] in
             guard let self, self.markedTextRange == nil else { return }
-            let fullLen = ((self.text ?? "") as NSString).length
-            self.selectedRange = NSRange(location: 0, length: fullLen)
+            let len = ((self.text ?? "") as NSString).length
+            self.selectedRange = NSRange(location: 0, length: len)
         }
-        applyFullSelection()
-        DispatchQueue.main.async(execute: applyFullSelection)
     }
 
     override func didMoveToWindow() {
@@ -331,34 +331,6 @@ final class MindMapInlineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     func refreshPlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty || markedTextRange != nil
-    }
-
-    func installInputToolbar(isNote: Bool) {
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        let switchItem = UIBarButtonItem(
-            title: isNote ? "编辑标题" : "编辑备注",
-            style: .plain,
-            target: self,
-            action: #selector(handleSwitchTapped)
-        )
-        let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let doneItem = UIBarButtonItem(
-            title: "完成",
-            style: .done,
-            target: self,
-            action: #selector(handleDoneTapped)
-        )
-        bar.items = onAccessorySwitchNote != nil ? [switchItem, flex, doneItem] : [flex, doneItem]
-        bar.sizeToFit()
-        inputAccessoryView = bar
-    }
-
-    @objc private func handleDoneTapped() {
-        onAccessoryDone?()
-    }
-
-    @objc private func handleSwitchTapped() {
-        onAccessorySwitchNote?()
     }
 }
 
@@ -382,21 +354,9 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
         view.placeholderLabel.font = platformFont
         view.refreshPlaceholder()
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.inputAccessoryView = nil
 
         let coordinator = context.coordinator
-        view.onAccessoryDone = { [weak view, weak coordinator] in
-            guard let view, let coordinator else { return }
-            coordinator.parent.text = view.text
-            coordinator.parent.onCommit()
-        }
-        if onSwitchToNote != nil {
-            view.onAccessorySwitchNote = { [weak view, weak coordinator] in
-                guard let view, let coordinator else { return }
-                coordinator.parent.text = view.text
-                coordinator.parent.onSwitchToNote?()
-            }
-        }
-        view.installInputToolbar(isNote: !commitsOnReturn)
 
         view.onWindowAttached = { [weak view, weak coordinator] in
             guard let view, let coordinator, !coordinator.didAutoFocus else { return }

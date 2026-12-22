@@ -122,6 +122,7 @@ struct BreadcrumbBar: View {
 
 /// One outline row: indent guides, 6-dot paragraph handle, collapse chevron, bullet (hoist), editors, badges.
 struct OutlineRowView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: DocumentStore
     let row: OutlineTree.Row
     @State private var isHovering = false
@@ -134,6 +135,13 @@ struct OutlineRowView: View {
 
     private var isRowActive: Bool {
         store.focusedNodeID == id || store.focusRequest?.nodeID == id
+    }
+
+    private var shouldShowInlineNote: Bool {
+        guard let node else { return false }
+        if store.expandedNotes.contains(id) { return true }
+        if isRowActive && store.focusRequest?.editNote == true { return true }
+        return store.mapShowNotes && node.hasNote
     }
 
     var body: some View {
@@ -156,7 +164,7 @@ struct OutlineRowView: View {
                         if let prefix = store.tree.numberPrefix(for: id), !prefix.isEmpty {
                             Text(prefix)
                                 .font(.callout.weight(.bold).monospacedDigit())
-                                .foregroundStyle(store.mapTheme.palette.rootFill)
+                                .foregroundStyle(store.mapTheme.uiIconTint(for: colorScheme))
                                 .padding(.top, 2)
                         }
                         if isRowActive {
@@ -170,9 +178,19 @@ struct OutlineRowView: View {
                             unfocusedContentDisplay(node)
                                 .padding(.top, node.clampedHeading > 0 ? 2 : 0)
                         }
+                        if node.hasNote && !shouldShowInlineNote {
+                            Button {
+                                store.toggleNote(id)
+                            } label: {
+                                MapNoteIndicatorIcon(size: 16)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 4)
+                            .help("点击展开并编辑备注")
+                        }
                         badges(node)
                     }
-                    if node.hasNote || store.expandedNotes.contains(id) {
+                    if shouldShowInlineNote {
                         if isRowActive {
                             OutlineTextEditor(
                                 nodeID: id, text: node.note ?? "", isNote: true, placeholder: "备注（问答卡的答案）",
@@ -255,7 +273,7 @@ struct OutlineRowView: View {
     }
 
     private var rowBackground: some View {
-        let accent = store.mapTheme.palette.rootFill
+        let accent = store.mapTheme.uiIconTint(for: colorScheme)
         return RoundedRectangle(cornerRadius: 6)
             .fill((store.focusedNodeID == id || showParagraphPopover) ? accent.opacity(0.08) : .clear)
             .overlay(alignment: .bottom) {
@@ -388,7 +406,7 @@ struct OutlineRowView: View {
         let cards = store.cards(for: id)
         if !cards.isEmpty {
             let level = store.mastery[id] ?? MasteryLevel.noCards
-            let tint: Color = store.heatmap ? level.color : store.mapTheme.palette.rootFill
+            let tint: Color = store.heatmap ? level.color : store.mapTheme.uiIconTint(for: colorScheme)
             HStack(spacing: 4) {
                 if node.qaCardMode != .none {
                     Pill(text: node.isBranchCard ? "分支卡" : "问答卡", systemImage: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle", tint: tint)

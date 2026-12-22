@@ -428,7 +428,7 @@ struct CardsView: View {
 
     private var collectionsSection: some View {
         Section {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 10)], spacing: 10) {
                 CollectionTile(
                     title: "全部卡片",
                     count: summary.total,
@@ -483,7 +483,8 @@ struct CardsView: View {
                     toggleCollection(.familiar)
                 }
             }
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .listRowInsets(EdgeInsets(top: 10, leading: 6, bottom: 10, trailing: 6))
+            .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
         }
     }
@@ -881,7 +882,17 @@ struct CardsView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                let targetDeck = filter.documentID.flatMap { id in
+                    app.document(id)?.isCardDeck == true ? id : nil
+                }
+                app.presentNewStandaloneCard(deckID: targetDeck, folderID: filter.folderID)
+            } label: {
+                Label("新建卡片", systemImage: "plus")
+            }
+            .help("新建独立卡片（问答题、填空题、选择题、单面卡、单词卡）")
+
             Button {
                 showCardSettings = true
             } label: {
@@ -924,12 +935,13 @@ private struct CollectionTile: View {
             .padding(12)
             .background(
                 isSelected ? tint : Theme.cardBackground,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.primary.opacity(isSelected ? 0 : 0.06), lineWidth: 0.5)
             )
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1293,13 +1305,16 @@ struct CardsAndReviewSection: View {
             Toggle(isOn: $prefs.showIntervalPreview) {
                 SettingsRowLabel(title: "评分按钮显示下次复习时间", systemImage: "clock")
             }
+            Toggle(isOn: $prefs.enableSwipeToGrade) {
+                SettingsRowLabel(title: "复习页滑动手势评分", systemImage: "hand.draw")
+            }
             Toggle(isOn: $prefs.enableHaptics) {
                 SettingsRowLabel(title: "触觉震动反馈", systemImage: "hand.tap")
             }
         } header: {
             Text("卡片与复习")
         } footer: {
-            Text("修改每日新卡上限后将自动同步应用到现有牌组与文档。复习界面提供「困难、一般、简单」三档选项与滑动评分手势。")
+            Text("修改每日新卡上限后将自动同步应用到现有牌组与文档。已大幅降低滑动手势灵敏度以防止阅读时误触，也可在此随时关闭滑动评分。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
         .onAppear {

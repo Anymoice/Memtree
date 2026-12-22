@@ -22,14 +22,14 @@ struct MindMapStyleTests {
 
     @Test func newColumnsHaveDefaults() throws {
         let doc = try repo.createDocument(title: "D", now: t0)
-        #expect(doc.mapStructure == .balanced && doc.mapTheme == .mist && doc.mapEdge == .curve)
+        #expect(doc.mapStructure == .balanced && doc.mapTheme == .mistSlate && doc.mapEdge == .elbow)
         let n = try repo.nodes(in: doc.id!)[0]
         #expect(n.heading == 0 && n.textStyle.isEmpty && n.textColor == nil && n.highlight == nil && !n.isDone)
         try db.reader.read { d in
             let row = try #require(try Row.fetchOne(d, sql: "SELECT map_structure, map_theme, map_edge FROM documents"))
             #expect(row["map_structure"] as String == "balanced")
-            #expect(row["map_theme"] as String == "mist")
-            #expect(row["map_edge"] as String == "curve")
+            #expect(row["map_theme"] as String == "mistSlate")
+            #expect(row["map_edge"] as String == "elbow")
         }
         // CHECK constraints guard raw values.
         #expect(throws: (any Error).self) {
@@ -91,11 +91,11 @@ struct MindMapStyleTests {
     @Test func mapPresentationPersists() throws {
         let doc = try repo.createDocument(title: "D", now: t0)
         try repo.setMapPresentation(doc.id!, structure: .down, now: t0.addingTimeInterval(5))
-        try repo.setMapPresentation(doc.id!, theme: .ink, edge: .elbow, now: t0.addingTimeInterval(6))
+        try repo.setMapPresentation(doc.id!, theme: .inkDraft, edge: .orthogonal, now: t0.addingTimeInterval(6))
         let d = try #require(try db.reader.read { try Document.fetchOne($0, key: doc.id!) })
-        #expect(d.mapStructure == .down && d.mapTheme == .ink && d.mapEdge == .elbow)
+        #expect(d.mapStructure == .down && d.mapTheme == .inkDraft && d.mapEdge == .orthogonal)
         #expect(d.updatedAt == t0.addingTimeInterval(6))
-        #expect(throws: OutlineError.self) { try repo.setMapPresentation(9999, theme: .amber) }
+        #expect(throws: OutlineError.self) { try repo.setMapPresentation(9999, theme: .pulseCoral) }
     }
 
     @Test func mapPresentationIsQueuedForSync() throws {
@@ -107,7 +107,7 @@ struct MindMapStyleTests {
         #expect(pending.map(\.entity) == [.document])
         let record = try #require(try sync.records(for: pending).first)
         #expect(record["map_structure"].textValue == "tree")
-        #expect(record["map_theme"].textValue == "mist")
+        #expect(record["map_theme"].textValue == "mistSlate")
     }
 
     @Test func styleFieldsRoundTripThroughSync() throws {
@@ -119,7 +119,7 @@ struct MindMapStyleTests {
         try repo.setTextColor([a], .teal, now: t0)
         try repo.setHighlight([a], .purple, now: t0)
         try repo.toggleDone([a], now: t0)
-        try repo.setMapPresentation(doc.id!, structure: .left, theme: .dusk, edge: .tapered, now: t0)
+        try repo.setMapPresentation(doc.id!, structure: .left, theme: .deepDive, edge: .curve, now: t0)
 
         let sync = SyncRepository(db)
         try sync.resetOutboxForFullUpload()
@@ -132,7 +132,7 @@ struct MindMapStyleTests {
         #expect(node.heading == 1 && node.textStyle == [.bold, .italic])
         #expect(node.textColor == .teal && node.highlight == .purple && node.isDone)
         let d = try #require(try target.reader.read { try Document.fetchOne($0, key: node.documentID) })
-        #expect(d.mapStructure == .left && d.mapTheme == .dusk && d.mapEdge == .tapered)
+        #expect(d.mapStructure == .left && d.mapTheme == .deepDive && d.mapEdge == .curve)
     }
 
     @Test func recordsFromOlderPeersUseDefaults() throws {
@@ -155,7 +155,7 @@ struct MindMapStyleTests {
         let node = try #require(try target.reader.read { try OutlineNode.filter(Column("content") == "old node").fetchOne($0) })
         #expect(node.heading == 0 && node.textStyle.isEmpty && !node.isDone)
         let d = try #require(try target.reader.read { try Document.fetchOne($0, key: node.documentID) })
-        #expect(d.mapStructure == .balanced && d.mapTheme == .mist && d.mapEdge == .curve)
+        #expect(d.mapStructure == .balanced && d.mapTheme == .mistSlate && d.mapEdge == .elbow)
     }
 
     /// root ─ a ─ a1 ─ a11
@@ -217,7 +217,7 @@ struct MindMapStyleTests {
         let updatedFolder = try #require(try db.reader.read { try Folder.fetchOne($0, key: folder.id!) })
         #expect(updatedFolder.color == .purple)
 
-        let doc = try repo.createDocument(title: "计网", folderID: folder.id, mapTheme: .ocean, now: t0)
+        let doc = try repo.createDocument(title: "计网", folderID: folder.id, mapTheme: .voyageBlue, now: t0)
         let stats = StatisticsRepository(db)
         try stats.recordTypedCharacters(42, documentID: doc.id!, now: t0)
         try stats.recordTypedCharacters(18, documentID: doc.id!, now: t0)
@@ -237,6 +237,6 @@ struct MindMapStyleTests {
         let syncedFolder = try #require(try target.reader.read { try Folder.filter(Column("name") == "计算机").fetchOne($0) })
         #expect(syncedFolder.color == .purple)
         let syncedDoc = try #require(try target.reader.read { try Document.filter(Column("title") == "计网").fetchOne($0) })
-        #expect(syncedDoc.mapTheme == .ocean)
+        #expect(syncedDoc.mapTheme == .voyageBlue)
     }
 }

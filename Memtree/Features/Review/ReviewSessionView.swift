@@ -29,16 +29,49 @@ struct ReviewSessionView: View {
 
     private var speech: SpeechManager { SpeechManager.shared }
 
+    // Anti-misfire thresholds (more than 2x horizontal & nearly 3x vertical distance + strict angle lock)
+    private static let horizontalSwipeThreshold: CGFloat = 148
+    private static let upwardSwipeThreshold: CGFloat = 188
+
     private var canSwipeToGrade: Bool {
-        session.revealed && !session.hasMoreBranchItemsToReveal
+        app.preferences.enableSwipeToGrade && session.revealed && !session.hasMoreBranchItemsToReveal
+    }
+
+    private func evaluatedSwipeGrade(for translation: CGSize, predicted: CGSize? = nil) -> CardGrade? {
+        guard canSwipeToGrade else { return nil }
+        let dx = translation.width
+        let dy = translation.height
+
+        // Left / Right require clear horizontal dominance so diagonal scrolling never triggers
+        if abs(dx) >= Self.horizontalSwipeThreshold && abs(dx) > max(36, abs(dy) * 1.95) {
+            if let predicted, abs(predicted.width) < 170 {
+                return nil
+            }
+            return dx < 0 ? .hard : .easy
+        }
+
+        // Upward requires a long, strictly vertical pull so normal reading scrolls never skip cards
+        if dy <= -Self.upwardSwipeThreshold && abs(dx) < 42 && abs(dy) > abs(dx) * 3.0 {
+            if let predicted, predicted.height > -230 {
+                return nil
+            }
+            return .normal
+        }
+        return nil
     }
 
     private var swipePreviewGrade: CardGrade? {
-        guard canSwipeToGrade else { return nil }
-        if swipeOffset.width <= -72 { return .hard }
-        if swipeOffset.width >= 72 { return .easy }
-        if swipeOffset.height <= -68, abs(swipeOffset.width) < 70 { return .normal }
-        return nil
+        evaluatedSwipeGrade(for: swipeOffset)
+    }
+
+    private var dampedVisualOffset: CGSize {
+        let dx: CGFloat = abs(swipeOffset.width) > abs(swipeOffset.height) * 1.6
+            ? swipeOffset.width * 0.34
+            : 0
+        let dy: CGFloat = (swipeOffset.height < -85 && abs(swipeOffset.width) < 42)
+            ? (swipeOffset.height + 85) * 0.24
+            : 0
+        return CGSize(width: dx, height: min(0, dy))
     }
 
     private func handleDoubleTapReveal() {
@@ -60,14 +93,21 @@ struct ReviewSessionView: View {
                 finishedView
             } else if let projection = session.projection {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         breadcrumbRow(projection)
 
                         CardFace(
                             projection: projection,
                             revealed: session.revealed,
                             visibleBranchLimit: session.revealedBranchCount,
-                            onDoubleTap: handleDoubleTapReveal
+                            onDoubleTap: handleDoubleTapReveal,
+                            onRequestReveal: {
+                                if !session.revealed {
+                                    isScratchpadFocused = false
+                                    Haptics.softTap(enabled: app.preferences.enableHaptics)
+                                    session.reveal()
+                                }
+                            }
                         )
                         .overlay(alignment: .top) {
                             if let preview = swipePreviewGrade {
@@ -84,10 +124,10 @@ struct ReviewSessionView: View {
                                 .transition(.scale.combined(with: .opacity))
                             }
                         }
-                        .offset(x: swipeOffset.width * 0.58, y: min(0, swipeOffset.height * 0.42))
-                        .rotationEffect(.degrees(Double(swipeOffset.width) / 34.0))
-                        .gesture(
-                            DragGesture(minimumDistance: 22)
+                        .offset(dampedVisualOffset)
+                        .rotationEffect(.degrees(Double(dampedVisualOffset.width) / 28.0))
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 36)
                                 .onChanged { value in
                                     guard canSwipeToGrade else { return }
                                     swipeOffset = value.translation
@@ -97,9 +137,11 @@ struct ReviewSessionView: View {
                                         swipeOffset = .zero
                                         return
                                     }
-                                    swipeOffset = value.translation
-                                    let chosen = swipePreviewGrade
-                                    withAnimation(.spring(duration: 0.24)) {
+                                    let chosen = evaluatedSwipeGrade(
+                                        for: value.translation,
+                                        predicted: value.predictedEndTranslation
+                                    )
+                                    withAnimation(.spring(duration: 0.22)) {
                                         swipeOffset = .zero
                                     }
                                     if let chosen {
@@ -120,8 +162,9 @@ struct ReviewSessionView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
@@ -196,121 +239,104 @@ struct ReviewSessionView: View {
         )
     }
 
-    // MARK: Top Bar
+    // MARK: Compact Single-Line Top Bar (Item #16: No wrapping on 今日复习 1/41, icon-only 熟悉)
 
     private var topBar: some View {
         let shortcutsActive = !isScratchpadFocused
-        return VStack(spacing: 10) {
-            HStack(spacing: 10) {
+        let currentIndex = min(session.position + 1, max(session.total, 1))
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     close()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 22, height: 22)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .frame(width: 20, height: 20)
                 }
                 .nativeGlassButton()
                 .buttonBorderShape(.circle)
                 .keyboardShortcut(.cancelAction)
                 .help("结束复习 (Esc)")
 
-                VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(session.title)
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    Text("\(min(session.position + 1, max(session.total, 1))) / \(session.total)" + (session.updatesSchedule ? "" : " · 专项模式"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                        .truncationMode(.tail)
 
-                Spacer()
+                    Text("\(currentIndex)/\(session.total)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .layoutPriority(1)
+
+                Spacer(minLength: 4)
 
                 if let card = session.card, !session.finished {
-                    // 0a. 离线语音朗读 (Native Offline TTS)
-                    Button {
-                        speech.toggleSpeak(session.speechText)
-                    } label: {
-                        Image(systemName: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2")
-                            .foregroundStyle(.primary)
-                            .symbolEffect(.bounce, value: speech.isSpeaking)
-                    }
-                    .bareReviewShortcut("v", enabled: shortcutsActive)
-                    .help(speech.isSpeaking ? "停止朗读 (V)" : "离线语音朗读 (V)")
+                    HStack(spacing: 2) {
+                        // 1. 离线语音朗读
+                        Button {
+                            speech.toggleSpeak(session.speechText)
+                        } label: {
+                            Image(systemName: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .symbolEffect(.bounce, value: speech.isSpeaking)
+                                .frame(width: 28, height: 28)
+                        }
+                        .bareReviewShortcut("v", enabled: shortcutsActive)
+                        .help(speech.isSpeaking ? "停止朗读 (V)" : "离线语音朗读 (V)")
 
-                    // 0b. 默写校验开关 (Type-in Recall Check)
-                    Button {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            session.isScratchpadEnabled.toggle()
-                            if session.isScratchpadEnabled && !session.revealed {
-                                DispatchQueue.main.async { isScratchpadFocused = true }
-                            } else {
-                                isScratchpadFocused = false
+                        // 2. 收藏 (Star)
+                        Button {
+                            session.toggleStar()
+                        } label: {
+                            Image(systemName: card.isStarred ? "star.fill" : "star")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(card.isStarred ? .yellow : .primary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .bareReviewShortcut("s", enabled: shortcutsActive)
+                        .help(card.isStarred ? "取消收藏 (S)" : "收藏卡片 (S)")
+
+                        // 3. 分类旗标 (Icon-only in compact header so custom flag names never wrap the title)
+                        Menu {
+                            FlagPickerMenuContent(selected: card.flag) { flag in
+                                session.setFlag(flag)
                             }
-                        }
-                    } label: {
-                        Image(systemName: session.isScratchpadEnabled ? "character.textbox" : "rectangle.and.pencil.and.ellipsis")
-                            .foregroundStyle(session.isScratchpadEnabled ? .orange : .primary)
-                    }
-                    .help(session.isScratchpadEnabled ? "关闭默写校验输入框" : "开启默写校验（输入答案逐字对比）")
-
-                    // 1. 收藏 (Star)
-                    Button {
-                        session.toggleStar()
-                    } label: {
-                        Image(systemName: card.isStarred ? "star.fill" : "star")
-                            .foregroundStyle(card.isStarred ? .yellow : .primary)
-                            .font(.body.weight(.medium))
-                    }
-                    .bareReviewShortcut("s", enabled: shortcutsActive)
-                    .help(card.isStarred ? "取消收藏 (S)" : "收藏卡片 (S)")
-
-                    // 2. 分类旗标 (Multi-color Category Flag)
-                    Menu {
-                        FlagPickerMenuContent(selected: card.flag) { flag in
-                            session.setFlag(flag)
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
+                        } label: {
                             Image(systemName: card.flag == .none ? "flag" : "flag.fill")
+                                .font(.system(size: 14.5, weight: .medium))
                                 .foregroundStyle(card.flag == .none ? .primary : card.flag.color)
-                            if card.flag != .none {
-                                Text(app.preferences.flagName(card.flag))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(card.flag.color)
-                            }
+                                .frame(width: 28, height: 28)
                         }
-                        .padding(.horizontal, card.flag == .none ? 4 : 9)
-                        .padding(.vertical, 4)
-                        .background {
-                            if card.flag != .none {
-                                Capsule().fill(card.flag.color.opacity(0.15))
-                            }
-                        }
-                    }
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("设置多色分类旗标")
+                        .menuIndicator(.hidden)
+                        .help("设置多色分类旗标")
 
-                    // 3. 熟悉（不需要再后续安排复习）
-                    Button {
-                        session.markCurrentFamiliar()
-                    } label: {
-                        Label("熟悉", systemImage: "checkmark.seal")
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .foregroundStyle(.green)
-                            .background(Color.green.opacity(0.12), in: Capsule())
+                        // 4. 熟悉（仅保留图标，不带文字防止换行）
+                        Button {
+                            session.markCurrentFamiliar()
+                        } label: {
+                            Image(systemName: "checkmark.seal")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.green)
+                                .frame(width: 28, height: 28)
+                                .background(Color.green.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .bareReviewShortcut("f", enabled: shortcutsActive)
+                        .help("标记为已熟悉，后续不再安排复习 (F)")
                     }
-                    .buttonStyle(.plain)
-                    .bareReviewShortcut("f", enabled: shortcutsActive)
-                    .help("标记为已熟悉，后续不再安排复习 (F)")
                 }
 
                 Button { session.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 14.5, weight: .medium))
                         .foregroundStyle(.primary)
+                        .frame(width: 26, height: 28)
                 }
                 .disabled(!session.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
@@ -318,9 +344,29 @@ struct ReviewSessionView: View {
 
                 if !session.finished {
                     Menu {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                session.isScratchpadEnabled.toggle()
+                                if session.isScratchpadEnabled && !session.revealed {
+                                    DispatchQueue.main.async { isScratchpadFocused = true }
+                                } else {
+                                    isScratchpadFocused = false
+                                }
+                            }
+                        } label: {
+                            Label(
+                                session.isScratchpadEnabled ? "关闭默写校验" : "开启默写校验",
+                                systemImage: session.isScratchpadEnabled ? "checkmark" : "character.textbox"
+                            )
+                        }
+
                         if !session.isCurrentDocumentCardDeck {
                             Button { session.showContext.toggle() } label: {
-                                Label(session.showContext ? "隐藏导图脉络" : "导图脉络定位", systemImage: "point.3.connected.trianglepath.dotted")
+                                Label {
+                                    Text(session.showContext ? "隐藏导图脉络" : "导图脉络定位")
+                                } icon: {
+                                    Image.mindMapModeIcon
+                                }
                             }
                         }
                         Button { beginEdit() } label: {
@@ -346,10 +392,11 @@ struct ReviewSessionView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 15.5, weight: .medium))
                             .foregroundStyle(.primary)
+                            .frame(width: 26, height: 28)
                     }
                     .menuIndicator(.hidden)
-                    .fixedSize()
                 }
             }
             .buttonStyle(.borderless)
@@ -360,9 +407,9 @@ struct ReviewSessionView: View {
                 .tint(.primary)
                 .animation(.easeInOut, value: session.progress)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 5)
         .background(.bar)
     }
 
@@ -388,48 +435,21 @@ struct ReviewSessionView: View {
             if let card = session.card, card.lapses >= 2 {
                 Pill(text: "难点 · 遗忘\(card.lapses)次", tint: .red)
             }
-            if let card = session.card {
+            if let presetKind = p.standalonePayload?.kind {
+                Pill(text: presetKind.title, tint: .indigo)
+            } else if let card = session.card {
                 Pill(text: card.cardType.label, tint: card.cardType == .cloze ? Theme.clozeOrange : .primary)
             }
         }
     }
 
-    // MARK: Floating Liquid Glass Bottom Dock (Progressive Branch Reveal + Sleek 困难 / 一般 / 简单 Pills)
+    // MARK: Frameless Low-Profile Bottom Bar (Item #16: No glass ring around grade buttons, pushed lower for max card space)
 
     @ViewBuilder
     private var bottomBar: some View {
         let shortcutsActive = !isScratchpadFocused
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             if session.revealed {
-                HStack(spacing: 14) {
-                    if !session.isCurrentDocumentCardDeck {
-                        Button { session.showContext.toggle() } label: {
-                            Label("导图定位", systemImage: "point.3.connected.trianglepath.dotted")
-                        }
-                        .bareReviewShortcut("m", enabled: shortcutsActive)
-                        .help("查看局部思维导图脉络 (M)")
-                    }
-
-                    Button { beginEdit() } label: {
-                        Label("编辑", systemImage: "pencil")
-                    }
-                    .bareReviewShortcut("e", enabled: shortcutsActive)
-                    .help("原地修改卡片内容 (E)")
-
-                    Spacer(minLength: 8)
-
-                    if canSwipeToGrade {
-                        Text("左滑困难 · 上滑一般 · 右滑简单")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .buttonStyle(.borderless)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-
                 if session.hasMoreBranchItemsToReveal {
                     HStack(spacing: 8) {
                         Button {
@@ -460,7 +480,7 @@ struct ReviewSessionView: View {
                     }
                 }
 
-                // Redesigned sleek centered 3-option pill dock: 困难 · 一般 · 简单 (`image6.png`)
+                // Direct 3-option row without outer glass box, positioned low near bottom safe area
                 HStack(spacing: 10) {
                     ForEach(Array(CardGrade.allCases.enumerated()), id: \.element) { index, grade in
                         GradeOptionButton(
@@ -474,13 +494,23 @@ struct ReviewSessionView: View {
                     }
                 }
 
-                if !session.hasMoreBranchItemsToReveal && shortcutsActive {
-                    // Space = 一般 (normal) once full answer is revealed
-                    Button("") { session.grade(.normal) }
-                        .keyboardShortcut(.space, modifiers: [])
-                        .frame(width: 0, height: 0)
-                        .opacity(0)
-                        .accessibilityHidden(true)
+                // Preserve zero-height keyboard shortcuts (`E` edit, `M` map context, `Space` normal grade)
+                if shortcutsActive {
+                    HStack(spacing: 0) {
+                        Button("") { beginEdit() }
+                            .keyboardShortcut("e", modifiers: [])
+                        if !session.isCurrentDocumentCardDeck {
+                            Button("") { session.showContext.toggle() }
+                                .keyboardShortcut("m", modifiers: [])
+                        }
+                        if !session.hasMoreBranchItemsToReveal {
+                            Button("") { session.grade(.normal) }
+                                .keyboardShortcut(.space, modifiers: [])
+                        }
+                    }
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
                 }
             } else {
                 Button {
@@ -497,7 +527,7 @@ struct ReviewSessionView: View {
                             .opacity(0.72)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 8)
                 }
                 .nativeGlassButton(prominent: true)
                 .controlSize(.large)
@@ -505,16 +535,10 @@ struct ReviewSessionView: View {
                 .help("显示答案（按空格或双击卡片区域）")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .nativeGlassSurface(
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous),
-            interactive: true
-        )
-        .frame(maxWidth: 490)
-        .padding(.horizontal, 16)
+        .frame(maxWidth: 480)
+        .padding(.horizontal, 18)
         .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.bottom, 4)
     }
 
     // MARK: Context Drawer
@@ -522,8 +546,12 @@ struct ReviewSessionView: View {
     private var contextDrawer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label("思维导图脉络", systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.subheadline.weight(.semibold))
+                Label {
+                    Text("思维导图脉络")
+                } icon: {
+                    Image.mindMapModeIcon
+                }
+                .font(.subheadline.weight(.semibold))
                 Spacer()
                 Button { session.showContext = false } label: {
                     Image(systemName: "chevron.down.circle.fill")
@@ -613,47 +641,61 @@ struct ReviewSessionView: View {
         session.isEditing = true
     }
 
+    @ViewBuilder
     private var editSheet: some View {
-        NavigationStack {
-            Form {
-                Section("节点正文（支持 {{c1::挖空}}、$公式$ 与 #标签）") {
-                    TextField("内容", text: $editContent, axis: .vertical)
-                        .lineLimit(2...8)
-                        .onChange(of: editContent) { _, newValue in
-                            editTypedChars += EditCharacterCounter.typedDelta(from: prevEditContent, to: newValue)
-                            prevEditContent = newValue
+        if let card = session.card, let payload = session.currentNode?.standaloneCardPayload {
+            StandaloneCardCreatorSheet(
+                editingNodeID: card.nodeID,
+                initialPayload: payload,
+                onSaved: {
+                    session.reloadAfterStandaloneEdit()
+                }
+            )
+            .environment(app)
+        } else {
+            NavigationStack {
+                Form {
+                    Section("节点正文（支持 {{c1::挖空}}、$公式$ 与 #标签）") {
+                        TextField("内容", text: $editContent, axis: .vertical)
+                            .lineLimit(2...8)
+                            .onChange(of: editContent) { _, newValue in
+                                editTypedChars += EditCharacterCounter.typedDelta(from: prevEditContent, to: newValue)
+                                prevEditContent = newValue
+                            }
+                    }
+                    Section("节点备注（在导图及卡片中与正文区分显示）") {
+                        TextField("备注", text: $editNote, axis: .vertical)
+                            .lineLimit(2...10)
+                            .onChange(of: editNote) { _, newValue in
+                                editTypedChars += EditCharacterCounter.typedDelta(from: prevEditNote, to: newValue)
+                                prevEditNote = newValue
+                            }
+                    }
+                    if !session.isCurrentDocumentCardDeck {
+                        Section {
+                            Text("修改会直接同步回思维导图节点。")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
+                    }
                 }
-                Section("节点备注（在导图及卡片中与正文区分显示）") {
-                    TextField("备注", text: $editNote, axis: .vertical)
-                        .lineLimit(2...10)
-                        .onChange(of: editNote) { _, newValue in
-                            editTypedChars += EditCharacterCounter.typedDelta(from: prevEditNote, to: newValue)
-                            prevEditNote = newValue
+                .formStyle(.grouped)
+                .navigationTitle(session.isCurrentDocumentCardDeck ? "编辑卡片" : "编辑节点")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { session.isEditing = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            session.saveEdit(content: editContent, note: editNote, typedCount: editTypedChars)
                         }
-                }
-                Section {
-                    Text("修改会直接同步回思维导图节点。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("编辑节点")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { session.isEditing = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        session.saveEdit(content: editContent, note: editNote, typedCount: editTypedChars)
                     }
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 360)
+            #endif
         }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 360)
-        #endif
     }
 
     private func close() {
@@ -757,10 +799,19 @@ struct CardFace: View {
     let revealed: Bool
     var visibleBranchLimit: Int? = nil
     var onDoubleTap: (() -> Void)? = nil
+    var onRequestReveal: (() -> Void)? = nil
 
     var body: some View {
         Group {
-            if projection.hasRichHTML {
+            if let payload = projection.standalonePayload {
+                StandalonePresetCardFace(
+                    payload: payload,
+                    clozeIndex: projection.clozeIndex,
+                    revealed: revealed,
+                    onRequestReveal: onRequestReveal ?? onDoubleTap
+                )
+                .padding(22)
+            } else if projection.hasRichHTML {
                 RichAnkiCardContainer(
                     projection: projection,
                     revealed: revealed,
@@ -788,7 +839,7 @@ struct CardFace: View {
                         back.transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
-                .padding(24)
+                .padding(22)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
@@ -995,5 +1046,288 @@ private struct GradePillPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
             .opacity(configuration.isPressed ? 0.88 : 1.0)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Standalone Preset Card Face (问答题 · 填空题 · 选择题 · 单面卡 · 单词卡)
+
+private struct StandalonePresetCardFace: View {
+    let payload: StandaloneCardPayload
+    let clozeIndex: Int
+    let revealed: Bool
+    var onRequestReveal: (() -> Void)? = nil
+
+    @State private var selectedOptionIDs: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            headerRow
+
+            switch payload.kind {
+            case .qa:
+                qaContent
+            case .cloze:
+                clozeContent
+            case .multipleChoice:
+                multipleChoiceContent
+            case .singleSided:
+                singleSidedContent
+            case .vocabulary:
+                vocabularyContent
+            }
+        }
+        .onChange(of: payload) { _, _ in
+            selectedOptionIDs.removeAll()
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: payload.kind.systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.indigo)
+            Text(payload.kind == .multipleChoice ? (payload.allowsMultipleSelection ? "多选题" : "单选题") : payload.kind.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.indigo)
+
+            if !payload.tags.isEmpty {
+                ForEach(payload.tags.prefix(3), id: \.self) { tag in
+                    Text("#\(tag)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if !revealed && payload.kind != .singleSided {
+                Text(payload.kind == .multipleChoice && !payload.allowsMultipleSelection ? "点击选项作答" : "双击揭晓答案")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private var qaContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            RichLine(text: payload.prompt, font: .title3.weight(.semibold))
+                .lineSpacing(5)
+
+            if revealed {
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    RichLine(text: payload.answer, font: .body)
+                        .lineSpacing(5)
+                    if !payload.explanation.isEmpty {
+                        NoteCalloutBox(note: payload.explanation)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    private var clozeContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ClozeText(
+                source: payload.prompt,
+                activeIndex: max(1, clozeIndex),
+                side: revealed ? .back : .front,
+                font: .title3
+            )
+            .lineSpacing(6)
+
+            if revealed && !payload.explanation.isEmpty {
+                Divider()
+                NoteCalloutBox(note: payload.explanation)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    private var multipleChoiceContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            RichLine(text: payload.prompt, font: .title3.weight(.semibold))
+                .lineSpacing(5)
+
+            VStack(spacing: 8) {
+                ForEach(Array(payload.options.enumerated()), id: \.element.id) { idx, opt in
+                    choiceOptionRow(index: idx, option: opt)
+                }
+            }
+
+            if !revealed && payload.allowsMultipleSelection && !selectedOptionIDs.isEmpty {
+                Button {
+                    onRequestReveal?()
+                } label: {
+                    Text("确认所选答案（已选 \(selectedOptionIDs.count) 项）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color.indigo))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if revealed && !payload.explanation.isEmpty {
+                Divider()
+                NoteCalloutBox(note: payload.explanation)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    private func choiceOptionRow(index: Int, option: StandaloneChoiceOption) -> some View {
+        let isChosen = selectedOptionIDs.contains(option.id)
+        let letter = StandaloneCardPayload.optionLetter(index)
+
+        let borderTint: Color = if revealed {
+            if option.isCorrect { .green }
+            else if isChosen { .red }
+            else { Color.primary.opacity(0.10) }
+        } else {
+            isChosen ? Color.indigo : Color.primary.opacity(0.10)
+        }
+
+        let fillTint: Color = if revealed {
+            if option.isCorrect { Color.green.opacity(0.12) }
+            else if isChosen { Color.red.opacity(0.11) }
+            else { Color.primary.opacity(0.03) }
+        } else {
+            isChosen ? Color.indigo.opacity(0.12) : Color.primary.opacity(0.035)
+        }
+
+        return Button {
+            guard !revealed else { return }
+            if payload.allowsMultipleSelection {
+                if selectedOptionIDs.contains(option.id) {
+                    selectedOptionIDs.remove(option.id)
+                } else {
+                    selectedOptionIDs.insert(option.id)
+                }
+            } else {
+                selectedOptionIDs = [option.id]
+                onRequestReveal?()
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(letter)
+                    .font(.subheadline.weight(.bold).monospaced())
+                    .foregroundStyle(revealed && option.isCorrect ? .green : (revealed && isChosen ? .red : (isChosen ? .indigo : .secondary)))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        Circle().fill(Color.primary.opacity(0.06))
+                    )
+
+                Text(option.text)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if revealed {
+                    if option.isCorrect {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else if isChosen {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(fillTint)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(borderTint, lineWidth: (revealed && (option.isCorrect || isChosen)) || isChosen ? 1.5 : 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var singleSidedContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !payload.prompt.isEmpty {
+                RichLine(text: payload.prompt, font: .title3.weight(.bold))
+                    .lineSpacing(4)
+            }
+            if !payload.answer.isEmpty {
+                RichLine(text: payload.answer, font: .body)
+                    .lineSpacing(6)
+            }
+            if !payload.explanation.isEmpty {
+                NoteCalloutBox(note: payload.explanation)
+            }
+        }
+    }
+
+    private var vocabularyContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(payload.prompt)
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                    if !payload.phonetic.isEmpty {
+                        Text(payload.phonetic)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button {
+                    SpeechManager.shared.speak(payload.prompt)
+                } label: {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.indigo)
+                        .frame(width: 36, height: 36)
+                        .background(Color.indigo.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("朗读词条发音")
+            }
+
+            if revealed {
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("释义")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        RichLine(text: payload.answer, font: .body.weight(.medium))
+                            .lineSpacing(4)
+                    }
+
+                    if !payload.exampleSentence.isEmpty || !payload.exampleTranslation.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("例句")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            if !payload.exampleSentence.isEmpty {
+                                Text(payload.exampleSentence)
+                                    .font(.callout)
+                            }
+                            if !payload.exampleTranslation.isEmpty {
+                                Text(payload.exampleTranslation)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    if !payload.explanation.isEmpty {
+                        NoteCalloutBox(note: payload.explanation)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
     }
 }

@@ -503,8 +503,10 @@ public struct SyncRepository: Sendable {
                 SELECT d.*, f.sync_id AS folder_sync_id FROM documents d
                 LEFT JOIN folders f ON f.id = d.folder_id WHERE d.sync_id = ?
                 """
-            text = ["title", "folder_sync_id", "map_structure", "map_theme", "map_edge", "map_relations_json", "map_groups_json"]
-            ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact"]; doubles = ["sort_order"]
+            text = ["title", "folder_sync_id", "map_structure", "map_theme", "map_edge",
+                    "map_node_shape", "map_background_hex",
+                    "map_relations_json", "map_groups_json"]
+            ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact", "map_show_notes"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .node:
             sql = """
@@ -513,7 +515,7 @@ public struct SyncRepository: Sendable {
                 LEFT JOIN outline_nodes p ON p.id = n.parent_id WHERE n.sync_id = ?
                 """
             text = ["document_sync_id", "parent_sync_id", "content", "note", "qa_card_mode", "text_color", "highlight", "numbering", "markers",
-                    "rich_front_html", "rich_back_html", "rich_css"]
+                    "rich_front_html", "rich_back_html", "rich_css", "card_template_json"]
             ints = ["is_collapsed", "heading", "heading_level", "text_style", "is_done", "custom_width"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .card:
@@ -723,10 +725,13 @@ public struct SyncRepository: Sendable {
         let title = try r.requiredText("title")
         let sortOrder = r["sort_order"].doubleValue ?? 0
         let limit = r["daily_new_limit"].intValue ?? Int64(Document.defaultDailyNewLimit)
-        // Presentation fields are absent in records from pre-v3 / pre-v8 peers → defaults.
-        let structure = r["map_structure"].textValue.flatMap(MapStructure.init(rawValue:)) ?? .balanced
-        let theme = r["map_theme"].textValue.flatMap(MapTheme.init(rawValue:)) ?? .mist
-        let edge = r["map_edge"].textValue.flatMap(MapEdgeStyle.init(rawValue:)) ?? .curve
+        // Presentation fields are absent in records from pre-v3 / pre-v8 / pre-v9 peers → defaults.
+        let structure = r["map_structure"].textValue.map(MapStructure.compatible(rawValue:)) ?? .balanced
+        let theme = r["map_theme"].textValue.map(MapTheme.compatible(rawValue:)) ?? .mistSlate
+        let edge = r["map_edge"].textValue.map(MapEdgeStyle.compatible(rawValue:)) ?? .elbow
+        let nodeShape = r["map_node_shape"].textValue.map(MapNodeShape.compatible(rawValue:)) ?? .roundedRect
+        let backgroundHex = HexColorValidator.normalize(r["map_background_hex"].textValue)
+        let showNotes = (r["map_show_notes"].intValue ?? 1) != 0
         let uniformWidth = (r["map_uniform_width"].intValue ?? 0) != 0
         let compact = (r["map_compact"].intValue ?? 0) != 0
         let relationsJson = r["map_relations_json"].textValue ?? "[]"
@@ -743,20 +748,26 @@ public struct SyncRepository: Sendable {
             try db.execute(sql: """
                 UPDATE documents SET folder_id = ?, title = ?, sort_order = ?, daily_new_limit = ?,
                        created_at = ?, updated_at = ?, map_structure = ?, map_theme = ?, map_edge = ?,
+                       map_node_shape = ?, map_background_hex = ?, map_show_notes = ?,
                        map_uniform_width = ?, map_compact = ?,
                        map_relations_json = ?, map_groups_json = ?, is_card_deck = ? WHERE id = ?
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
+                                 nodeShape.rawValue, backgroundHex, showNotes,
                                  uniformWidth, compact,
                                  relationsJson, groupsJson, isCardDeck, local["id"] as RowID])
         } else {
             try db.execute(sql: """
                 INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, sync_id,
-                                       map_structure, map_theme, map_edge, map_uniform_width, map_compact,
+                                       map_structure, map_theme, map_edge,
+                                       map_node_shape, map_background_hex, map_show_notes,
+                                       map_uniform_width, map_compact,
                                        map_relations_json, map_groups_json, is_card_deck)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, r.syncID,
-                                 structure.rawValue, theme.rawValue, edge.rawValue, uniformWidth, compact,
+                                 structure.rawValue, theme.rawValue, edge.rawValue,
+                                 nodeShape.rawValue, backgroundHex, showNotes,
+                                 uniformWidth, compact,
                                  relationsJson, groupsJson, isCardDeck])
         }
         return .applied
@@ -777,7 +788,7 @@ public struct SyncRepository: Sendable {
         let sortOrder = r["sort_order"].doubleValue ?? 0
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
-        // Formatting (absent from pre-v3 / pre-v5 / pre-v7 peers → defaults).
+        // Formatting (absent from pre-v3 / pre-v5 / pre-v7 / pre-v9 peers → defaults).
         let rawHeading = r["heading_level"].intValue ?? r["heading"].intValue ?? 0
         let headingLevel = NodeHeading.clamp(Int(rawHeading))
         let legacyHeading = min(headingLevel, 3)
@@ -791,6 +802,7 @@ public struct SyncRepository: Sendable {
         let richFront = r["rich_front_html"].textValue
         let richBack = r["rich_back_html"].textValue
         let richCSS = r["rich_css"].textValue
+        let cardTemplateJson = r["card_template_json"].textValue
 
         let nodeID: RowID
         if let local = try Row.fetchOne(db, sql: "SELECT id, parent_id, updated_at FROM outline_nodes WHERE sync_id = ?", arguments: [r.syncID]) {
@@ -802,26 +814,26 @@ public struct SyncRepository: Sendable {
             var parentID = parent.rowID
             if let p = parentID, try wouldCycle(db, table: "outline_nodes", id: nodeID, newParent: p) { parentID = local["parent_id"] }
             try db.execute(sql: """
-                UPDATE outline_nodes SET document_id = ?, parent_id = ?, sortOrder_unused = sort_order, sort_order = ?, content = ?, note = ?,
+                UPDATE outline_nodes SET document_id = ?, parent_id = ?, sort_order = ?, content = ?, note = ?,
                        is_collapsed = ?, qa_card_mode = ?, created_at = ?, updated_at = ?,
                        heading = ?, heading_level = ?, text_style = ?, text_color = ?, highlight = ?, is_done = ?,
                        custom_width = ?, numbering = ?, markers = ?,
-                       rich_front_html = ?, rich_back_html = ?, rich_css = ? WHERE id = ?
-                """.replacingOccurrences(of: "sortOrder_unused = sort_order, ", with: ""),
+                       rich_front_html = ?, rich_back_html = ?, rich_css = ?, card_template_json = ? WHERE id = ?
+                """,
                 arguments: [documentID, parentID, sortOrder, content, note, collapsed, modeRaw, createdAt, updatedAt,
                             legacyHeading, headingLevel, textStyle.rawValue, textColor, highlight, isDone,
-                            customWidth, numbering, markers, richFront, richBack, richCSS, nodeID])
+                            customWidth, numbering, markers, richFront, richBack, richCSS, cardTemplateJson, nodeID])
         } else {
             try db.execute(sql: """
                 INSERT INTO outline_nodes (document_id, parent_id, sort_order, content, note, is_collapsed,
                                            qa_card_mode, created_at, updated_at, sync_id,
                                            heading, heading_level, text_style, text_color, highlight, is_done,
                                            custom_width, numbering, markers,
-                                           rich_front_html, rich_back_html, rich_css)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                           rich_front_html, rich_back_html, rich_css, card_template_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [documentID, parent.rowID, sortOrder, content, note, collapsed, modeRaw, createdAt, updatedAt, r.syncID,
                                  legacyHeading, headingLevel, textStyle.rawValue, textColor, highlight, isDone,
-                                 customWidth, numbering, markers, richFront, richBack, richCSS])
+                                 customWidth, numbering, markers, richFront, richBack, richCSS, cardTemplateJson])
             nodeID = db.lastInsertedRowID
         }
         // Keep the card projection and #tag index consistent with the new text.

@@ -79,8 +79,11 @@ public struct OutlineRepository: Sendable {
         folderID: RowID? = nil,
         dailyNewLimit: Int = Document.defaultDailyNewLimit,
         mapStructure: MapStructure = .balanced,
-        mapTheme: MapTheme = .mist,
-        mapEdge: MapEdgeStyle = .curve,
+        mapTheme: MapTheme = .mistSlate,
+        mapEdge: MapEdgeStyle = .elbow,
+        mapNodeShape: MapNodeShape = .roundedRect,
+        mapBackgroundHex: String? = nil,
+        mapShowNotes: Bool = true,
         mapUniformWidth: Bool = false,
         mapCompact: Bool = false,
         isCardDeck: Bool = false,
@@ -90,7 +93,7 @@ public struct OutlineRepository: Sendable {
             let order = try nextOrder(db, sql: "SELECT MAX(sort_order) FROM documents WHERE folder_id IS ?", folderID)
             var doc = Document(
                 folderID: folderID,
-                title: Self.cleanName(title, fallback: "未命名文档"),
+                title: Self.cleanName(title, fallback: isCardDeck ? "未命名牌组" : "未命名文档"),
                 sortOrder: order,
                 dailyNewLimit: max(0, dailyNewLimit),
                 createdAt: now,
@@ -100,7 +103,10 @@ public struct OutlineRepository: Sendable {
                 mapEdge: mapEdge,
                 isCardDeck: isCardDeck,
                 mapUniformWidth: mapUniformWidth,
-                mapCompact: mapCompact
+                mapCompact: mapCompact,
+                mapNodeShape: mapNodeShape,
+                mapBackgroundHex: mapBackgroundHex,
+                mapShowNotes: mapShowNotes
             )
             try doc.insert(db)
             if !isCardDeck {
@@ -108,6 +114,98 @@ public struct OutlineRepository: Sendable {
                 try first.insert(db)
             }
             return doc
+        }
+    }
+
+    /// Creates a pure standalone card inside an `isCardDeck == true` card deck (never creates or links to a mind map).
+    /// If `deckID` is `nil`, automatically reuses an existing standalone card deck in `folderID` or creates `"默认卡片牌组"`.
+    @discardableResult
+    public func createStandaloneCard(
+        deckID: RowID? = nil,
+        newDeckTitle: String? = nil,
+        folderID: RowID? = nil,
+        payload: StandaloneCardPayload,
+        now: Date = .now
+    ) throws -> (deck: Document, node: OutlineNode) {
+        try writer.write { db in
+            let targetDeck: Document
+            if let explicitTitle = newDeckTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !explicitTitle.isEmpty {
+                let order = try Self.nextOrder(db, sql: "SELECT MAX(sort_order) FROM documents WHERE folder_id IS ?", folderID)
+                var fresh = Document(
+                    folderID: folderID,
+                    title: explicitTitle,
+                    sortOrder: order,
+                    createdAt: now,
+                    updatedAt: now,
+                    isCardDeck: true
+                )
+                try fresh.insert(db)
+                targetDeck = fresh
+            } else if let deckID, let existing = try Document.fetchOne(db, key: deckID), existing.isCardDeck {
+                targetDeck = existing
+            } else if let existingDeck = try Document
+                .filter(Column("is_card_deck") == true)
+                .order(Column("updated_at").desc, Column("id").desc)
+                .fetchOne(db) {
+                targetDeck = existingDeck
+            } else {
+                let order = try Self.nextOrder(db, sql: "SELECT MAX(sort_order) FROM documents WHERE folder_id IS ?", folderID)
+                var fresh = Document(
+                    folderID: folderID,
+                    title: "我的卡片牌组",
+                    sortOrder: order,
+                    createdAt: now,
+                    updatedAt: now,
+                    isCardDeck: true
+                )
+                try fresh.insert(db)
+                targetDeck = fresh
+            }
+
+            let targetDeckID = targetDeck.id!
+            let projected = payload.projectedNodeFields()
+            let (_, order) = try Self.slot(db, documentID: targetDeckID, .lastChild(of: nil))
+            var node = OutlineNode(
+                documentID: targetDeckID,
+                parentID: nil,
+                sortOrder: order,
+                content: projected.content,
+                note: projected.note,
+                qaCardMode: projected.qaMode,
+                createdAt: now,
+                updatedAt: now,
+                cardTemplateJson: payload.encodedJSON()
+            )
+            try node.insert(db)
+            try CardSync.afterEdit(db, node: node, now: now)
+            try db.execute(
+                sql: "UPDATE documents SET updated_at = ? WHERE id = ?",
+                arguments: [now.timeIntervalSince1970, targetDeckID]
+            )
+            return (targetDeck, node)
+        }
+    }
+
+    /// Updates an existing standalone preset card in place, preserving its FSRS review progress.
+    @discardableResult
+    public func updateStandaloneCard(
+        nodeID: RowID,
+        payload: StandaloneCardPayload,
+        now: Date = .now
+    ) throws -> OutlineNode {
+        try writer.write { db in
+            var node = try Self.require(db, nodeID)
+            let projected = payload.projectedNodeFields()
+            node.content = projected.content
+            node.note = projected.note
+            node.qaCardMode = projected.qaMode
+            node.cardTemplateJson = payload.encodedJSON()
+            node.richFrontHTML = nil
+            node.richBackHTML = nil
+            node.updatedAt = now
+            try node.update(db)
+            try CardSync.afterEdit(db, node: node, now: now)
+            return node
         }
     }
 
@@ -436,6 +534,9 @@ public struct OutlineRepository: Sendable {
         structure: MapStructure? = nil,
         theme: MapTheme? = nil,
         edge: MapEdgeStyle? = nil,
+        nodeShape: MapNodeShape? = nil,
+        backgroundHex: String?? = nil,
+        showNotes: Bool? = nil,
         uniformWidth: Bool? = nil,
         compact: Bool? = nil,
         now: Date = .now
@@ -445,6 +546,9 @@ public struct OutlineRepository: Sendable {
             if let structure { doc.mapStructure = structure }
             if let theme { doc.mapTheme = theme }
             if let edge { doc.mapEdge = edge }
+            if let nodeShape { doc.mapNodeShape = nodeShape }
+            if let backgroundHex { doc.mapBackgroundHex = HexColorValidator.normalize(backgroundHex) }
+            if let showNotes { doc.mapShowNotes = showNotes }
             if let uniformWidth { doc.mapUniformWidth = uniformWidth }
             if let compact { doc.mapCompact = compact }
             doc.updatedAt = now
@@ -753,6 +857,9 @@ public struct OutlineRepository: Sendable {
         public var mapStructure: MapStructure
         public var mapTheme: MapTheme
         public var mapEdge: MapEdgeStyle
+        public var mapNodeShape: MapNodeShape
+        public var mapBackgroundHex: String?
+        public var mapShowNotes: Bool
         public var mapUniformWidth: Bool
         public var mapCompact: Bool
         public var mapRelationsJson: String
@@ -766,6 +873,9 @@ public struct OutlineRepository: Sendable {
             mapStructure: MapStructure,
             mapTheme: MapTheme,
             mapEdge: MapEdgeStyle,
+            mapNodeShape: MapNodeShape = .roundedRect,
+            mapBackgroundHex: String? = nil,
+            mapShowNotes: Bool = true,
             mapUniformWidth: Bool = false,
             mapCompact: Bool = false,
             mapRelationsJson: String,
@@ -778,6 +888,9 @@ public struct OutlineRepository: Sendable {
             self.mapStructure = mapStructure
             self.mapTheme = mapTheme
             self.mapEdge = mapEdge
+            self.mapNodeShape = mapNodeShape
+            self.mapBackgroundHex = mapBackgroundHex
+            self.mapShowNotes = mapShowNotes
             self.mapUniformWidth = mapUniformWidth
             self.mapCompact = mapCompact
             self.mapRelationsJson = mapRelationsJson
@@ -800,6 +913,9 @@ public struct OutlineRepository: Sendable {
                 mapStructure: doc.mapStructure,
                 mapTheme: doc.mapTheme,
                 mapEdge: doc.mapEdge,
+                mapNodeShape: doc.mapNodeShape,
+                mapBackgroundHex: doc.mapBackgroundHex,
+                mapShowNotes: doc.mapShowNotes,
                 mapUniformWidth: doc.mapUniformWidth,
                 mapCompact: doc.mapCompact,
                 mapRelationsJson: doc.mapRelationsJson,
@@ -821,6 +937,9 @@ public struct OutlineRepository: Sendable {
             doc.mapStructure = snapshot.mapStructure
             doc.mapTheme = snapshot.mapTheme
             doc.mapEdge = snapshot.mapEdge
+            doc.mapNodeShape = snapshot.mapNodeShape
+            doc.mapBackgroundHex = snapshot.mapBackgroundHex
+            doc.mapShowNotes = snapshot.mapShowNotes
             doc.mapUniformWidth = snapshot.mapUniformWidth
             doc.mapCompact = snapshot.mapCompact
             doc.mapRelationsJson = snapshot.mapRelationsJson

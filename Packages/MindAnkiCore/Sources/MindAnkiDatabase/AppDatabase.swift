@@ -84,6 +84,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v8_map_templates_and_layout_options") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV8"))
         }
+        // Expanded 54 structure styles, light/dark themes + custom background, note visibility, standalone card templates.
+        migrator.registerMigration("v9_structures_palettes_and_card_templates") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV9"))
+        }
         return migrator
     }
 }

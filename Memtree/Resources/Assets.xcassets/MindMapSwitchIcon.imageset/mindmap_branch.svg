@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="18" viewBox="0 0 20 18" fill="none">
+  <!-- Left input stem + middle branch -->
+  <path d="M2.4 9H10.4" stroke="#000000" stroke-width="1.85" stroke-linecap="round"/>
+  <!-- Rounded C-fork branching top & bottom -->
+  <path d="M10.4 3.4H7.7C6.04315 3.4 4.7 4.74315 4.7 6.4V11.6C4.7 13.2569 6.04315 14.6 7.7 14.6H10.4" stroke="#000000" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Three aligned right-hand topic bars matching list.bullet row heights -->
+  <path d="M13.6 3.4H17.6" stroke="#000000" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M13.6 9H17.6" stroke="#000000" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M13.6 14.6H17.6" stroke="#000000" stroke-width="2.05" stroke-linecap="round"/>
+</svg>

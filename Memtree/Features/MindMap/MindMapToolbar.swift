@@ -158,14 +158,10 @@ struct MapAppearanceMenu: View {
                 }
             }
         }
-        Section("配色与模板") {
-            ForEach(MapTheme.allCases, id: \.self) { t in
-                Button { store.setMapTheme(t) } label: {
-                    Label {
-                        Text(store.mapTheme == t ? "✓ \(t.title)" : t.title)
-                    } icon: {
-                        t.swatchImage
-                    }
+        Section("节点外框") {
+            ForEach(MapNodeShape.allCases, id: \.self) { shape in
+                Button { store.setMapNodeShape(shape) } label: {
+                    Label(shape.title, systemImage: store.mapNodeShape == shape ? "checkmark" : shape.systemImage)
                 }
             }
         }
@@ -176,7 +172,28 @@ struct MapAppearanceMenu: View {
                 }
             }
         }
-        Section("排版选项") {
+        Section("配色体系") {
+            ForEach(MapTheme.allCases, id: \.self) { t in
+                Button { store.setMapTheme(t) } label: {
+                    Label {
+                        Text(store.mapTheme == t ? "✓ \(t.title)" : t.title)
+                    } icon: {
+                        t.swatchImage
+                    }
+                }
+            }
+            if store.mapBackgroundHex != nil {
+                Button("恢复主题默认背景色") {
+                    store.setMapBackgroundHex(nil)
+                }
+            }
+        }
+        Section("排版与显示") {
+            Button {
+                store.setMapShowNotes(!store.mapShowNotes)
+            } label: {
+                Label("显示节点备注正文", systemImage: store.mapShowNotes ? "checkmark" : "note.text")
+            }
             Button {
                 store.setMapUniformWidth(!store.mapUniformWidth)
             } label: {
@@ -191,7 +208,7 @@ struct MapAppearanceMenu: View {
     }
 }
 
-/// "Show N levels" commands.
+/// "Show N levels" + note visibility toggle commands.
 struct ExpandLevelMenu: View {
     let store: DocumentStore
 
@@ -202,101 +219,141 @@ struct ExpandLevelMenu: View {
         Divider()
         Button("全部展开") { store.setAllCollapsed(false) }
         Button("全部收起") { store.setAllCollapsed(true) }
+        Divider()
+        Toggle(
+            isOn: Binding(
+                get: { store.mapShowNotes },
+                set: { store.setMapShowNotes($0) }
+            )
+        ) {
+            Label("显示备注", systemImage: "note.text")
+        }
     }
 }
 
-// MARK: - Popover Panels (Style/Width & 64 Symbols/Stickers)
+// MARK: - Inline Expandable Color & Highlight Drawer (Item #6: Expands directly below floating bar)
 
-private struct NodeStyleAndWidthPopover: View {
+private struct InlineNodeStyleDrawer: View {
     let store: DocumentStore
     let nodeIDs: [RowID]
+    let isDarkCanvas: Bool
 
     private var node: OutlineNode? { nodeIDs.first.flatMap { store.tree[$0] } }
 
     var body: some View {
         let node = node
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("文字颜色").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    if node?.textColor != nil {
-                        Button("恢复默认") { store.setTextColor(nil, ids: nodeIDs) }
-                            .font(.caption)
+        let dividerColor = isDarkCanvas ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
+
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle()
+                .fill(dividerColor)
+                .frame(height: 0.75)
+
+            // Row 1: Text color swatches
+            HStack(spacing: 7) {
+                Text("文字")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, alignment: .leading)
+
+                Button {
+                    store.setTextColor(nil, ids: nodeIDs)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(
+                                node?.textColor == nil
+                                    ? (isDarkCanvas ? Color.white : Color.black)
+                                    : Color.secondary.opacity(0.38),
+                                lineWidth: node?.textColor == nil ? 1.9 : 1.1
+                            )
+                            .frame(width: 23, height: 23)
+                        Text("A")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.primary)
                     }
                 }
-                HStack(spacing: 8) {
-                    ForEach(NodeColor.allCases, id: \.self) { c in
-                        let selected = node?.textColor == c
-                        Button {
-                            store.setTextColor(selected ? nil : c, ids: nodeIDs)
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .strokeBorder(c.color, lineWidth: selected ? 2.2 : 1.5)
-                                    .frame(width: 24, height: 24)
-                                Circle()
-                                    .fill(c.color)
-                                    .frame(width: 14, height: 14)
-                            }
+                .buttonStyle(.plain)
+                .help("默认文字颜色")
+
+                ForEach(NodeColor.allCases, id: \.self) { c in
+                    let selected = node?.textColor == c
+                    Button {
+                        store.setTextColor(selected ? nil : c, ids: nodeIDs)
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .strokeBorder(c.color, lineWidth: selected ? 2.2 : 1.2)
+                                .frame(width: 23, height: 23)
+                            Circle()
+                                .fill(c.color)
+                                .frame(width: selected ? 14 : 12.5, height: selected ? 14 : 12.5)
                         }
-                        .buttonStyle(.plain)
-                        .help("文字：\(c.title)")
                     }
+                    .buttonStyle(.plain)
+                    .help("文字：\(c.title)")
                 }
+
+                Spacer(minLength: 0)
             }
 
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("背景高亮").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    if node?.highlight != nil {
-                        Button("无高亮") { store.setHighlight(nil, ids: nodeIDs) }
-                            .font(.caption)
-                    }
-                }
-                HStack(spacing: 8) {
-                    ForEach(NodeColor.allCases, id: \.self) { c in
-                        let selected = node?.highlight == c
-                        Button {
-                            store.setHighlight(selected ? nil : c, ids: nodeIDs)
-                        } label: {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(c.highlightColor)
-                                .frame(width: 24, height: 22)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(selected ? c.color : Color.primary.opacity(0.16), lineWidth: selected ? 2 : 1)
-                                )
+            // Row 2: Highlight swatches
+            HStack(spacing: 7) {
+                Text("高亮")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, alignment: .leading)
+
+                Button {
+                    store.setHighlight(nil, ids: nodeIDs)
+                } label: {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            node?.highlight == nil
+                                ? (isDarkCanvas ? Color.white : Color.black)
+                                : Color.secondary.opacity(0.35),
+                            lineWidth: node?.highlight == nil ? 1.8 : 1.0
+                        )
+                        .frame(width: 23, height: 20)
+                        .overlay {
+                            Image(systemName: "nosign")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                        .help("高亮：\(c.title)")
-                    }
                 }
+                .buttonStyle(.plain)
+                .help("无背景高亮")
+
+                ForEach(NodeColor.allCases, id: \.self) { c in
+                    let selected = node?.highlight == c
+                    Button {
+                        store.setHighlight(selected ? nil : c, ids: nodeIDs)
+                    } label: {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(c.highlightColor)
+                            .frame(width: 23, height: 20)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        selected ? c.color : Color.primary.opacity(0.16),
+                                        lineWidth: selected ? 2.0 : 0.9
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("高亮：\(c.title)")
+                }
+
+                Spacer(minLength: 0)
             }
 
-            Divider()
+            // Row 3: Compact node width & clear formatting
+            HStack(spacing: 8) {
+                Text("宽度")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, alignment: .leading)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("节点宽度")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if let w = node?.customWidth {
-                        Text("\(w) pt")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Button("自动") {
-                            store.setCustomWidth(nil, ids: nodeIDs)
-                        }
-                        .font(.caption.weight(.medium))
-                    } else {
-                        Text("自动（亦可拖节点右缘调整）")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
                 Slider(
                     value: Binding(
                         get: { Double(node?.customWidth ?? 220) },
@@ -305,35 +362,33 @@ private struct NodeStyleAndWidthPopover: View {
                     in: Double(NodeWidth.min)...Double(NodeWidth.max),
                     step: 10
                 )
-            }
+                .controlSize(.mini)
 
-            Divider()
-
-            HStack {
-                Button {
-                    store.toggleDone(ids: nodeIDs)
-                } label: {
-                    Label(node?.isDone == true ? "取消完成" : "标记完成", systemImage: node?.isDone == true ? "checkmark.circle.fill" : "checkmark.circle")
-                        .font(.caption.weight(.medium))
+                if let w = node?.customWidth {
+                    Button("\(w)pt·自动") {
+                        store.setCustomWidth(nil, ids: nodeIDs)
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
                 }
-                .nativeGlassButton()
-                .controlSize(.small)
 
-                Spacer()
-
-                Button(role: .destructive) {
+                Button {
                     store.clearFormatting(ids: nodeIDs)
                     store.setCustomWidth(nil, ids: nodeIDs)
                 } label: {
-                    Label("清除样式", systemImage: "eraser")
-                        .font(.caption.weight(.medium))
+                    Image(systemName: "eraser")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 22)
                 }
-                .nativeGlassButton()
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .help("清除文字样式与自定义宽度")
             }
         }
-        .padding(14)
-        .frame(width: 280)
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+        .padding(.bottom, 2)
     }
 }
 
@@ -533,7 +588,7 @@ struct MindMapBottomBar: View {
     @State private var showMarkerPopover = false
 
     private var isDarkCanvas: Bool {
-        store.mapTheme.palette.isDark
+        store.mapTheme.palette.resolved(customBackgroundHex: store.mapBackgroundHex).isDark
     }
 
     private var activeInk: Color {
@@ -780,24 +835,26 @@ struct MindMapBottomBar: View {
                         store.toggleStyle(.strikethrough, ids: selected.map { [$0] })
                     }
 
-                    // Concentric Double-Circle Color Button (`同心圆样式`)
+                    // Concentric Double-Circle Color Button (`同心圆样式`) — expands inline drawer directly below Row 2
                     Button {
-                        showStylePopover.toggle()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            showStylePopover.toggle()
+                        }
                     } label: {
                         ConcentricColorSwatchView(
                             activeColor: activeSwatchColor,
                             fallbackColor: selected == nil ? Color.secondary.opacity(0.4) : Color.primary
                         )
+                        .background {
+                            if showStylePopover && selected != nil {
+                                Circle().fill(isDarkCanvas ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
+                            }
+                        }
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(selected == nil)
-                    .popover(isPresented: $showStylePopover) {
-                        if let selected {
-                            NodeStyleAndWidthPopover(store: store, nodeIDs: [selected])
-                        }
-                    }
-                    .help("文字颜色、背景高亮与节点宽度")
+                    .help("展开或收起文字颜色、高亮与节点宽度")
                 }
                 .padding(.horizontal, 5)
                 .frame(height: Self.capsuleHeight)
@@ -878,6 +935,20 @@ struct MindMapBottomBar: View {
                 .frame(height: Self.capsuleHeight)
                 .background(Capsule().fill(wellBackground))
                 .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+            }
+
+            if showStylePopover, let selected {
+                InlineNodeStyleDrawer(
+                    store: store,
+                    nodeIDs: [selected],
+                    isDarkCanvas: isDarkCanvas
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .onChange(of: selected) { _, newValue in
+            if newValue == nil && showStylePopover {
+                showStylePopover = false
             }
         }
         .padding(.horizontal, 10)

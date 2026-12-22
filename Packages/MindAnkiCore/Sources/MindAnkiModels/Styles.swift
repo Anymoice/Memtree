@@ -189,31 +189,263 @@ public enum NodeWidth {
 
 // MARK: - Mind map presentation & XMind annotations (per document)
 
-/// Overall shape of the mind map.
+/// Structural category in the `[ 结构 | 配色 ]` appearance inspector.
+public enum MapStructureCategory: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    case mindMap
+    case logicChart
+    case orgChart
+    case timeline
+    case treeChart
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .mindMap: "思维导图"
+        case .logicChart: "逻辑图"
+        case .orgChart: "组织结构图"
+        case .timeline: "时间轴"
+        case .treeChart: "树形图"
+        }
+    }
+
+    public var structures: [MapStructure] {
+        switch self {
+        case .mindMap: [.balanced]
+        case .logicChart: [.right, .left]
+        case .orgChart: [.down, .up]
+        case .timeline: [.timelineHorizontal, .timelineVertical]
+        case .treeChart: [.tree, .treeLeft]
+        }
+    }
+}
+
+/// Overall layout geometry of the mind map (9 layout directions across 5 categories).
 public enum MapStructure: String, Codable, Sendable, CaseIterable, Hashable {
     /// Root in the centre, branches split to both sides.
     case balanced
     /// Root on the left, branches grow to the right (logic chart).
     case right
-    /// Root on the right, branches grow to the left.
+    /// Root on the right, branches grow to the left (logic chart).
     case left
     /// Root on top, branches grow downwards (organisation chart).
     case down
-    /// Root on top-left, descendants listed in indented columns below (directory tree).
+    /// Root at bottom, branches grow upwards (upward organisation chart).
+    case up
+    /// Root on left, milestones along horizontal axis with alternating top/bottom sub-branches.
+    case timelineHorizontal
+    /// Root on top, milestones along vertical axis with right-hand sub-branches.
+    case timelineVertical
+    /// Root on top-left, descendants indented downwards to the right (`tree` kept for DB compatibility).
     case tree
+    /// Root on top-right, descendants indented downwards to the left.
+    case treeLeft
+
+    public var category: MapStructureCategory {
+        switch self {
+        case .balanced: .mindMap
+        case .right, .left: .logicChart
+        case .down, .up: .orgChart
+        case .timelineHorizontal, .timelineVertical: .timeline
+        case .tree, .treeLeft: .treeChart
+        }
+    }
+
+    public static func compatible(rawValue: String) -> MapStructure {
+        if let exact = MapStructure(rawValue: rawValue) { return exact }
+        switch rawValue {
+        case "treeRight": return .tree
+        default: return .balanced
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
 }
 
-/// How parent → child connectors are drawn.
+/// Node container silhouette paired with every `MapStructure` & `MapEdgeStyle`.
+public enum MapNodeShape: String, Codable, Sendable, CaseIterable, Hashable {
+    /// Subtle rounded rectangle box (`圆角矩形`).
+    case roundedRect
+    /// Full stadium capsule pill (`胶囊圆框`).
+    case capsule
+
+    public static func compatible(rawValue: String) -> MapNodeShape {
+        MapNodeShape(rawValue: rawValue) ?? .roundedRect
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
+}
+
+/// How parent → child connectors are drawn (3 columns in structure gallery).
 public enum MapEdgeStyle: String, Codable, Sendable, CaseIterable, Hashable {
-    case curve
+    /// Column 1: crisp 90° right-angle bracket (`直角折线`).
+    case orthogonal
+    /// Column 2: rounded-corner bracket (`圆角折线`, keeps `"elbow"` raw value).
     case elbow
-    case straight
-    case tapered
+    /// Column 3: smooth S-curve branching from junction (`柔和曲线`, keeps `"curve"` raw value).
+    case curve
+
+    public static func compatible(rawValue: String) -> MapEdgeStyle {
+        if let exact = MapEdgeStyle(rawValue: rawValue) { return exact }
+        switch rawValue {
+        case "straight": return .orthogonal
+        case "tapered": return .curve
+        default: return .elbow
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
 }
 
-/// Built-in templates & colour themes for the mind map (`underline` & `capsule` classic templates + fresh & dark palettes).
+/// One visual structure card in the 54-item `[ 结构 ]` gallery (`9 structures × 2 node shapes × 3 edge styles`).
+public struct MapStructurePreset: Sendable, Hashable, Identifiable {
+    public var structure: MapStructure
+    public var nodeShape: MapNodeShape
+    public var edgeStyle: MapEdgeStyle
+
+    public init(structure: MapStructure, nodeShape: MapNodeShape, edgeStyle: MapEdgeStyle) {
+        self.structure = structure
+        self.nodeShape = nodeShape
+        self.edgeStyle = edgeStyle
+    }
+
+    public var id: String { "\(structure.rawValue)-\(nodeShape.rawValue)-\(edgeStyle.rawValue)" }
+
+    /// Ordered connector columns: Col 1 = 直角折线, Col 2 = 圆角折线, Col 3 = 柔和曲线.
+    public static let columnEdges: [MapEdgeStyle] = [.orthogonal, .elbow, .curve]
+
+    public static func presets(in category: MapStructureCategory) -> [MapStructurePreset] {
+        var result: [MapStructurePreset] = []
+        for s in category.structures {
+            for shape in MapNodeShape.allCases {
+                for edge in columnEdges {
+                    result.append(MapStructurePreset(structure: s, nodeShape: shape, edgeStyle: edge))
+                }
+            }
+        }
+        return result
+    }
+
+    public static var allPresets: [MapStructurePreset] {
+        MapStructureCategory.allCases.flatMap { presets(in: $0) }
+    }
+}
+
+/// Rebuilt Light / Dark colour theme system for mind maps (with legacy raw-value migration).
 public enum MapTheme: String, Codable, Sendable, CaseIterable, Hashable {
-    case underline, capsule, ocean, mint, mist, meadow, lemon, lavender, sakura, amber, ink, dusk
+    // Minimalist Light (`简约` — pure white canvas, clean underline hierarchy)
+    case pureLine
+    case clearFrame
+    case plainPage
+    // Tinted Light (`浅色` — 6 soft paper & pastel hierarchy themes)
+    case inkDraft
+    case warmPaper
+    case mistSlate
+    case breezeGreen
+    case pulseCoral
+    case voyageBlue
+    // Dark (`深色` — 6 high-contrast nocturnal hierarchy themes)
+    case focusNight
+    case deepDive
+    case nightChart
+    case secretForest
+    case volcano
+    case dreamLake
+
+    public enum Tier: String, Sendable, CaseIterable, Hashable {
+        case minimal
+        case light
+        case dark
+
+        public var title: String {
+            switch self {
+            case .minimal: "简约"
+            case .light: "浅色"
+            case .dark: "深色"
+            }
+        }
+    }
+
+    public static let defaultTheme: MapTheme = .mistSlate
+
+    public var tier: Tier {
+        switch self {
+        case .pureLine, .clearFrame, .plainPage:
+            .minimal
+        case .inkDraft, .warmPaper, .mistSlate, .breezeGreen, .pulseCoral, .voyageBlue:
+            .light
+        case .focusNight, .deepDive, .nightChart, .secretForest, .volcano, .dreamLake:
+            .dark
+        }
+    }
+
+    public var isDarkTheme: Bool { tier == .dark }
+
+    public static func themes(in tier: Tier) -> [MapTheme] {
+        allCases.filter { $0.tier == tier }
+    }
+
+    /// Maps both current raw values and any pre-v0.12 legacy theme identifiers without data loss.
+    public static func compatible(rawValue: String) -> MapTheme {
+        if let exact = MapTheme(rawValue: rawValue) { return exact }
+        switch rawValue {
+        case "underline": return .pureLine
+        case "capsule", "ink": return .plainPage
+        case "ocean": return .voyageBlue
+        case "mint", "meadow": return .breezeGreen
+        case "mist": return .mistSlate
+        case "lemon", "amber", "sakura": return .pulseCoral
+        case "lavender": return .warmPaper
+        case "dusk", "midnight": return .deepDive
+        default: return .mistSlate
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
+}
+
+/// Validates and inspects `#RRGGBB` custom canvas background hex strings.
+public enum HexColorValidator {
+    /// Normalises `hex` to uppercase `#RRGGBB`, or returns `nil` when empty/invalid.
+    public static func normalize(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if cleaned.hasPrefix("#") { cleaned.removeFirst() }
+        if cleaned.hasPrefix("0X") { cleaned.removeFirst(2) }
+        guard cleaned.count == 6,
+              cleaned.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return "#\(cleaned)"
+    }
+
+    public static func rgb(_ raw: String) -> (r: Double, g: Double, b: Double)? {
+        guard let norm = normalize(raw) else { return nil }
+        let hex = String(norm.dropFirst())
+        guard let val = UInt32(hex, radix: 16) else { return nil }
+        return (
+            Double((val >> 16) & 0xFF) / 255.0,
+            Double((val >> 8) & 0xFF) / 255.0,
+            Double(val & 0xFF) / 255.0
+        )
+    }
+
+    /// Relative luminance dark check (`true` when background requires light glass & light foreground).
+    public static func isDark(_ raw: String) -> Bool? {
+        guard let c = rgb(raw) else { return nil }
+        let lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+        return lum < 0.46
+    }
 }
 
 /// Cross-branch cubic Bézier arrow reference between any two nodes with draggable control points & text description.
@@ -657,3 +889,217 @@ public struct HomeCountdownGoal: Sendable, Hashable, Codable {
     }
 }
 
+// MARK: - Standalone Preset Flashcard Templates (No Mind Map Coupling)
+
+/// Built-in preset card types available in「新建卡片」(stored strictly in standalone `isCardDeck == true` card decks).
+public enum StandaloneCardKind: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    case qa
+    case cloze
+    case multipleChoice
+    case singleSided
+    case vocabulary
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .qa: "问答题"
+        case .cloze: "填空题"
+        case .multipleChoice: "选择题"
+        case .singleSided: "单面卡"
+        case .vocabulary: "单词卡"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .qa: "正面提问，翻面查看答案与解析"
+        case .cloze: "在句子中挖空关键词进行回忆"
+        case .multipleChoice: "支持单选与多选，复习时直接点选判分"
+        case .singleSided: "知识要点速记，正面直读无需翻面"
+        case .vocabulary: "单词、音标发音、词性释义、例句与助记"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .qa: "questionmark.bubble"
+        case .cloze: "rectangle.and.pencil.and.ellipsis"
+        case .multipleChoice: "checklist"
+        case .singleSided: "doc.richtext"
+        case .vocabulary: "character.book.closed"
+        }
+    }
+}
+
+public struct StandaloneChoiceOption: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var text: String
+    public var isCorrect: Bool
+
+    public init(id: String = UUID().uuidString, text: String = "", isCorrect: Bool = false) {
+        self.id = id
+        self.text = text
+        self.isCorrect = isCorrect
+    }
+}
+
+/// Structured payload stored in `outline_nodes.card_template_json` for standalone preset flashcards.
+public struct StandaloneCardPayload: Codable, Sendable, Hashable {
+    public var kind: StandaloneCardKind
+    // 1. QA / MultipleChoice / Cloze / SingleSided primary prompt
+    public var prompt: String
+    // 2. QA answer / SingleSided body / Vocabulary meaning
+    public var answer: String
+    // 3. Optional explanation / footnote / mnemonic
+    public var explanation: String
+    // 4. Multiple-choice options
+    public var options: [StandaloneChoiceOption]
+    public var allowsMultipleSelection: Bool
+    // 5. Vocabulary fields
+    public var phonetic: String
+    public var exampleSentence: String
+    public var exampleTranslation: String
+    // 6. Optional `#tag` list (without leading `#`)
+    public var tags: [String]
+
+    public init(
+        kind: StandaloneCardKind,
+        prompt: String = "",
+        answer: String = "",
+        explanation: String = "",
+        options: [StandaloneChoiceOption] = [],
+        allowsMultipleSelection: Bool = false,
+        phonetic: String = "",
+        exampleSentence: String = "",
+        exampleTranslation: String = "",
+        tags: [String] = []
+    ) {
+        self.kind = kind
+        self.prompt = prompt
+        self.answer = answer
+        self.explanation = explanation
+        self.options = options
+        self.allowsMultipleSelection = allowsMultipleSelection
+        self.phonetic = phonetic
+        self.exampleSentence = exampleSentence
+        self.exampleTranslation = exampleTranslation
+        self.tags = tags
+    }
+
+    public static func defaultOptions() -> [StandaloneChoiceOption] {
+        [
+            StandaloneChoiceOption(text: "", isCorrect: true),
+            StandaloneChoiceOption(text: "", isCorrect: false),
+            StandaloneChoiceOption(text: "", isCorrect: false),
+            StandaloneChoiceOption(text: "", isCorrect: false),
+        ]
+    }
+
+    public static func optionLetter(_ index: Int) -> String {
+        let code = 65 + max(0, index % 26)
+        return String(UnicodeScalar(code)!)
+    }
+
+    public var isValid: Bool {
+        let p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch kind {
+        case .qa:
+            return !p.isEmpty && !a.isEmpty
+        case .cloze:
+            return !p.isEmpty
+        case .multipleChoice:
+            let nonEmpty = options.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return !p.isEmpty && nonEmpty.count >= 2 && nonEmpty.contains(where: \.isCorrect)
+        case .singleSided:
+            return !p.isEmpty || !a.isEmpty
+        case .vocabulary:
+            return !p.isEmpty && !a.isEmpty
+        }
+    }
+
+    /// Projects this structured card payload into `(content, note, qaMode)` for `OutlineNode`
+    /// so FSRS scheduling, `#tag` indexing, browser search, and `.apkg` export work out of the box.
+    public func projectedNodeFields() -> (content: String, note: String?, qaMode: QACardMode) {
+        let cleanTags = tags
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# \t\r\n")) }
+            .filter { !$0.isEmpty }
+        let tagSuffix = cleanTags.isEmpty ? "" : " " + cleanTags.map { "#\($0)" }.joined(separator: " ")
+
+        let p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exp = explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch kind {
+        case .qa:
+            var back = a
+            if !exp.isEmpty {
+                back += "\n\n解析：\(exp)"
+            }
+            return (p + tagSuffix, back.isEmpty ? nil : back, .note)
+
+        case .cloze:
+            var finalCloze = p
+            if !finalCloze.contains("{{c") {
+                if !a.isEmpty, let range = finalCloze.range(of: a) {
+                    finalCloze.replaceSubrange(range, with: "{{c1::\(a)}}")
+                } else if !a.isEmpty {
+                    finalCloze += " {{c1::\(a)}}"
+                } else {
+                    finalCloze = "{{c1::\(finalCloze)}}"
+                }
+            }
+            let noteText = exp.isEmpty ? nil : exp
+            return (finalCloze + tagSuffix, noteText, .none)
+
+        case .multipleChoice:
+            let validOptions = options.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let optionLines = validOptions.enumerated().map { idx, opt in
+                "\(Self.optionLetter(idx)). \(opt.text.trimmingCharacters(in: .whitespacesAndNewlines))"
+            }
+            let correctLetters = validOptions.enumerated().compactMap { idx, opt in
+                opt.isCorrect ? Self.optionLetter(idx) : nil
+            }.joined(separator: "、")
+            let modeLabel = (allowsMultipleSelection || validOptions.filter(\.isCorrect).count > 1) ? "【多选】" : "【单选】"
+            let front = "\(modeLabel)\(p)\n" + optionLines.joined(separator: "\n") + tagSuffix
+            var back = "正确答案：\(correctLetters)"
+            if !exp.isEmpty {
+                back += "\n\n解析：\(exp)"
+            }
+            return (front, back, .note)
+
+        case .singleSided:
+            let heading = p.isEmpty ? String(a.prefix(40)) : p
+            var bodyParts: [String] = []
+            if !a.isEmpty { bodyParts.append(a) }
+            if !exp.isEmpty { bodyParts.append(exp) }
+            let back = bodyParts.isEmpty ? heading : bodyParts.joined(separator: "\n\n")
+            return (heading + tagSuffix, back, .note)
+
+        case .vocabulary:
+            let phon = phonetic.trimmingCharacters(in: .whitespacesAndNewlines)
+            let frontWord = phon.isEmpty ? p : "\(p)  /\(phon.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/"
+            var backLines: [String] = [a]
+            let ex = exampleSentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let exTr = exampleTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ex.isEmpty {
+                backLines.append(exTr.isEmpty ? "例句：\(ex)" : "例句：\(ex)\n\(exTr)")
+            }
+            if !exp.isEmpty {
+                backLines.append("助记：\(exp)")
+            }
+            return (frontWord + tagSuffix, backLines.joined(separator: "\n\n"), .note)
+        }
+    }
+
+    public func encodedJSON() -> String? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func decode(_ json: String?) -> StandaloneCardPayload? {
+        guard let json, !json.isEmpty, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(StandaloneCardPayload.self, from: data)
+    }
+}

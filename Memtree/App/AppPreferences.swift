@@ -54,6 +54,10 @@ final class AppPreferences {
         didSet { defaults.set(defaultMapEdge.rawValue, forKey: Keys.mapEdge) }
     }
 
+    var defaultMapNodeShape: MapNodeShape {
+        didSet { defaults.set(defaultMapNodeShape.rawValue, forKey: Keys.mapNodeShape) }
+    }
+
     var defaultDailyNewLimit: Int {
         didSet { defaults.set(defaultDailyNewLimit, forKey: Keys.dailyNewLimit) }
     }
@@ -70,6 +74,11 @@ final class AppPreferences {
 
     var enableHaptics: Bool {
         didSet { defaults.set(enableHaptics, forKey: Keys.enableHaptics) }
+    }
+
+    /// Controls whether deliberate swipe gestures on the review card can grade cards.
+    var enableSwipeToGrade: Bool {
+        didSet { defaults.set(enableSwipeToGrade, forKey: Keys.enableSwipeToGrade) }
     }
 
     var showCanvasGrid: Bool {
@@ -96,6 +105,16 @@ final class AppPreferences {
         didSet { defaults.set(collapseTabBarOnScroll, forKey: Keys.collapseTabBarOnScroll) }
     }
 
+    /// Ordered section raw-value identifiers on the `统计` dashboard.
+    var statisticsSectionOrder: [String] {
+        didSet { defaults.set(statisticsSectionOrder, forKey: Keys.statsOrder) }
+    }
+
+    /// Hidden section raw-value identifiers on the `统计` dashboard.
+    var hiddenStatisticsSections: Set<String> {
+        didSet { defaults.set(Array(hiddenStatisticsSections).sorted(), forKey: Keys.statsHidden) }
+    }
+
     private var customFlagNames: [Int: String] {
         didSet {
             let dict = Dictionary(uniqueKeysWithValues: customFlagNames.map { ("\($0.key)", $0.value) })
@@ -108,15 +127,19 @@ final class AppPreferences {
         static let mapStructure = "mindmap.defaultStructure"
         static let mapTheme = "mindmap.defaultTheme"
         static let mapEdge = "mindmap.defaultEdge"
+        static let mapNodeShape = "mindmap.defaultNodeShape"
         static let dailyNewLimit = "cards.defaultDailyNewLimit"
         static let hardTriggersRelearn = "review.hardTriggersRelearn"
         static let showIntervalPreview = "review.showIntervalPreview"
         static let enableHaptics = "review.enableHaptics"
+        static let enableSwipeToGrade = "review.enableSwipeToGrade"
         static let showCanvasGrid = "mindmap.showCanvasGrid"
         static let progressiveBranchReveal = "review.progressiveBranchReveal"
         static let autoSpeakOnReveal = "review.autoSpeakOnReveal"
         static let enableSpotlightIndexing = "system.enableSpotlightIndexing"
         static let collapseTabBarOnScroll = "ui.collapseTabBarOnScroll"
+        static let statsOrder = "stats.sectionOrder"
+        static let statsHidden = "stats.hiddenSections"
         static let flagNames = "cards.flagNames"
     }
 
@@ -124,19 +147,23 @@ final class AppPreferences {
         self.defaults = defaults
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearanceMode.init(rawValue:)) ?? .system
         defaultViewMode = defaults.string(forKey: DocumentViewMode.defaultsKey).flatMap(DocumentViewMode.init(rawValue:)) ?? .mindMap
-        defaultMapStructure = defaults.string(forKey: Keys.mapStructure).flatMap(MapStructure.init(rawValue:)) ?? .balanced
-        defaultMapTheme = defaults.string(forKey: Keys.mapTheme).flatMap(MapTheme.init(rawValue:)) ?? .ocean
-        defaultMapEdge = defaults.string(forKey: Keys.mapEdge).flatMap(MapEdgeStyle.init(rawValue:)) ?? .curve
+        defaultMapStructure = defaults.string(forKey: Keys.mapStructure).map(MapStructure.compatible(rawValue:)) ?? .balanced
+        defaultMapTheme = defaults.string(forKey: Keys.mapTheme).map(MapTheme.compatible(rawValue:)) ?? .mistSlate
+        defaultMapEdge = defaults.string(forKey: Keys.mapEdge).map(MapEdgeStyle.compatible(rawValue:)) ?? .elbow
+        defaultMapNodeShape = defaults.string(forKey: Keys.mapNodeShape).map(MapNodeShape.compatible(rawValue:)) ?? .roundedRect
         let storedLimit = defaults.object(forKey: Keys.dailyNewLimit) as? Int
         defaultDailyNewLimit = max(0, storedLimit ?? Document.defaultDailyNewLimit)
         hardTriggersRelearn = (defaults.object(forKey: Keys.hardTriggersRelearn) as? Bool) ?? true
         showIntervalPreview = (defaults.object(forKey: Keys.showIntervalPreview) as? Bool) ?? true
         enableHaptics = (defaults.object(forKey: Keys.enableHaptics) as? Bool) ?? true
+        enableSwipeToGrade = (defaults.object(forKey: Keys.enableSwipeToGrade) as? Bool) ?? true
         showCanvasGrid = (defaults.object(forKey: Keys.showCanvasGrid) as? Bool) ?? true
         progressiveBranchReveal = (defaults.object(forKey: Keys.progressiveBranchReveal) as? Bool) ?? true
         autoSpeakOnReveal = (defaults.object(forKey: Keys.autoSpeakOnReveal) as? Bool) ?? false
         enableSpotlightIndexing = (defaults.object(forKey: Keys.enableSpotlightIndexing) as? Bool) ?? true
         collapseTabBarOnScroll = (defaults.object(forKey: Keys.collapseTabBarOnScroll) as? Bool) ?? true
+        statisticsSectionOrder = defaults.stringArray(forKey: Keys.statsOrder) ?? []
+        hiddenStatisticsSections = Set(defaults.stringArray(forKey: Keys.statsHidden) ?? [])
         if let raw = defaults.dictionary(forKey: Keys.flagNames) as? [String: String] {
             var parsed: [Int: String] = [:]
             for (k, v) in raw {

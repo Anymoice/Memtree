@@ -105,16 +105,16 @@ struct AppSectionTests {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let prefs = AppPreferences(defaults: defaults)
-        #expect(prefs.defaultMapTheme == .ocean)
+        #expect(prefs.defaultMapTheme == .mistSlate)
         #expect(prefs.flagName(.red) == "重点")
         prefs.setFlagName("必考考点", for: .red)
         #expect(prefs.flagName(.red) == "必考考点")
         prefs.resetFlagNames()
         #expect(prefs.flagName(.red) == "重点")
 
-        #expect(MapTheme.allCases.count == 12)
-        #expect(MapTheme.underline.title == "缤纷下划线")
-        #expect(MapTheme.capsule.title == "糖果胶囊")
+        #expect(MapTheme.allCases.count == 15)
+        #expect(MapTheme.pureLine.title == "纯境")
+        #expect(MapTheme.focusNight.title == "焦点")
         for theme in MapTheme.allCases {
             _ = theme.swatchImage
         }
@@ -478,5 +478,67 @@ struct SettingsHelperTests {
         store.hoist(nil)
         #expect(store.hoisted == nil)
     }
-}
 
+    @Test @MainActor
+    func v012SyncHelpersStatisticsOrderNoteBadgeAndSingleSidedAutoRevealWork() throws {
+        // 1. WebDAV endpoint & Basic Auth builders
+        let urls = try #require(WebDAVSyncController.buildEndpointURLs(
+            serverURL: "https://dav.jianguoyun.com/dav/",
+            folder: "MemtreeSync"
+        ))
+        #expect(urls.directoryURL.absoluteString == "https://dav.jianguoyun.com/dav/MemtreeSync/")
+        #expect(urls.fileURL.absoluteString == "https://dav.jianguoyun.com/dav/MemtreeSync/memtree-sync-v1.json")
+        #expect(WebDAVSyncController.basicAuthorizationHeader(username: "user", password: "pw").hasPrefix("Basic "))
+
+        // 2. LAN Peer TCP 4-byte length framing & SHA-256 passcode digest
+        let samplePayload = Data("hello-lan-sync".utf8)
+        let framed = LanPeerSyncController.encodeLengthPrefixedFrame(samplePayload)
+        #expect(framed.count == samplePayload.count + 4)
+        #expect(LanPeerSyncController.decodeFrameLength(from: framed.prefix(4)) == samplePayload.count)
+        #expect(LanPeerSyncController.passcodeDigest(for: "  ") == nil)
+        let digestA = LanPeerSyncController.passcodeDigest(for: "123456")
+        #expect(digestA != nil && digestA == LanPeerSyncController.passcodeDigest(for: " 123456 "))
+
+        // 3. StatisticsModule custom ordering & fallback insertion
+        let customOrder = StatisticsModule.resolvedOrder(from: ["hourly", "overview", "unknown_id"])
+        #expect(customOrder.first == .hourly)
+        #expect(customOrder[1] == .overview)
+        #expect(customOrder.count == StatisticsModule.allCases.count)
+
+        // 4. Custom canvas background luminance adaptation & showNotes toggle preserving yellow note badge
+        let darkBgPalette = MapTheme.mistSlate.palette.resolved(customBackgroundHex: "#12151C")
+        #expect(darkBgPalette.isDark == true)
+        let lightBgPalette = MapTheme.focusNight.palette.resolved(customBackgroundHex: "#FAF9F5")
+        #expect(lightBgPalette.isDark == false)
+
+        let model = AppModel.preview()
+        let doc = try #require(model.createDocument(title: "备注显隐测试"))
+        let docID = try #require(doc.id)
+        var node = try model.outline.insertNode(documentID: docID, .lastChild(of: nil), content: "核心概念")
+        try model.outline.updateNode(node.id!, content: "核心概念", note: .some("这是一条隐藏后仍保留黄色角标的备注"))
+        node = try #require(try model.outline.tree(for: docID)[node.id!])
+
+        let shownStyle = MapNodeStyle(depth: 1, node: node, structure: .right, showNotes: true)
+        let hiddenStyle = MapNodeStyle(depth: 1, node: node, structure: .right, showNotes: false)
+        #expect(shownStyle.hasNoteBadge == true && shownStyle.noteText != nil)
+        #expect(hiddenStyle.hasNoteBadge == true && hiddenStyle.noteText == nil)
+        #expect(MindMapMeasurer.shared.size("核心概念", style: shownStyle).height > MindMapMeasurer.shared.size("核心概念", style: hiddenStyle).height)
+
+        // 5. Standalone single-sided card auto-reveals immediately on ReviewSession load
+        let created = try model.outline.createStandaloneCard(
+            newDeckTitle: "单面速记牌组",
+            payload: StandaloneCardPayload(kind: .singleSided, prompt: "重要定理", answer: "直接展示全文无需翻面")
+        )
+        let deckID = try #require(created.deck.id)
+        let cards = try model.review.queue(.document(deckID))
+        #expect(cards.count == 1)
+        let session = ReviewSession(
+            app: model,
+            database: model.database!,
+            scope: .document(deckID),
+            cards: cards,
+            updatesSchedule: false
+        )
+        #expect(session.revealed == true)
+    }
+}
