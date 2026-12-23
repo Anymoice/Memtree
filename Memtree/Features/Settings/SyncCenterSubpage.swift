@@ -538,8 +538,8 @@ private struct MediaStorageCleanupSection: View {
         guard let db = app.database, let mediaDir = try? AppPaths.mediaDirectory(), !isCleaning else { return }
         isCleaning = true
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                (try? SyncRepository(db).purgeOrphanMedia(mediaDirectory: mediaDir)) ?? (0, 0)
+            let result: (deletedCount: Int, freedBytes: Int64) = await Task.detached(priority: .userInitiated) {
+                (try? SyncRepository(db).purgeOrphanMedia(mediaDirectory: mediaDir)) ?? (deletedCount: 0, freedBytes: 0)
             }.value
             await scan()
             isCleaning = false
