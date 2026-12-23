@@ -149,6 +149,16 @@ struct DocumentView: View {
                 .presentationDragIndicator(.visible)
                 #endif
         }
+        .onChange(of: store.isPresentingAppearanceInspector) { _, requested in
+            if requested != showAppearanceInspector {
+                showAppearanceInspector = requested
+            }
+        }
+        .onChange(of: showAppearanceInspector) { _, shown in
+            if store.isPresentingAppearanceInspector != shown {
+                store.isPresentingAppearanceInspector = shown
+            }
+        }
         .nativeSelectionFeedback(trigger: effectiveMode, enabled: app.preferences.enableHaptics)
         .nativeSelectionFeedback(trigger: store.heatmap, enabled: app.preferences.enableHaptics)
         .nativeSelectionFeedback(trigger: store.isRecallMode, enabled: app.preferences.enableHaptics)

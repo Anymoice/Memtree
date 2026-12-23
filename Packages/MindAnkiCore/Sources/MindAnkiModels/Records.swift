@@ -61,6 +61,14 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var mapBackgroundHex: String?
     /// `true` when node note text is expanded inline; `false` collapses to compact yellow note badge (schema v9).
     public var mapShowNotes: Bool
+    /// Optional 7-colour rainbow branch scheme layered over the base theme (schema v10).
+    public var mapRainbowScheme: MapRainbowScheme
+    /// Branch colour propagation mode (`tinted` card fill vs `line` only, schema v10).
+    public var mapBranchColorMode: MapBranchColorMode
+    /// Layout algorithm mode (`tidy` compact contour vs `boundingBox` outer box, schema v10).
+    public var mapLayoutMode: MapLayoutMode
+    /// Connector endpoint marker style (`none`, `arrow`, `triangle`, schema v10).
+    public var mapLineFinish: MapLineFinishStyle
 
     public init(
         id: RowID? = nil,
@@ -80,7 +88,11 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         mapCompact: Bool = false,
         mapNodeShape: MapNodeShape = .roundedRect,
         mapBackgroundHex: String? = nil,
-        mapShowNotes: Bool = true
+        mapShowNotes: Bool = true,
+        mapRainbowScheme: MapRainbowScheme = .none,
+        mapBranchColorMode: MapBranchColorMode = .tinted,
+        mapLayoutMode: MapLayoutMode = .tidy,
+        mapLineFinish: MapLineFinishStyle = .none
     ) {
         self.id = id
         self.folderID = folderID
@@ -100,6 +112,10 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.mapNodeShape = mapNodeShape
         self.mapBackgroundHex = HexColorValidator.normalize(mapBackgroundHex)
         self.mapShowNotes = mapShowNotes
+        self.mapRainbowScheme = mapRainbowScheme
+        self.mapBranchColorMode = mapBranchColorMode
+        self.mapLayoutMode = mapLayoutMode
+        self.mapLineFinish = mapLineFinish
     }
 
     public var mapRelations: [MindMapRelation] {

@@ -172,6 +172,26 @@ struct MapAppearanceMenu: View {
                 }
             }
         }
+        Section("七色彩虹色板") {
+            ForEach(MapRainbowScheme.allCases, id: \.self) { scheme in
+                Button { store.setMapRainbowScheme(scheme) } label: {
+                    Label(
+                        scheme.title,
+                        systemImage: store.mapRainbowScheme == scheme ? "checkmark" : "paintpalette"
+                    )
+                }
+            }
+            if store.mapRainbowScheme != .none {
+                ForEach(MapBranchColorMode.allCases, id: \.self) { mode in
+                    Button { store.setMapBranchColorMode(mode) } label: {
+                        Label(
+                            mode.title,
+                            systemImage: store.mapBranchColorMode == mode ? "checkmark" : "paintbrush"
+                        )
+                    }
+                }
+            }
+        }
         Section("配色体系") {
             ForEach(MapTheme.allCases, id: \.self) { t in
                 Button { store.setMapTheme(t) } label: {
@@ -189,6 +209,14 @@ struct MapAppearanceMenu: View {
             }
         }
         Section("排版与显示") {
+            ForEach(MapLayoutMode.allCases, id: \.self) { mode in
+                Button { store.setMapLayoutMode(mode) } label: {
+                    Label(
+                        mode.title,
+                        systemImage: store.mapLayoutMode == mode ? "checkmark" : "square.stack.3d.down.right"
+                    )
+                }
+            }
             Button {
                 store.setMapShowNotes(!store.mapShowNotes)
             } label: {
@@ -566,11 +594,14 @@ private struct ConcentricColorSwatchView: View {
 struct MindMapBottomBar: View {
     let store: DocumentStore
     let selected: RowID?
+    var isRootSelected: Bool = false
     var multiSelected: [RowID] = []
     let isEditingTitleInline: Bool
     let isEditingNoteInline: Bool
     let isLinkingArrow: Bool
     let isBoxSelecting: Bool
+    var onAddChild: () -> Void = {}
+    var onAddSiblingAfter: () -> Void = {}
     let onToggleInlineTitle: (RowID) -> Void
     let onToggleInlineNote: (RowID) -> Void
     let onStartArrowLink: (RowID) -> Void
@@ -588,7 +619,11 @@ struct MindMapBottomBar: View {
     @State private var showMarkerPopover = false
 
     private var isDarkCanvas: Bool {
-        store.mapTheme.palette.resolved(customBackgroundHex: store.mapBackgroundHex).isDark
+        store.mapTheme.palette.resolved(
+            customBackgroundHex: store.mapBackgroundHex,
+            rainbowScheme: store.mapRainbowScheme,
+            branchColorMode: store.mapBranchColorMode
+        ).isDark
     }
 
     private var activeInk: Color {
@@ -721,16 +756,28 @@ struct MindMapBottomBar: View {
         let activeSwatchColor = node?.textColor?.color ?? node?.highlight?.color
 
         return VStack(spacing: 6) {
-            // ROW 1: 编辑 · 备注 · 制卡 · 贴纸 · 删除 (ALL sharing identical 34pt capsule height & 0.95pt border!)
-            HStack(spacing: 6) {
+            // ROW 1: 子级 · 同级 · 备注 · 制卡 · 贴纸 · 样式 (ALL sharing identical 34pt capsule height & 0.95pt border!)
+            HStack(spacing: 5) {
                 uniformActionCapsule(
-                    title: isEditingTitleInline ? "完成" : "编辑",
-                    symbol: isEditingTitleInline ? "checkmark" : "character.cursor.ibeam",
-                    isActive: isEditingTitleInline,
-                    disabled: selected == nil,
-                    help: "调用输入法编辑当前节点文字"
+                    title: "子级",
+                    symbol: "arrow.turn.down.right",
+                    isActive: false,
+                    disabled: selected == nil && !isRootSelected,
+                    help: "添加子主题 (Tab)"
                 ) {
-                    if let selected { onToggleInlineTitle(selected) }
+                    onAddChild()
+                }
+
+                if selected != nil {
+                    uniformActionCapsule(
+                        title: "同级",
+                        symbol: "return",
+                        isActive: false,
+                        disabled: selected == nil,
+                        help: "在下方插入同级主题 (Return)"
+                    ) {
+                        onAddSiblingAfter()
+                    }
                 }
 
                 uniformActionCapsule(
@@ -773,23 +820,22 @@ struct MindMapBottomBar: View {
                 }
                 .help("添加七彩符号、优先级、进度与趣味贴纸")
 
-                Button(role: .destructive) {
-                    if let selected { onDelete(selected) }
+                Button {
+                    store.isPresentingAppearanceInspector = true
                 } label: {
-                    Image(systemName: "trash")
+                    Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(selected == nil ? Color.secondary.opacity(0.4) : Color.primary)
+                        .foregroundStyle(Color.primary)
                         .frame(width: Self.capsuleHeight, height: Self.capsuleHeight)
                         .background(Circle().fill(wellBackground))
                         .overlay(Circle().strokeBorder(uniformBorderColor, lineWidth: 0.95))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(selected == nil)
-                .help("删除选中节点及其子节点 (Delete)")
+                .help("打开导图「结构 / 配色」面板")
             }
 
-            // ROW 2: [文字样式: T · B · I · U · 同心圆色标] + [插图 · 序号 · 连线 · 框选 · 外框/概要]
+            // ROW 2: [文字样式: T · B · I · U · 同心圆色标] + [插图 · 序号 · 连线 · 框选 · 概要 · 删除]
             // Both groups share the EXACT SAME 34pt capsule height and 0.95pt border as Row 1!
             HStack(spacing: 6) {
                 HStack(spacing: 1) {
@@ -861,7 +907,7 @@ struct MindMapBottomBar: View {
                 .background(Capsule().fill(wellBackground))
                 .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
 
-                HStack(spacing: 2) {
+                HStack(spacing: 1) {
                     compactIconTool(
                         symbol: "photo",
                         isActive: false,
@@ -930,6 +976,15 @@ struct MindMapBottomBar: View {
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
                     .help("添加外框描述或大括号概要描述")
+
+                    compactIconTool(
+                        symbol: "trash",
+                        isActive: false,
+                        disabled: selected == nil,
+                        help: "删除选中节点及其子节点 (Delete)"
+                    ) {
+                        if let selected { onDelete(selected) }
+                    }
                 }
                 .padding(.horizontal, 5)
                 .frame(height: Self.capsuleHeight)

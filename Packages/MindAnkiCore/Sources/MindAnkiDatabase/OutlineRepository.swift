@@ -86,6 +86,10 @@ public struct OutlineRepository: Sendable {
         mapShowNotes: Bool = true,
         mapUniformWidth: Bool = false,
         mapCompact: Bool = false,
+        mapRainbowScheme: MapRainbowScheme = .none,
+        mapBranchColorMode: MapBranchColorMode = .tinted,
+        mapLayoutMode: MapLayoutMode = .tidy,
+        mapLineFinish: MapLineFinishStyle = .none,
         isCardDeck: Bool = false,
         now: Date = .now
     ) throws -> Document {
@@ -106,7 +110,11 @@ public struct OutlineRepository: Sendable {
                 mapCompact: mapCompact,
                 mapNodeShape: mapNodeShape,
                 mapBackgroundHex: mapBackgroundHex,
-                mapShowNotes: mapShowNotes
+                mapShowNotes: mapShowNotes,
+                mapRainbowScheme: mapRainbowScheme,
+                mapBranchColorMode: mapBranchColorMode,
+                mapLayoutMode: mapLayoutMode,
+                mapLineFinish: mapLineFinish
             )
             try doc.insert(db)
             if !isCardDeck {
@@ -539,6 +547,10 @@ public struct OutlineRepository: Sendable {
         showNotes: Bool? = nil,
         uniformWidth: Bool? = nil,
         compact: Bool? = nil,
+        rainbowScheme: MapRainbowScheme? = nil,
+        branchColorMode: MapBranchColorMode? = nil,
+        layoutMode: MapLayoutMode? = nil,
+        lineFinish: MapLineFinishStyle? = nil,
         now: Date = .now
     ) throws {
         try writer.write { db in
@@ -551,6 +563,10 @@ public struct OutlineRepository: Sendable {
             if let showNotes { doc.mapShowNotes = showNotes }
             if let uniformWidth { doc.mapUniformWidth = uniformWidth }
             if let compact { doc.mapCompact = compact }
+            if let rainbowScheme { doc.mapRainbowScheme = rainbowScheme }
+            if let branchColorMode { doc.mapBranchColorMode = branchColorMode }
+            if let layoutMode { doc.mapLayoutMode = layoutMode }
+            if let lineFinish { doc.mapLineFinish = lineFinish }
             doc.updatedAt = now
             try doc.update(db)
         }
@@ -746,6 +762,33 @@ public struct OutlineRepository: Sendable {
         try writer.write { db in _ = try OutlineNode.deleteOne(db, key: id) }
     }
 
+    /// Deletes ONLY `id` while promoting its direct children (and their subtrees) into `id`'s parent at `id`'s position (`仅删除当前节点`).
+    @discardableResult
+    public func deleteSingleNodePromotingChildren(_ id: RowID, now: Date = .now) throws -> [RowID] {
+        try writer.write { db in
+            let target = try Self.require(db, id)
+            let children = try OutlineNode
+                .filter(Column("document_id") == target.documentID && Column("parent_id") == id)
+                .order(Column("sort_order"), Column("id"))
+                .fetchAll(db)
+            var promotedIDs: [RowID] = []
+            for var child in children {
+                guard let cid = child.id else { continue }
+                let (newParent, newOrder) = try Self.slot(db, documentID: target.documentID, .before(id), excluding: cid)
+                child.parentID = newParent
+                child.sortOrder = newOrder
+                child.updatedAt = now
+                try child.update(db)
+                promotedIDs.append(cid)
+            }
+            _ = try OutlineNode.deleteOne(db, key: id)
+            if let pid = target.parentID, let parentNode = try OutlineNode.fetchOne(db, key: pid) {
+                try CardSync.sync(db, node: parentNode, now: now)
+            }
+            return promotedIDs
+        }
+    }
+
     /// Deletes several nodes (e.g. a multi-selection).
     public func deleteNodes(_ ids: [RowID]) throws {
         try writer.write { db in _ = try OutlineNode.deleteAll(db, keys: ids) }
@@ -862,6 +905,10 @@ public struct OutlineRepository: Sendable {
         public var mapShowNotes: Bool
         public var mapUniformWidth: Bool
         public var mapCompact: Bool
+        public var mapRainbowScheme: MapRainbowScheme
+        public var mapBranchColorMode: MapBranchColorMode
+        public var mapLayoutMode: MapLayoutMode
+        public var mapLineFinish: MapLineFinishStyle
         public var mapRelationsJson: String
         public var mapGroupsJson: String
         public var nodes: [OutlineNode]
@@ -878,6 +925,10 @@ public struct OutlineRepository: Sendable {
             mapShowNotes: Bool = true,
             mapUniformWidth: Bool = false,
             mapCompact: Bool = false,
+            mapRainbowScheme: MapRainbowScheme = .none,
+            mapBranchColorMode: MapBranchColorMode = .tinted,
+            mapLayoutMode: MapLayoutMode = .tidy,
+            mapLineFinish: MapLineFinishStyle = .none,
             mapRelationsJson: String,
             mapGroupsJson: String,
             nodes: [OutlineNode],
@@ -893,6 +944,10 @@ public struct OutlineRepository: Sendable {
             self.mapShowNotes = mapShowNotes
             self.mapUniformWidth = mapUniformWidth
             self.mapCompact = mapCompact
+            self.mapRainbowScheme = mapRainbowScheme
+            self.mapBranchColorMode = mapBranchColorMode
+            self.mapLayoutMode = mapLayoutMode
+            self.mapLineFinish = mapLineFinish
             self.mapRelationsJson = mapRelationsJson
             self.mapGroupsJson = mapGroupsJson
             self.nodes = nodes
@@ -918,6 +973,10 @@ public struct OutlineRepository: Sendable {
                 mapShowNotes: doc.mapShowNotes,
                 mapUniformWidth: doc.mapUniformWidth,
                 mapCompact: doc.mapCompact,
+                mapRainbowScheme: doc.mapRainbowScheme,
+                mapBranchColorMode: doc.mapBranchColorMode,
+                mapLayoutMode: doc.mapLayoutMode,
+                mapLineFinish: doc.mapLineFinish,
                 mapRelationsJson: doc.mapRelationsJson,
                 mapGroupsJson: doc.mapGroupsJson,
                 nodes: nodes,
@@ -942,6 +1001,10 @@ public struct OutlineRepository: Sendable {
             doc.mapShowNotes = snapshot.mapShowNotes
             doc.mapUniformWidth = snapshot.mapUniformWidth
             doc.mapCompact = snapshot.mapCompact
+            doc.mapRainbowScheme = snapshot.mapRainbowScheme
+            doc.mapBranchColorMode = snapshot.mapBranchColorMode
+            doc.mapLayoutMode = snapshot.mapLayoutMode
+            doc.mapLineFinish = snapshot.mapLineFinish
             doc.mapRelationsJson = snapshot.mapRelationsJson
             doc.mapGroupsJson = snapshot.mapGroupsJson
             doc.updatedAt = now

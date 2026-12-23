@@ -1,0 +1,683 @@
+import CoreGraphics
+import MindAnkiCore
+import SwiftUI
+
+// MARK: - 12-Direction Collision-Flipping & Clamping Popover Engine
+
+enum MindMapPopoverPlacement: String, CaseIterable, Sendable, Equatable {
+    case top
+    case bottom
+    case left
+    case right
+    case topLeft
+    case topRight
+    case bottomLeft
+    case bottomRight
+    case leftTop
+    case leftBottom
+    case rightTop
+    case rightBottom
+
+    var flippedVertically: MindMapPopoverPlacement {
+        switch self {
+        case .top: .bottom
+        case .bottom: .top
+        case .topLeft: .bottomLeft
+        case .bottomLeft: .topLeft
+        case .topRight: .bottomRight
+        case .bottomRight: .topRight
+        default: self
+        }
+    }
+
+    var flippedHorizontally: MindMapPopoverPlacement {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .topLeft: .topRight
+        case .topRight: .topLeft
+        case .bottomLeft: .bottomRight
+        case .bottomRight: .bottomLeft
+        case .leftTop: .rightTop
+        case .rightTop: .leftTop
+        case .leftBottom: .rightBottom
+        case .rightBottom: .leftBottom
+        default: self
+        }
+    }
+
+    var isTopFamily: Bool {
+        self == .top || self == .topLeft || self == .topRight
+    }
+
+    var isBottomFamily: Bool {
+        self == .bottom || self == .bottomLeft || self == .bottomRight
+    }
+}
+
+struct ResolvedMindMapPopoverPosition: Sendable, Equatable {
+    var placement: MindMapPopoverPlacement
+    /// Top-left origin of the floating toolbar inside the viewport.
+    var origin: CGPoint
+    /// Center point for SwiftUI `.position(...)`.
+    var center: CGPoint
+    /// Horizontal offset of the pointer arrow from `origin.x`.
+    var arrowX: CGFloat
+    /// Whether the pointer arrow sits on the bottom edge of the popover (pointing down to the node) or top edge.
+    var arrowPointsDown: Bool
+}
+
+enum MindMapPopoverPositionEngine {
+    /// Resolves 12-direction placement with automatic vertical/horizontal overflow flipping and horizontal screen-edge clamping.
+    static func resolve(
+        triggerRect: CGRect,
+        popoverSize: CGSize,
+        viewportSize: CGSize,
+        safeTop: CGFloat = 14,
+        safeBottom: CGFloat = 110,
+        horizontalMargin: CGFloat = 10,
+        preferred: MindMapPopoverPlacement = .top,
+        marginOffset: CGFloat = 10,
+        arrowPointAtCenter: Bool = false
+    ) -> ResolvedMindMapPopoverPosition {
+        let tipW = max(popoverSize.width, 40)
+        let tipH = max(popoverSize.height, 28)
+        let vw = max(viewportSize.width, tipW + horizontalMargin * 2)
+        let vh = max(viewportSize.height, tipH + 40)
+
+        func candidate(_ p: MindMapPopoverPlacement) -> CGPoint {
+            switch p {
+            case .top:
+                CGPoint(x: triggerRect.midX - tipW * 0.5, y: triggerRect.minY - tipH - marginOffset)
+            case .bottom:
+                CGPoint(x: triggerRect.midX - tipW * 0.5, y: triggerRect.maxY + marginOffset)
+            case .left:
+                CGPoint(x: triggerRect.minX - tipW - marginOffset, y: triggerRect.midY - tipH * 0.5)
+            case .right:
+                CGPoint(x: triggerRect.maxX + marginOffset, y: triggerRect.midY - tipH * 0.5)
+            case .topLeft:
+                CGPoint(
+                    x: arrowPointAtCenter ? (triggerRect.midX - 18) : triggerRect.minX,
+                    y: triggerRect.minY - tipH - marginOffset
+                )
+            case .topRight:
+                CGPoint(
+                    x: arrowPointAtCenter ? (triggerRect.midX - (tipW - 18)) : (triggerRect.maxX - tipW),
+                    y: triggerRect.minY - tipH - marginOffset
+                )
+            case .bottomLeft:
+                CGPoint(
+                    x: arrowPointAtCenter ? (triggerRect.midX - 18) : triggerRect.minX,
+                    y: triggerRect.maxY + marginOffset
+                )
+            case .bottomRight:
+                CGPoint(
+                    x: arrowPointAtCenter ? (triggerRect.midX - (tipW - 18)) : (triggerRect.maxX - tipW),
+                    y: triggerRect.maxY + marginOffset
+                )
+            case .leftTop:
+                CGPoint(
+                    x: triggerRect.minX - tipW - marginOffset,
+                    y: arrowPointAtCenter ? (triggerRect.midY - 18) : triggerRect.minY
+                )
+            case .leftBottom:
+                CGPoint(
+                    x: triggerRect.minX - tipW - marginOffset,
+                    y: arrowPointAtCenter ? (triggerRect.midY - (tipH - 18)) : (triggerRect.maxY - tipH)
+                )
+            case .rightTop:
+                CGPoint(
+                    x: triggerRect.maxX + marginOffset,
+                    y: arrowPointAtCenter ? (triggerRect.midY - 18) : triggerRect.minY
+                )
+            case .rightBottom:
+                CGPoint(
+                    x: triggerRect.maxX + marginOffset,
+                    y: arrowPointAtCenter ? (triggerRect.midY - (tipH - 18)) : (triggerRect.maxY - tipH)
+                )
+            }
+        }
+
+        var active = preferred
+        let initial = candidate(preferred)
+
+        // 1. Vertical overflow auto-flip (top <-> bottom)
+        if initial.y < safeTop {
+            active = active.flippedVertically
+        } else if initial.y + tipH > vh - safeBottom {
+            active = active.flippedVertically
+        }
+
+        // 2. Horizontal overflow auto-flip for side placements
+        let afterVFlip = candidate(active)
+        if !active.isTopFamily && !active.isBottomFamily {
+            if afterVFlip.x < horizontalMargin {
+                active = active.flippedHorizontally
+            } else if afterVFlip.x + tipW > vw - horizontalMargin {
+                active = active.flippedHorizontally
+            }
+        }
+
+        var box = candidate(active)
+
+        // 3. Horizontal & vertical viewport clamping so the floating toolbar never clips offscreen
+        let minX = horizontalMargin
+        let maxX = max(minX, vw - tipW - horizontalMargin)
+        box.x = min(max(box.x, minX), maxX)
+
+        let minY = safeTop
+        let maxY = max(minY, vh - safeBottom - tipH)
+        box.y = min(max(box.y, minY), maxY)
+
+        let clampedArrowX = min(max(triggerRect.midX - box.x, 18), max(18, tipW - 18))
+        return ResolvedMindMapPopoverPosition(
+            placement: active,
+            origin: CGPoint(x: floor(box.x), y: floor(box.y)),
+            center: CGPoint(x: floor(box.x) + tipW * 0.5, y: floor(box.y) + tipH * 0.5),
+            arrowX: clampedArrowX,
+            arrowPointsDown: active.isTopFamily
+        )
+    }
+}
+
+// MARK: - Shared Floating Callout Container
+
+private struct MindMapPopoverSizeKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next.width > 1 && next.height > 1 {
+            value = next
+        }
+    }
+}
+
+private struct MindMapPopoverPointerTriangle: Shape {
+    let pointsDown: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        if pointsDown {
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        } else {
+            p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct MindMapAnchoredFloatingCallout<Content: View>: View {
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    var safeTop: CGFloat = 14
+    var safeBottom: CGFloat = 116
+    var preferredPlacement: MindMapPopoverPlacement = .top
+    var isDarkCanvas: Bool
+    @ViewBuilder let content: () -> Content
+
+    @State private var measuredSize = CGSize(width: 228, height: 38)
+
+    var body: some View {
+        let resolved = MindMapPopoverPositionEngine.resolve(
+            triggerRect: triggerScreenRect,
+            popoverSize: measuredSize,
+            viewportSize: viewportSize,
+            safeTop: safeTop,
+            safeBottom: safeBottom,
+            preferred: preferredPlacement,
+            marginOffset: 11
+        )
+        let surfaceBg = isDarkCanvas ? Color(hex: 0x262932) : Color(hex: 0x1F2229)
+        let borderTint = Color.white.opacity(0.14)
+
+        VStack(alignment: .leading, spacing: 0) {
+            if !resolved.arrowPointsDown {
+                MindMapPopoverPointerTriangle(pointsDown: false)
+                    .fill(surfaceBg)
+                    .frame(width: 11, height: 5.5)
+                    .offset(x: max(12, resolved.arrowX - 5.5))
+            }
+
+            content()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(surfaceBg)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(borderTint, lineWidth: 0.8)
+                )
+
+            if resolved.arrowPointsDown {
+                MindMapPopoverPointerTriangle(pointsDown: true)
+                    .fill(surfaceBg)
+                    .frame(width: 11, height: 5.5)
+                    .offset(x: max(12, resolved.arrowX - 5.5))
+            }
+        }
+        .foregroundStyle(Color.white)
+        .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: MindMapPopoverSizeKey.self, value: geo.size)
+            }
+        )
+        .onPreferenceChange(MindMapPopoverSizeKey.self) { newSize in
+            if abs(newSize.width - measuredSize.width) > 1 || abs(newSize.height - measuredSize.height) > 1 {
+                measuredSize = newSize
+            }
+        }
+        .position(resolved.center)
+        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+    }
+}
+
+// MARK: - 1. Topic Node Floating Toolbar (`收起 / 展开 / 进入主题 / 编辑 / 备注 / •••`)
+
+struct MindMapTopicFloatingToolbar: View {
+    let store: DocumentStore
+    let nodeID: RowID?
+    let isVirtualRoot: Bool
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    let safeBottom: CGFloat
+    let isDarkCanvas: Bool
+    let onEditTitle: () -> Void
+    let onEditNote: (RowID) -> Void
+    let onAddChild: () -> Void
+    let onAddSiblingBefore: (RowID) -> Void
+    let onAddSiblingAfter: (RowID) -> Void
+    let onPickImage: (RowID) -> Void
+    let onStartArrow: (RowID) -> Void
+    let onCreateBoundary: (RowID) -> Void
+    let onCreateSummary: (RowID) -> Void
+    let onCopyText: (String) -> Void
+    let onCutBranch: (RowID) -> Void
+    let onDeleteSingle: (RowID) -> Void
+    let onDeleteBranch: (RowID) -> Void
+
+    private var node: OutlineNode? {
+        nodeID.flatMap { store.tree[$0] }
+    }
+
+    private var hasChildren: Bool {
+        guard let nodeID else { return false }
+        return store.tree.hasChildren(nodeID)
+    }
+
+    private var isCollapsed: Bool {
+        node?.isCollapsed == true
+    }
+
+    var body: some View {
+        MindMapAnchoredFloatingCallout(
+            triggerScreenRect: triggerScreenRect,
+            viewportSize: viewportSize,
+            safeBottom: safeBottom,
+            preferredPlacement: .top,
+            isDarkCanvas: isDarkCanvas
+        ) {
+            HStack(spacing: 2) {
+                if isVirtualRoot {
+                    if store.hoisted != nil {
+                        barButton("返回上级", icon: "arrow.uturn.backward") {
+                            store.hoist(store.hoisted.flatMap { store.tree.parent(of: $0) })
+                        }
+                        barDivider
+                    }
+                    barButton("编辑", icon: "character.cursor.ibeam") {
+                        onEditTitle()
+                    }
+                    barDivider
+                    barButton("子主题", icon: "plus") {
+                        onAddChild()
+                    }
+                } else if let id = nodeID {
+                    if hasChildren {
+                        barButton(
+                            isCollapsed ? "展开" : "收起",
+                            icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle"
+                        ) {
+                            store.toggleCollapsed(id)
+                        }
+                        barDivider
+                    }
+
+                    if store.hoisted == id {
+                        barButton("退出聚焦", icon: "arrow.uturn.backward") {
+                            store.hoist(store.tree.parent(of: id))
+                        }
+                    } else {
+                        barButton("进入主题", icon: "arrow.down.right.and.arrow.up.left") {
+                            store.hoist(id)
+                        }
+                    }
+
+                    barDivider
+
+                    barButton("编辑", icon: "character.cursor.ibeam") {
+                        onEditTitle()
+                    }
+
+                    barDivider
+
+                    barButton("备注", icon: "note.text") {
+                        onEditNote(id)
+                    }
+
+                    barDivider
+
+                    // Native `•••` menu exposing command-filtered node operations
+                    Menu {
+                        Section("结构插入") {
+                            Button {
+                                onAddChild()
+                            } label: {
+                                Label("添加子主题", systemImage: "arrow.turn.down.right")
+                            }
+                            Button {
+                                onAddSiblingBefore(id)
+                            } label: {
+                                Label("在上方插入同级主题", systemImage: "arrow.up.to.line")
+                            }
+                            Button {
+                                onAddSiblingAfter(id)
+                            } label: {
+                                Label("在下方插入同级主题", systemImage: "arrow.down.to.line")
+                            }
+                        }
+
+                        Section("剪贴与克隆") {
+                            Button {
+                                onCopyText(ClozeRenderer.plainText(node?.content ?? ""))
+                            } label: {
+                                Label("复制主题文本", systemImage: "doc.on.doc")
+                            }
+                            Button {
+                                onCutBranch(id)
+                            } label: {
+                                Label("剪切此分支", systemImage: "scissors")
+                            }
+                            Button {
+                                store.duplicate(id)
+                            } label: {
+                                Label("克隆此分支", systemImage: "plus.square.on.square")
+                            }
+                        }
+
+                        Section("增强与标注") {
+                            Button {
+                                store.toggleBranchCard(id)
+                            } label: {
+                                Label(
+                                    (node?.qaCardMode ?? .none) == .none ? "设为导图闪卡" : "取消导图闪卡",
+                                    systemImage: "rectangle.stack.badge.plus"
+                                )
+                            }
+                            Button {
+                                onPickImage(id)
+                            } label: {
+                                Label("插入图片…", systemImage: "photo.badge.plus")
+                            }
+                            Button {
+                                onStartArrow(id)
+                            } label: {
+                                Label("引出跨分支连线…", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                            }
+                            Button {
+                                onCreateSummary(id)
+                            } label: {
+                                Label("添加大括号概要", systemImage: "curlybraces")
+                            }
+                            Button {
+                                onCreateBoundary(id)
+                            } label: {
+                                Label("添加虚线外框", systemImage: "rectangle.dashed")
+                            }
+                        }
+
+                        Section {
+                            if hasChildren {
+                                Button {
+                                    onDeleteSingle(id)
+                                } label: {
+                                    Label("仅删除当前节点（保留子级）", systemImage: "arrow.up.and.person.rectangle.portrait")
+                                }
+                            }
+                            Button(role: .destructive) {
+                                onDeleteBranch(id)
+                            } label: {
+                                Label(hasChildren ? "删除整棵分支" : "删除节点", systemImage: "trash")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var barDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 0.8, height: 14)
+            .padding(.horizontal, 2)
+    }
+
+    private func barButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 2. Summary Brace / Boundary Floating Toolbar (`编辑 / 配色 / 删除`)
+
+struct MindMapSummaryFloatingToolbar: View {
+    let group: MindMapGroup
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    let safeBottom: CGFloat
+    let isDarkCanvas: Bool
+    let onEdit: () -> Void
+    let onChangeColor: (NodeColor) -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        MindMapAnchoredFloatingCallout(
+            triggerScreenRect: triggerScreenRect,
+            viewportSize: viewportSize,
+            safeBottom: safeBottom,
+            preferredPlacement: .top,
+            isDarkCanvas: isDarkCanvas
+        ) {
+            HStack(spacing: 3) {
+                Button(action: onEdit) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "character.cursor.ibeam")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("编辑")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+
+                divider
+
+                Menu {
+                    ForEach(NodeColor.allCases, id: \.self) { c in
+                        Button {
+                            onChangeColor(c)
+                        } label: {
+                            Label(group.color == c ? "✓ \(c.title)" : c.title, systemImage: "circle.fill")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(group.color.color)
+                            .frame(width: 11, height: 11)
+                        Text("颜色")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+
+                divider
+
+                Button(role: .destructive, action: onDelete) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("删除")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color(hex: 0xFF7B78))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 0.8, height: 14)
+    }
+}
+
+// MARK: - 3. Free Connection Line Floating Toolbar (`编辑文字 / 重置弧度 / 颜色 / 删除连接线`)
+
+struct MindMapConnectionFloatingToolbar: View {
+    let relation: MindMapRelation
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    let safeBottom: CGFloat
+    let isDarkCanvas: Bool
+    let onEditLabel: () -> Void
+    let onResetCurve: () -> Void
+    let onChangeColor: (NodeColor) -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        MindMapAnchoredFloatingCallout(
+            triggerScreenRect: triggerScreenRect,
+            viewportSize: viewportSize,
+            safeBottom: safeBottom,
+            preferredPlacement: .bottom,
+            isDarkCanvas: isDarkCanvas
+        ) {
+            HStack(spacing: 3) {
+                Button(action: onEditLabel) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "character.cursor.ibeam")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("编辑文字")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+
+                if relation.hasCustomControlPoints {
+                    divider
+                    Button(action: onResetCurve) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("重置弧度")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                divider
+
+                Menu {
+                    ForEach(NodeColor.allCases, id: \.self) { c in
+                        Button {
+                            onChangeColor(c)
+                        } label: {
+                            Label(relation.color == c ? "✓ \(c.title)" : c.title, systemImage: "circle.fill")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(relation.color.color)
+                            .frame(width: 11, height: 11)
+                        Text("颜色")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+
+                divider
+
+                Button(role: .destructive, action: onDelete) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("删除连接线")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color(hex: 0xFF7B78))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 0.8, height: 14)
+    }
+}

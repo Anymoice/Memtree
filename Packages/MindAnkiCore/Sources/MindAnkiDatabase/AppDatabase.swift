@@ -88,6 +88,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v9_structures_palettes_and_card_templates") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV9"))
         }
+        // 5-layer mind-map style cascade, 7-colour rainbow branch schemes, dual tidy/boundingBox layout modes, and connector finishes.
+        migrator.registerMigration("v10_mindmap_cascade_and_layout_engine") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV10"))
+        }
         return migrator
     }
 }

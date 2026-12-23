@@ -31,6 +31,13 @@ public enum MindMapLayout {
         public var uniformSiblingWidth: Bool
         /// When `true`, tightens horizontal, vertical, and tree-indentation spacing.
         public var compact: Bool
+        /// Dual layout kernel (`tidy` non-layered contour vs `boundingBox` outer box stacking).
+        public var layoutMode: MapLayoutMode
+        /// Optional explicit primary-branch split index for `.balanced` structure (`nil` = automatic weight balance).
+        public var splitIndex: Int?
+        /// Nodes carrying summary braces / boundaries requiring trailing depth clearance in tidy contour layout.
+        public var summaryAnchoredNodeIDs: Set<RowID>
+        public var summaryExtraClearance: CGFloat
 
         public init(
             horizontalGap: CGFloat = 60,
@@ -38,7 +45,11 @@ public enum MindMapLayout {
             structure: MapStructure = .right,
             treeIndent: CGFloat = 34,
             uniformSiblingWidth: Bool = false,
-            compact: Bool = false
+            compact: Bool = false,
+            layoutMode: MapLayoutMode = .tidy,
+            splitIndex: Int? = nil,
+            summaryAnchoredNodeIDs: Set<RowID> = [],
+            summaryExtraClearance: CGFloat = 84
         ) {
             self.horizontalGap = compact ? min(horizontalGap, 34) : horizontalGap
             self.verticalGap = compact ? min(verticalGap, 6) : verticalGap
@@ -46,6 +57,10 @@ public enum MindMapLayout {
             self.treeIndent = compact ? min(treeIndent, 22) : treeIndent
             self.uniformSiblingWidth = uniformSiblingWidth
             self.compact = compact
+            self.layoutMode = layoutMode
+            self.splitIndex = splitIndex
+            self.summaryAnchoredNodeIDs = summaryAnchoredNodeIDs
+            self.summaryExtraClearance = summaryExtraClearance
         }
 
         /// Gaps for the vertical (organisation chart) structure.
@@ -80,13 +95,101 @@ public enum MindMapLayout {
     }
 
     public struct Result: Sendable, Equatable {
+        public var rootKey: Key
         public var frames: [Key: Frame]
         /// Pre-order, parents before children.
         public var order: [Key]
         public var edges: [Edge]
         public var bounds: CGRect
+        /// Direct visible children of each node key in layout order.
+        public var childrenByKey: [Key: [Key]]
+        /// Merged bounding box of each branch's entire visible subtree (for O(1) viewport culling & hit-testing).
+        public var subtreeBounds: [Key: CGRect]
+
+        public init(
+            rootKey: Key = nil,
+            frames: [Key: Frame],
+            order: [Key],
+            edges: [Edge],
+            bounds: CGRect,
+            childrenByKey: [Key: [Key]] = [:],
+            subtreeBounds: [Key: CGRect] = [:]
+        ) {
+            self.rootKey = rootKey
+            self.frames = frames
+            self.order = order
+            self.edges = edges
+            self.bounds = bounds
+            self.childrenByKey = childrenByKey
+            self.subtreeBounds = subtreeBounds
+        }
 
         public func frame(_ key: Key) -> Frame? { frames[key] }
+
+        /// O(1)-per-pruned-branch hierarchical viewport culling (`BranchView.prePaint` equivalent).
+        /// Skips entire off-screen subtrees in a single bounding-box intersection check.
+        public func collectVisibleKeys(intersecting cullRect: CGRect?, forceInclude forcedKey: Key? = nil) -> [Key] {
+            guard let cullRect else { return order }
+            guard !subtreeBounds.isEmpty else {
+                return order.filter { key in
+                    if let forcedKey, key == forcedKey { return true }
+                    return frames[key]?.rect.intersects(cullRect) ?? false
+                }
+            }
+            var out: [Key] = []
+            out.reserveCapacity(min(order.count, 256))
+            func visit(_ key: Key) {
+                if let sub = subtreeBounds[key], !sub.intersects(cullRect) {
+                    if let forcedKey, let forcedRect = frames[forcedKey]?.rect, sub.intersects(forcedRect) {
+                        // Descend only down the branch containing `forcedKey`.
+                    } else {
+                        return
+                    }
+                }
+                if let f = frames[key], (f.rect.insetBy(dx: -24, dy: -24).intersects(cullRect) || (forcedKey != nil && key == forcedKey)) {
+                    out.append(key)
+                }
+                if let kids = childrenByKey[key] {
+                    for kid in kids {
+                        visit(kid)
+                    }
+                }
+            }
+            visit(rootKey)
+            return out
+        }
+
+        /// Hierarchical O(depth) spatial node hit-testing using precomputed `subtreeBounds`.
+        /// Returns `.some(key)` when `point` hits a node (where `key == nil` means the virtual root), or `nil` when hitting empty canvas.
+        public func hitTestKey(at point: CGPoint, slop: CGFloat = 6, excluding excludedID: RowID? = nil) -> Key? {
+            guard !subtreeBounds.isEmpty else {
+                for key in order.reversed() {
+                    if let id = key, id == excludedID { continue }
+                    if let f = frames[key], f.rect.insetBy(dx: -slop, dy: -slop).contains(point) {
+                        return .some(key)
+                    }
+                }
+                return nil
+            }
+            func search(_ key: Key) -> Key? {
+                if let sub = subtreeBounds[key], !sub.insetBy(dx: -slop - 8, dy: -slop - 8).contains(point) {
+                    return nil
+                }
+                if let kids = childrenByKey[key] {
+                    for kid in kids.reversed() {
+                        if case .some(let hit) = search(kid) {
+                            return .some(hit)
+                        }
+                    }
+                }
+                if let id = key, id == excludedID { return nil }
+                if let f = frames[key], f.rect.insetBy(dx: -slop, dy: -slop).contains(point) {
+                    return .some(key)
+                }
+                return nil
+            }
+            return search(rootKey)
+        }
     }
 
     // MARK: - Entry point
@@ -210,10 +313,14 @@ public enum MindMapLayout {
             directions[i] = direction
         }
 
-        /// Splits top-level branches for the balanced structure: the first
-        /// branches (by order) go right until they hold about half the weight.
+        /// Splits top-level branches for the balanced structure: honours explicit `splitIndex`
+        /// when provided, otherwise assigns the first branches right until they hold ~half the weight.
         func split(_ kids: [Int]) -> (right: [Int], left: [Int]) {
             guard kids.count > 1 else { return (kids, []) }
+            if let explicit = config.splitIndex {
+                let clamped = min(max(explicit, 0), kids.count)
+                return (Array(kids[..<clamped]), Array(kids[clamped...]))
+            }
             let weights = kids.map { extent($0) }
             let total = weights.reduce(0, +)
             var acc: CGFloat = 0
@@ -233,7 +340,7 @@ public enum MindMapLayout {
             return max(own, item.children.reduce(0) { $0 + extent($1) })
         }
 
-        // MARK: 2D Spatial-Envelope Tidy Layout
+        // MARK: 2D Spatial-Envelope Tidy Layout + Classic BoundingBox Stacking
 
         /// Dense bucketed envelope along the depth axis (`startBucket + index`).
         private struct SpatialContour {
@@ -339,72 +446,125 @@ public enum MindMapLayout {
             }
             assignDepthSpan(rootIndex, children: kids)
 
-            // 2. Post-order 2D spatial contour merge (boxes + branch connector fan corridors).
+            // 2. Post-order sibling stacking: either O(N) non-layered Tidy Contour or classic BoundingBox stacking.
             var offset = Array(repeating: CGFloat(0), count: items.count)
 
-            func merge(_ children: [Int]) -> (SpatialContour, [CGFloat]) {
-                var acc = SpatialContour()
-                var positions: [CGFloat] = []
-                positions.reserveCapacity(children.count)
-                for (idx, child) in children.enumerated() {
-                    let c = contour(child)
-                    let y: CGFloat
-                    if idx == 0 {
-                        y = 0
-                    } else {
-                        let shift = acc.requiredShift(for: c, gap: siblingGap)
-                        let prevPos = positions[idx - 1]
-                        let minOrderY = prevPos + (breadth(children[idx - 1]) + breadth(child)) / 2 + siblingGap
-                        y = max(shift, acc.slots.isEmpty ? minOrderY : shift)
+            if config.layoutMode == .boundingBox {
+                func computeBoundingBoxSpan(_ i: Int) -> (lo: CGFloat, hi: CGFloat) {
+                    let b = breadth(i)
+                    let children = items[i].children
+                    guard !children.isEmpty else {
+                        return (-b / 2, b / 2)
                     }
-                    positions.append(y)
-                    acc.formUnion(with: c, shift: y)
+                    var childSpans: [(lo: CGFloat, hi: CGFloat)] = []
+                    childSpans.reserveCapacity(children.count)
+                    var positions: [CGFloat] = []
+                    positions.reserveCapacity(children.count)
+                    for (idx, child) in children.enumerated() {
+                        let span = computeBoundingBoxSpan(child)
+                        childSpans.append(span)
+                        if idx == 0 {
+                            positions.append(0)
+                        } else {
+                            let prev = positions[idx - 1] + childSpans[idx - 1].hi
+                            positions.append(prev + siblingGap - span.lo)
+                        }
+                    }
+                    let mid = ((positions.first ?? 0) + (positions.last ?? 0)) / 2
+                    var minLo = -b / 2
+                    var maxHi = b / 2
+                    for (k, child) in children.enumerated() {
+                        let rel = positions[k] - mid
+                        offset[child] = rel
+                        minLo = min(minLo, rel + childSpans[k].lo)
+                        maxHi = max(maxHi, rel + childSpans[k].hi)
+                    }
+                    return (minLo, maxHi)
                 }
-                return (acc, positions)
-            }
 
-            func contour(_ i: Int) -> SpatialContour {
-                let b = breadth(i)
-                var env = SpatialContour()
-                let pillExtra: CGFloat = items[i].hidden ? 14 : 0
-                env.insert(dMin: dStart[i], dMax: dEnd[i] + pillExtra, lo: -b / 2, hi: b / 2)
+                var rootSpans: [(lo: CGFloat, hi: CGFloat)] = []
+                var rootPositions: [CGFloat] = []
+                for (idx, child) in kids.enumerated() {
+                    let span = computeBoundingBoxSpan(child)
+                    rootSpans.append(span)
+                    if idx == 0 {
+                        rootPositions.append(0)
+                    } else {
+                        let prev = rootPositions[idx - 1] + rootSpans[idx - 1].hi
+                        rootPositions.append(prev + siblingGap - span.lo)
+                    }
+                }
+                let mid = ((rootPositions.first ?? 0) + (rootPositions.last ?? 0)) / 2
+                for (k, child) in kids.enumerated() {
+                    offset[child] = rootPositions[k] - mid
+                }
+            } else {
+                func merge(_ children: [Int]) -> (SpatialContour, [CGFloat]) {
+                    var acc = SpatialContour()
+                    var positions: [CGFloat] = []
+                    positions.reserveCapacity(children.count)
+                    for (idx, child) in children.enumerated() {
+                        let c = contour(child)
+                        let y: CGFloat
+                        if idx == 0 {
+                            y = 0
+                        } else {
+                            let shift = acc.requiredShift(for: c, gap: siblingGap)
+                            let prevPos = positions[idx - 1]
+                            let minOrderY = prevPos + (breadth(children[idx - 1]) + breadth(child)) / 2 + siblingGap
+                            y = max(shift, acc.slots.isEmpty ? minOrderY : shift)
+                        }
+                        positions.append(y)
+                        acc.formUnion(with: c, shift: y)
+                    }
+                    return (acc, positions)
+                }
 
-                let children = items[i].children
-                guard !children.isEmpty else { return env }
+                func contour(_ i: Int) -> SpatialContour {
+                    let b = breadth(i)
+                    var env = SpatialContour()
+                    let pillExtra: CGFloat = items[i].hidden ? 14 : 0
+                    let hasSummary = items[i].key.map { config.summaryAnchoredNodeIDs.contains($0) } ?? false
+                    let summaryExtra: CGFloat = hasSummary ? config.summaryExtraClearance : 0
+                    env.insert(dMin: dStart[i], dMax: dEnd[i] + pillExtra + summaryExtra, lo: -b / 2, hi: b / 2)
 
-                let (childAcc, positions) = merge(children)
+                    let children = items[i].children
+                    guard !children.isEmpty else { return env }
+
+                    let (childAcc, positions) = merge(children)
+                    let mid = ((positions.first ?? 0) + (positions.last ?? 0)) / 2
+                    for (k, child) in children.enumerated() {
+                        offset[child] = positions[k] - mid
+                    }
+
+                    env.formUnion(with: childAcc, shift: -mid)
+
+                    let corridorStart = (ceil(dEnd[i] / Self.bucketStep) + 1) * Self.bucketStep
+                    let corridorEnd = dStart[children[0]]
+                    if corridorEnd > corridorStart {
+                        let firstRel = (positions.first ?? 0) - mid
+                        let lastRel = (positions.last ?? 0) - mid
+                        let fanLo = min(-b / 2, firstRel - breadth(children.first!) * 0.25)
+                        let fanHi = max(b / 2, lastRel + breadth(children.last!) * 0.25)
+                        let span = max(corridorEnd - dEnd[i], 1)
+                        var x = corridorStart
+                        while x < corridorEnd {
+                            let nextX = min(x + Self.bucketStep, corridorEnd)
+                            let t = min(max((nextX - dEnd[i]) / span, 0), 1)
+                            let curLo = (-b / 2) + (fanLo - (-b / 2)) * t
+                            let curHi = (b / 2) + (fanHi - (b / 2)) * t
+                            env.insert(dMin: x, dMax: nextX, lo: curLo, hi: curHi)
+                            x = nextX
+                        }
+                    }
+                    return env
+                }
+
+                let (_, positions) = merge(kids)
                 let mid = ((positions.first ?? 0) + (positions.last ?? 0)) / 2
-                for (k, child) in children.enumerated() {
+                for (k, child) in kids.enumerated() {
                     offset[child] = positions[k] - mid
                 }
-
-                env.formUnion(with: childAcc, shift: -mid)
-
-                let corridorStart = (ceil(dEnd[i] / Self.bucketStep) + 1) * Self.bucketStep
-                let corridorEnd = dStart[children[0]]
-                if corridorEnd > corridorStart {
-                    let firstRel = (positions.first ?? 0) - mid
-                    let lastRel = (positions.last ?? 0) - mid
-                    let fanLo = min(-b / 2, firstRel - breadth(children.first!) * 0.25)
-                    let fanHi = max(b / 2, lastRel + breadth(children.last!) * 0.25)
-                    let span = max(corridorEnd - dEnd[i], 1)
-                    var x = corridorStart
-                    while x < corridorEnd {
-                        let nextX = min(x + Self.bucketStep, corridorEnd)
-                        let t = min(max((nextX - dEnd[i]) / span, 0), 1)
-                        let curLo = (-b / 2) + (fanLo - (-b / 2)) * t
-                        let curHi = (b / 2) + (fanHi - (b / 2)) * t
-                        env.insert(dMin: x, dMax: nextX, lo: curLo, hi: curHi)
-                        x = nextX
-                    }
-                }
-                return env
-            }
-
-            let (_, positions) = merge(kids)
-            let mid = ((positions.first ?? 0) + (positions.last ?? 0)) / 2
-            for (k, child) in kids.enumerated() {
-                offset[child] = positions[k] - mid
             }
 
             // 3. Pre-order placement.
@@ -568,30 +728,54 @@ public enum MindMapLayout {
             order.reserveCapacity(rects.count)
             var edges: [Edge] = []
             edges.reserveCapacity(max(rects.count - 1, 0))
+            var childrenByKey: [Key: [Key]] = [:]
+            childrenByKey.reserveCapacity(rects.count)
+            var subtreeBounds: [Key: CGRect] = [:]
+            subtreeBounds.reserveCapacity(rects.count)
 
-            func emit(_ i: Int) {
-                guard let rect = rects[i] else { return }
+            @discardableResult
+            func emit(_ i: Int) -> CGRect {
+                guard let rect = rects[i] else { return .null }
                 let item = items[i]
+                let normRect = rect.offsetBy(dx: dx, dy: dy)
                 frames[item.key] = Frame(
                     key: item.key,
-                    rect: rect.offsetBy(dx: dx, dy: dy),
+                    rect: normRect,
                     depth: item.depth,
                     hasHiddenChildren: item.hidden,
                     direction: directions[i] ?? .right,
                     branchIndex: item.branch
                 )
                 order.append(item.key)
+                // Pad own bounds slightly to encompass collapse count pills & card badges.
+                var merged = normRect.insetBy(dx: -20, dy: -12)
+                var childKeys: [Key] = []
+                childKeys.reserveCapacity(item.children.count)
                 for child in item.children where rects[child] != nil {
-                    edges.append(Edge(from: item.key, to: items[child].key))
-                    emit(child)
+                    let cKey = items[child].key
+                    childKeys.append(cKey)
+                    edges.append(Edge(from: item.key, to: cKey))
+                    let childSub = emit(child)
+                    if !childSub.isNull {
+                        merged = merged.union(childSub)
+                    }
                 }
+                if !childKeys.isEmpty {
+                    childrenByKey[item.key] = childKeys
+                }
+                subtreeBounds[item.key] = merged
+                return merged
             }
+            let rootKey = items[rootIndex].key
             emit(rootIndex)
             return Result(
+                rootKey: rootKey,
                 frames: frames,
                 order: order,
                 edges: edges,
-                bounds: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+                bounds: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height),
+                childrenByKey: childrenByKey,
+                subtreeBounds: subtreeBounds
             )
         }
     }

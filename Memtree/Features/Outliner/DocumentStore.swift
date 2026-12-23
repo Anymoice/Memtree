@@ -423,6 +423,15 @@ final class DocumentStore {
         }
     }
 
+    func insertSibling(before id: RowID, content: String = "") {
+        guard let node = tree[id] else { return }
+        recordUndoCheckpoint()
+        app.perform {
+            let new = try repo.insertNode(documentID: node.documentID, .before(id), content: content)
+            focus(new.id!, caret: .end)
+        }
+    }
+
     func insertSibling(after id: RowID, content: String = "") {
         guard let node = tree[id] else { return }
         recordUndoCheckpoint()
@@ -505,6 +514,17 @@ final class DocumentStore {
         app.perform {
             try repo.deleteNode(id)
             if let previous { focusedNodeID = previous }
+        }
+    }
+
+    /// Deletes ONLY `id` while promoting its direct children up into `id`'s parent (`仅删除当前节点`).
+    func deleteSingleNode(_ id: RowID) {
+        guard id != hoisted, tree[id] != nil else { return }
+        let fallback = tree.children(of: id).first ?? tree.parent(of: id) ?? tree.visiblePredecessor(of: id, hoisted: hoisted)
+        recordUndoCheckpoint()
+        app.perform {
+            let promoted = try repo.deleteSingleNodePromotingChildren(id)
+            focusedNodeID = promoted.first ?? fallback
         }
     }
 
@@ -668,19 +688,81 @@ final class DocumentStore {
         app.perform { try repo.clearMarkers(ids) }
     }
 
-    // MARK: Map presentation & XMind annotations
+    // MARK: Map presentation, 5-layer style cascade & no-undo live preview
+
+    struct PreviewStyleOverride: Equatable {
+        var theme: MapTheme? = nil
+        var rainbowScheme: MapRainbowScheme? = nil
+        var branchColorMode: MapBranchColorMode? = nil
+        var customBackgroundHex: String?? = nil
+    }
+
+    /// Transient live style preview (`setPreviewDocumentStyle` / `clearPreviewDocumentStyle` — never writes to undo stack).
+    var previewStyleOverride: PreviewStyleOverride?
+
+    func setPreviewStyle(
+        theme: MapTheme? = nil,
+        rainbowScheme: MapRainbowScheme? = nil,
+        branchColorMode: MapBranchColorMode? = nil,
+        customBackgroundHex: String?? = nil
+    ) {
+        previewStyleOverride = PreviewStyleOverride(
+            theme: theme,
+            rainbowScheme: rainbowScheme,
+            branchColorMode: branchColorMode,
+            customBackgroundHex: customBackgroundHex
+        )
+    }
+
+    func clearPreviewStyle() {
+        previewStyleOverride = nil
+    }
+
+    /// Trigger token exposed so `DocumentView` can present the `[ 结构 | 配色 ]` style inspector from the bottom dock.
+    var isPresentingAppearanceInspector = false
 
     var mapStructure: MapStructure { document?.mapStructure ?? .balanced }
-    var mapTheme: MapTheme { document?.mapTheme ?? .mistSlate }
+    var mapTheme: MapTheme { previewStyleOverride?.theme ?? document?.mapTheme ?? .mistSlate }
     var mapEdge: MapEdgeStyle { document?.mapEdge ?? .elbow }
     var mapNodeShape: MapNodeShape { document?.mapNodeShape ?? .roundedRect }
-    var mapBackgroundHex: String? { document?.mapBackgroundHex }
+    var mapBackgroundHex: String? {
+        if let override = previewStyleOverride?.customBackgroundHex {
+            return HexColorValidator.normalize(override)
+        }
+        return document?.mapBackgroundHex
+    }
     var mapShowNotes: Bool { document?.mapShowNotes ?? true }
-    var hasDarkCanvas: Bool { document?.hasDarkCanvasBackground ?? mapTheme.isDarkTheme }
+    var mapRainbowScheme: MapRainbowScheme { previewStyleOverride?.rainbowScheme ?? document?.mapRainbowScheme ?? .none }
+    var mapBranchColorMode: MapBranchColorMode { previewStyleOverride?.branchColorMode ?? document?.mapBranchColorMode ?? .tinted }
+    var mapLayoutMode: MapLayoutMode { document?.mapLayoutMode ?? .tidy }
+    var mapLineFinish: MapLineFinishStyle { document?.mapLineFinish ?? .none }
+    var hasDarkCanvas: Bool {
+        if let hex = mapBackgroundHex, let customDark = HexColorValidator.isDark(hex) {
+            return customDark
+        }
+        return mapTheme.isDarkTheme
+    }
     var mapUniformWidth: Bool { document?.mapUniformWidth ?? false }
     var mapCompact: Bool { document?.mapCompact ?? false }
     var mapRelations: [MindMapRelation] { document?.mapRelations ?? [] }
     var mapGroups: [MindMapGroup] { document?.mapGroups ?? [] }
+
+    var styleCascadeConfig: MindMapStyleCascadeConfig {
+        MindMapStyleCascadeConfig(
+            theme: mapTheme,
+            structure: mapStructure,
+            nodeShape: mapNodeShape,
+            edgeStyle: mapEdge,
+            lineFinish: mapLineFinish,
+            layoutMode: mapLayoutMode,
+            rainbowScheme: mapRainbowScheme,
+            branchColorMode: mapBranchColorMode,
+            customBackgroundHex: mapBackgroundHex,
+            showNotes: mapShowNotes,
+            uniformWidth: mapUniformWidth,
+            compact: mapCompact
+        )
+    }
 
     var currentStructurePreset: MapStructurePreset {
         MapStructurePreset(structure: mapStructure, nodeShape: mapNodeShape, edgeStyle: mapEdge)
@@ -698,12 +780,24 @@ final class DocumentStore {
         }
     }
 
+    func applyNamedStructureSetting(_ setting: MapNamedStructureSetting) {
+        recordUndoCheckpoint()
+        app.perform {
+            try repo.setMapPresentation(
+                documentID,
+                edge: setting.edgeStyle,
+                lineFinish: setting.lineFinish
+            )
+        }
+    }
+
     func setMapStructure(_ structure: MapStructure) {
         recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, structure: structure) }
     }
 
     func setMapTheme(_ theme: MapTheme) {
+        previewStyleOverride = nil
         recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, theme: theme) }
     }
@@ -719,6 +813,7 @@ final class DocumentStore {
     }
 
     func setMapBackgroundHex(_ hex: String?) {
+        previewStyleOverride = nil
         recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, backgroundHex: .some(hex)) }
     }
@@ -735,6 +830,28 @@ final class DocumentStore {
     func setMapCompact(_ compact: Bool) {
         recordUndoCheckpoint()
         app.perform { try repo.setMapPresentation(documentID, compact: compact) }
+    }
+
+    func setMapRainbowScheme(_ scheme: MapRainbowScheme) {
+        previewStyleOverride = nil
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, rainbowScheme: scheme) }
+    }
+
+    func setMapBranchColorMode(_ mode: MapBranchColorMode) {
+        previewStyleOverride = nil
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, branchColorMode: mode) }
+    }
+
+    func setMapLayoutMode(_ mode: MapLayoutMode) {
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, layoutMode: mode) }
+    }
+
+    func setMapLineFinish(_ finish: MapLineFinishStyle) {
+        recordUndoCheckpoint()
+        app.perform { try repo.setMapPresentation(documentID, lineFinish: finish) }
     }
 
     func upsertRelation(_ relation: MindMapRelation) {

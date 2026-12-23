@@ -505,6 +505,7 @@ public struct SyncRepository: Sendable {
                 """
             text = ["title", "folder_sync_id", "map_structure", "map_theme", "map_edge",
                     "map_node_shape", "map_background_hex",
+                    "map_rainbow_scheme", "map_branch_color_mode", "map_layout_mode", "map_line_finish",
                     "map_relations_json", "map_groups_json"]
             ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact", "map_show_notes"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
@@ -732,6 +733,10 @@ public struct SyncRepository: Sendable {
         let nodeShape = r["map_node_shape"].textValue.map(MapNodeShape.compatible(rawValue:)) ?? .roundedRect
         let backgroundHex = HexColorValidator.normalize(r["map_background_hex"].textValue)
         let showNotes = (r["map_show_notes"].intValue ?? 1) != 0
+        let rainbowScheme = r["map_rainbow_scheme"].textValue.map(MapRainbowScheme.compatible(rawValue:)) ?? .none
+        let branchColorMode = r["map_branch_color_mode"].textValue.map(MapBranchColorMode.compatible(rawValue:)) ?? .tinted
+        let layoutMode = r["map_layout_mode"].textValue.map(MapLayoutMode.compatible(rawValue:)) ?? .tidy
+        let lineFinish = r["map_line_finish"].textValue.map(MapLineFinishStyle.compatible(rawValue:)) ?? .none
         let uniformWidth = (r["map_uniform_width"].intValue ?? 0) != 0
         let compact = (r["map_compact"].intValue ?? 0) != 0
         let relationsJson = r["map_relations_json"].textValue ?? "[]"
@@ -749,11 +754,13 @@ public struct SyncRepository: Sendable {
                 UPDATE documents SET folder_id = ?, title = ?, sort_order = ?, daily_new_limit = ?,
                        created_at = ?, updated_at = ?, map_structure = ?, map_theme = ?, map_edge = ?,
                        map_node_shape = ?, map_background_hex = ?, map_show_notes = ?,
+                       map_rainbow_scheme = ?, map_branch_color_mode = ?, map_layout_mode = ?, map_line_finish = ?,
                        map_uniform_width = ?, map_compact = ?,
                        map_relations_json = ?, map_groups_json = ?, is_card_deck = ? WHERE id = ?
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
                                  nodeShape.rawValue, backgroundHex, showNotes,
+                                 rainbowScheme.rawValue, branchColorMode.rawValue, layoutMode.rawValue, lineFinish.rawValue,
                                  uniformWidth, compact,
                                  relationsJson, groupsJson, isCardDeck, local["id"] as RowID])
         } else {
@@ -761,12 +768,14 @@ public struct SyncRepository: Sendable {
                 INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, sync_id,
                                        map_structure, map_theme, map_edge,
                                        map_node_shape, map_background_hex, map_show_notes,
+                                       map_rainbow_scheme, map_branch_color_mode, map_layout_mode, map_line_finish,
                                        map_uniform_width, map_compact,
                                        map_relations_json, map_groups_json, is_card_deck)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, r.syncID,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
                                  nodeShape.rawValue, backgroundHex, showNotes,
+                                 rainbowScheme.rawValue, branchColorMode.rawValue, layoutMode.rawValue, lineFinish.rawValue,
                                  uniformWidth, compact,
                                  relationsJson, groupsJson, isCardDeck])
         }

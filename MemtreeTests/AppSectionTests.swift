@@ -541,4 +541,154 @@ struct SettingsHelperTests {
         )
         #expect(session.revealed == true)
     }
+
+    @Test @MainActor
+    func v013FourPillarCameraSceneGraphPopoverEngineAndLiveStylePreviewWork() throws {
+        // 1. PinchPanCamera: 1:1 focal zoom zero-drift identity + 30% overscan snapshot GPU matrix reuse + skip(6) filter
+        let cam = PinchPanCamera()
+        let vp = CGSize(width: 1000, height: 700)
+        cam.centerOnStagePoint(CGPoint(x: 400, y: 260), targetScale: 1.0, viewportSize: vp)
+        cam.performCrispSettle(viewportSize: vp, layoutGeneration: 1, paintGeneration: 1)
+        #expect(cam.snapshot?.overscan == 0)
+
+        cam.armPopoverFilter()
+        // 4 tiny micro-jitter samples (< 6 samples and < 9pt total travel) must NOT hide floating popover
+        for _ in 0..<4 {
+            cam.applyPan(dx: 1.0, dy: 0.5)
+        }
+        #expect(cam.isPopoverSuppressedByGesture == false)
+
+        // Start active gesture -> upgrades to 30% viewportOverscan (0.30 * 1000 = 300pt)
+        cam.beginInteractiveGesture(viewportSize: vp, layoutGeneration: 1, paintGeneration: 1)
+        let snap = try #require(cam.snapshot)
+        #expect(snap.overscan == 300)
+
+        // Focal zoom around arbitrary finger anchor preserves exact stage coordinate under anchor (zero drift)
+        let anchor = CGPoint(x: 730, y: 210)
+        let stageBefore = cam.screenToStage(anchor)
+        cam.applyFocalZoom(newScale: 1.42, anchorInViewport: anchor)
+        let screenAfter = cam.stageToScreen(stageBefore)
+        #expect(abs(screenAfter.x - anchor.x) < 0.001)
+        #expect(abs(screenAfter.y - anchor.y) < 0.001)
+        #expect(cam.isPopoverSuppressedByGesture == true)
+
+        // Within [0.55x, 1.68x] and within 300pt overscan, snapshot is reused (zero Canvas redraw!)
+        #expect(cam.canReuseSnapshot(snap, viewportSize: vp, layoutGeneration: 1, paintGeneration: 1) == true)
+
+        // Verify deltaTransform maps rendered snapshot pixel (ov + tx0 + px*s0, ov + ty0 + py*s0) to live stageToScreen(p)
+        let testStagePt = CGPoint(x: 512, y: 318)
+        let snapLocalPt = CGPoint(
+            x: snap.overscan + snap.tx + testStagePt.x * snap.scale,
+            y: snap.overscan + snap.ty + testStagePt.y * snap.scale
+        )
+        let matrix = cam.deltaTransform(for: snap)
+        let gpuMappedPt = snapLocalPt.applying(matrix)
+        let exactLiveScreenPt = cam.stageToScreen(testStagePt)
+        #expect(abs(gpuMappedPt.x - exactLiveScreenPt.x) < 0.001)
+        #expect(abs(gpuMappedPt.y - exactLiveScreenPt.y) < 0.001)
+
+        // Crisp settle drops overscan back to 0
+        cam.performCrispSettle(viewportSize: vp, layoutGeneration: 1, paintGeneration: 1)
+        #expect(cam.isGestureActive == false)
+        #expect(cam.snapshot?.overscan == 0)
+
+        // 2. MindMapSceneGraph: bitmask trace(flag) & zero-layout repaintTheme() on colour-only cascade changes
+        let parentScene = MindMapSceneNode(key: nil)
+        let childScene = MindMapSceneNode(key: 10)
+        childScene.parent = parentScene
+        parentScene.children = [childScene]
+        parentScene.clearFlags()
+        childScene.clearFlags()
+
+        childScene.markThisNeedsRepaint()
+        #expect(childScene.renderFlag.contains(.paintThis))
+        #expect(parentScene.renderFlag.contains(.paintChildren))
+        #expect(!parentScene.renderFlag.contains(.layoutChildren))
+
+        childScene.markThisNeedsLayout()
+        #expect(parentScene.renderFlag.contains(.layoutChildren))
+
+        let tree = OutlineTree(nodes: [
+            OutlineNode(id: 1, documentID: 1, parentID: nil, sortOrder: 0, content: "分支1"),
+            OutlineNode(id: 2, documentID: 1, parentID: 1, sortOrder: 0, content: "子节点"),
+        ])
+        let graph = MindMapSceneGraph()
+        var cascade = MindMapStyleCascadeConfig(rainbowScheme: .sunnyRainbow, branchColorMode: .tinted)
+        _ = graph.sync(
+            tree: tree,
+            root: nil,
+            rootTitle: "中心主题",
+            cascade: cascade,
+            groups: [],
+            liveWidths: [:],
+            noteEditing: nil,
+            measureRoot: { CGSize(width: 140, height: 42) },
+            measureNode: { _, _ in CGSize(width: 100, height: 34) }
+        )
+        let initialLayoutGen = graph.layoutGeneration
+        let initialPaintGen = graph.paintGeneration
+
+        // Switching rainbow colour scheme + custom canvas background must skip layout (`lastSyncDidSkipLayout == true`)
+        cascade.rainbowScheme = .mistyRain
+        cascade.customBackgroundHex = "#1A1D24"
+        _ = graph.sync(
+            tree: tree,
+            root: nil,
+            rootTitle: "中心主题",
+            cascade: cascade,
+            groups: [],
+            liveWidths: [:],
+            noteEditing: nil,
+            measureRoot: { CGSize(width: 140, height: 42) },
+            measureNode: { _, _ in CGSize(width: 100, height: 34) }
+        )
+        #expect(graph.lastSyncDidSkipLayout == true)
+        #expect(graph.layoutGeneration == initialLayoutGen)
+        #expect(graph.paintGeneration == initialPaintGen + 1)
+
+        // 3. 12-direction MindMapPopoverPositionEngine overflow auto-flip & horizontal clamping
+        let nearTopNode = CGRect(x: 12, y: 18, width: 80, height: 34)
+        let flippedPos = MindMapPopoverPositionEngine.resolve(
+            triggerRect: nearTopNode,
+            popoverSize: CGSize(width: 240, height: 38),
+            viewportSize: CGSize(width: 390, height: 800),
+            safeTop: 14,
+            safeBottom: 110,
+            horizontalMargin: 10,
+            preferred: .top
+        )
+        #expect(flippedPos.placement == .bottom)
+        #expect(flippedPos.origin.x >= 10)
+        #expect(flippedPos.arrowPointsDown == false)
+
+        // 4. ConnectorPathCache builds non-empty paths for .flower & .oblique, and transient preview never pollutes undoStack
+        let flowerPath = ConnectorPathCache.shared.path(
+            border: CGPoint(x: 100, y: 100),
+            fork: CGPoint(x: 100, y: 100),
+            target: CGPoint(x: 200, y: 160),
+            direction: .right,
+            style: .flower
+        )
+        let obliquePath = ConnectorPathCache.shared.path(
+            border: CGPoint(x: 100, y: 100),
+            fork: CGPoint(x: 114, y: 100),
+            target: CGPoint(x: 200, y: 160),
+            direction: .right,
+            style: .oblique
+        )
+        #expect(!flowerPath.isEmpty)
+        #expect(!obliquePath.isEmpty)
+
+        let model = AppModel.preview()
+        let doc = try #require(model.createDocument(title: "无撤销栈实时预览测试"))
+        let store = model.store(for: try #require(doc.id))
+        let undoCountBefore = store.undoStack.count
+        store.setPreviewStyle(rainbowScheme: .celadonGlaze, customBackgroundHex: .some("#F2F7F6"))
+        #expect(store.mapRainbowScheme == .celadonGlaze)
+        #expect(store.mapBackgroundHex == "#F2F7F6")
+        #expect(store.undoStack.count == undoCountBefore)
+        store.clearPreviewStyle()
+        #expect(store.mapRainbowScheme == .none)
+        #expect(store.undoStack.count == undoCountBefore)
+    }
 }

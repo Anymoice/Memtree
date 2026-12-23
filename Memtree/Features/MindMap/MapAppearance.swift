@@ -179,8 +179,10 @@ extension MapEdgeStyle {
     var title: String {
         switch self {
         case .orthogonal: "直角折线"
-        case .elbow: "圆角折线"
-        case .curve: "柔和曲线"
+        case .elbow: "圆角树脉"
+        case .curve: "经典曲线"
+        case .flower: "弧形花瓣"
+        case .oblique: "几何斜折"
         }
     }
 
@@ -189,6 +191,8 @@ extension MapEdgeStyle {
         case .orthogonal: "直角"
         case .elbow: "圆角"
         case .curve: "曲线"
+        case .flower: "花瓣"
+        case .oblique: "斜折"
         }
     }
 
@@ -197,6 +201,8 @@ extension MapEdgeStyle {
         case .orthogonal: "squareshape.split.2x2"
         case .elbow: "arrow.turn.down.right"
         case .curve: "point.topleft.down.to.point.bottomright.curvepath"
+        case .flower: "camera.macro"
+        case .oblique: "scribble"
         }
     }
 }
@@ -560,6 +566,19 @@ struct MapNoteIndicatorIcon: View {
 
 // MARK: - Rebuilt Light & Dark Mind-Map Theme System (15 Curated Palettes)
 
+/// Bounded colour object pool avoiding repeated SwiftUI Color conversions during zero-layout theme repaints.
+@MainActor
+private enum PaletteColorPool {
+    private static var table: [UInt32: Color] = [:]
+    static func color(_ hex: UInt32) -> Color {
+        if let hit = table[hex] { return hit }
+        if table.count > 1024 { table.removeAll(keepingCapacity: true) }
+        let c = Color(hex: hex)
+        table[hex] = c
+        return c
+    }
+}
+
 struct MapPalette {
     var canvas: Color
     var dotGrid: Color
@@ -578,10 +597,20 @@ struct MapPalette {
     var branches: [Color]
     var isDark: Bool
     var previewHexes: [UInt32]
+    var rainbowScheme: MapRainbowScheme = .none
+    var branchColorMode: MapBranchColorMode = .tinted
+    var effectiveCanvasHex: UInt32? = nil
+
+    var canvasHexValue: UInt32 {
+        effectiveCanvasHex ?? previewHexes.first ?? (isDark ? 0x1D1E22 : 0xFFFFFF)
+    }
 
     func branchColor(_ index: Int?) -> Color {
+        if rainbowScheme != .none, let token = rainbowScheme.token(for: index) {
+            return Color(hex: token.line)
+        }
         guard let index, !branches.isEmpty else { return secondaryText }
-        return branches[index % branches.count]
+        return branches[((index % branches.count) + branches.count) % branches.count]
     }
 
     /// Resolves effective canvas background colour accounting for per-document custom hex override.
@@ -597,28 +626,90 @@ struct MapPalette {
         return isDark
     }
 
-    /// Returns a palette adapted when the user picks a custom canvas background whose luminance differs from the theme's default.
-    func resolved(customBackgroundHex: String?) -> MapPalette {
-        guard let customBackgroundHex, let customColor = Color(hexString: customBackgroundHex) else { return self }
+    /// 5-layer theme + rainbow scheme + custom canvas background cascade resolver.
+    func resolved(
+        customBackgroundHex: String?,
+        rainbowScheme: MapRainbowScheme = .none,
+        branchColorMode: MapBranchColorMode = .tinted
+    ) -> MapPalette {
         var copy = self
-        copy.canvas = customColor
-        if let customDark = HexColorValidator.isDark(customBackgroundHex), customDark != isDark {
-            copy.isDark = customDark
-            copy.dotGrid = customDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
-            copy.text = customDark ? Color(hex: 0xECEFF4) : Color(hex: 0x1D2026)
-            copy.secondaryText = customDark ? Color(hex: 0x9CA6B5) : Color(hex: 0x667080)
-            copy.boxFill = customDark ? Color(hex: 0x242830) : Color(hex: 0xFFFFFF)
-            if rootIsUnderline || rootBorder != nil {
-                copy.rootText = copy.text
-                if rootBorder != nil {
-                    copy.rootFill = copy.boxFill
-                    copy.rootBorder = copy.text
+        copy.rainbowScheme = rainbowScheme
+        copy.branchColorMode = branchColorMode
+
+        // Layer 3: Rainbow scheme branches & recommended light paper tint when no custom background is set
+        if rainbowScheme != .none {
+            copy.branches = rainbowScheme.branches.map { Color(hex: $0.line) }
+            if customBackgroundHex == nil && !copy.isDark {
+                let recHex = rainbowScheme.recommendedCanvasHex
+                copy.canvas = Color(hex: recHex)
+                copy.effectiveCanvasHex = recHex
+            }
+            if branchColorMode == .tinted {
+                let rootPair = rainbowScheme.centralRootHex
+                if !copy.rootIsUnderline {
+                    copy.rootFill = Color(hex: rootPair.bg)
+                    copy.rootText = Color(hex: rootPair.text)
+                    copy.rootBorder = nil
+                }
+                if let firstToken = rainbowScheme.branches.first {
+                    copy.primaryCardFill = Color(hex: firstToken.solidBg)
+                    copy.subtopicCardFill = Color(hex: firstToken.lightBg)
                 }
             }
-        } else {
-            copy.dotGrid = isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.09)
         }
+
+        // Layer 4: Document custom canvas background override + WCAG dark/light foreground adaptation
+        if let customBackgroundHex, let customColor = Color(hexString: customBackgroundHex) {
+            copy.canvas = customColor
+            copy.effectiveCanvasHex = HexColorValidator.hexValue(customBackgroundHex)
+            if let customDark = HexColorValidator.isDark(customBackgroundHex), customDark != copy.isDark {
+                copy.isDark = customDark
+                copy.dotGrid = customDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
+                copy.text = customDark ? Color(hex: 0xECEFF4) : Color(hex: 0x1D2026)
+                copy.secondaryText = customDark ? Color(hex: 0x9CA6B5) : Color(hex: 0x667080)
+                copy.boxFill = customDark ? Color(hex: 0x242830) : Color(hex: 0xFFFFFF)
+                if copy.rootIsUnderline || copy.rootBorder != nil {
+                    copy.rootText = copy.text
+                    if copy.rootBorder != nil {
+                        copy.rootFill = copy.boxFill
+                        copy.rootBorder = copy.text
+                    }
+                }
+            } else {
+                copy.dotGrid = copy.isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.09)
+            }
+        }
+
         return copy
+    }
+
+    /// Resolves depth-cascaded fill, border, title text, note text, and connector line colours for a rainbow-enabled node.
+    @MainActor
+    func rainbowNodeColors(depth: Int, branchIndex: Int?, isUnderline: Bool) -> (
+        fill: Color,
+        border: Color,
+        text: Color,
+        noteText: Color,
+        line: Color
+    )? {
+        guard rainbowScheme != .none,
+              let resolved = ColorContrastEngine.resolveRainbowTopicColors(
+                  scheme: rainbowScheme,
+                  branchIndex: branchIndex,
+                  mode: branchColorMode,
+                  depth: depth,
+                  isUnderline: isUnderline,
+                  canvasHex: canvasHexValue
+              ) else {
+            return nil
+        }
+        return (
+            fill: PaletteColorPool.color(resolved.fillHex),
+            border: PaletteColorPool.color(resolved.borderHex),
+            text: PaletteColorPool.color(resolved.textHex),
+            noteText: PaletteColorPool.color(resolved.noteTextHex),
+            line: PaletteColorPool.color(resolved.lineHex)
+        )
     }
 }
 
@@ -983,6 +1074,11 @@ struct MapAppearanceInspector: View {
         GridItem(.flexible(), spacing: 10),
     ]
 
+    private let twoColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
     private static let quickBackgroundPresets: [(title: String, hex: String)] = [
         ("纯白", "#FFFFFF"),
         ("冷灰纸", "#F2F4F7"),
@@ -996,7 +1092,13 @@ struct MapAppearanceInspector: View {
     private var customBgColorBinding: Binding<Color> {
         Binding(
             get: {
-                store.mapTheme.palette.effectiveCanvas(customHex: store.mapBackgroundHex)
+                store.mapTheme.palette
+                    .resolved(
+                        customBackgroundHex: store.mapBackgroundHex,
+                        rainbowScheme: store.mapRainbowScheme,
+                        branchColorMode: store.mapBranchColorMode
+                    )
+                    .canvas
             },
             set: { newColor in
                 if let hex = newColor.toHexString() {
@@ -1026,12 +1128,16 @@ struct MapAppearanceInspector: View {
             }
         }
         .background(Theme.groupedBackground)
+        .onDisappear {
+            store.clearPreviewStyle()
+        }
     }
 
     private var inspectorHeader: some View {
         HStack(spacing: 12) {
             #if os(iOS)
             Button {
+                store.clearPreviewStyle()
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
@@ -1075,11 +1181,107 @@ struct MapAppearanceInspector: View {
         }
     }
 
-    // MARK: Tab 1 — 54 Visual Structure Presets
+    // MARK: Tab 1 — Dual Layout Kernel + Named Connector Settings + 54 Visual Structure Presets
 
     private var structureTabContent: some View {
         let current = store.currentStructurePreset
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 16) {
+            // 1. Layout Kernel & Connector Style Quick Card
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 10) {
+                    Text("排版算法")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Picker("排版算法", selection: Binding(
+                        get: { store.mapLayoutMode },
+                        set: { store.setMapLayoutMode($0) }
+                    )) {
+                        ForEach(MapLayoutMode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 196)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("连线与终点风格")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Menu {
+                            ForEach(MapLineFinishStyle.allCases, id: \.self) { finish in
+                                Button {
+                                    store.setMapLineFinish(finish)
+                                } label: {
+                                    if store.mapLineFinish == finish {
+                                        Label(finish.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(finish.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("终点：\(store.mapLineFinish.title)")
+                                Image(systemName: "chevron.up.chevron.down")
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(MapNamedStructureSetting.builtins) { item in
+                                let isMatch = store.mapEdge == item.edgeStyle && store.mapLineFinish == item.lineFinish
+                                Button {
+                                    store.applyNamedStructureSetting(item)
+                                    app.preferences.defaultMapEdge = item.edgeStyle
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: item.edgeStyle.systemImage)
+                                                .font(.system(size: 11, weight: .semibold))
+                                            Text(item.title)
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        Text(item.subtitle)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(isMatch ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.05))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(isMatch ? Color.indigo : Color.clear, lineWidth: 1.3)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Theme.cardBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8)
+            )
+
+            // 2. 54 Visual Structure Presets across 5 Categories
             ForEach(MapStructureCategory.allCases) { category in
                 VStack(alignment: .leading, spacing: 9) {
                     Text(category.title)
@@ -1106,7 +1308,7 @@ struct MapAppearanceInspector: View {
         .padding(.top, 4)
     }
 
-    // MARK: Tab 2 — Canvas Background Picker + Light & Dark Palettes
+    // MARK: Tab 2 — Canvas Background + 6 Seven-Color Rainbow Schemes + 15 Light/Dark Base Themes
 
     private var paletteTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -1171,7 +1373,56 @@ struct MapAppearanceInspector: View {
                     .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8)
             )
 
-            // 2. Minimalist, Light, and Dark Theme Grids (3 columns matching reference screenshots)
+            // 2. Seven-Colour Rainbow Branch Palettes (`晴虹 · 霜岩 · 轻云 · 丹青 · 青瓷 · 烟雨`) + `分层润色 / 仅线条`
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("七彩分支色板")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 2)
+                    Spacer()
+                    if store.mapRainbowScheme != .none {
+                        Picker("分支着色模式", selection: Binding(
+                            get: { store.mapBranchColorMode },
+                            set: { store.setMapBranchColorMode($0) }
+                        )) {
+                            ForEach(MapBranchColorMode.allCases, id: \.self) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 152)
+
+                        Button("关闭七彩") {
+                            store.setMapRainbowScheme(.none)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                LazyVGrid(columns: twoColumns, spacing: 10) {
+                    ForEach(MapRainbowScheme.activePalettes) { scheme in
+                        RainbowSchemeSwatchCard(
+                            scheme: scheme,
+                            isSelected: store.mapRainbowScheme == scheme
+                        ) {
+                            store.setMapRainbowScheme(store.mapRainbowScheme == scheme ? .none : scheme)
+                        } onHoverPreview: { hovering in
+                            #if os(macOS)
+                            if hovering && store.mapRainbowScheme != scheme {
+                                store.setPreviewStyle(rainbowScheme: scheme)
+                            } else if !hovering {
+                                store.clearPreviewStyle()
+                            }
+                            #endif
+                        }
+                    }
+                }
+            }
+
+            // 3. Minimalist, Light, and Dark Base Theme Grids (3 columns)
             ForEach(MapTheme.Tier.allCases, id: \.self) { tier in
                 VStack(alignment: .leading, spacing: 9) {
                     Text(tier.title)
@@ -1187,6 +1438,14 @@ struct MapAppearanceInspector: View {
                             ) {
                                 store.setMapTheme(theme)
                                 app.preferences.defaultMapTheme = theme
+                            } onHoverPreview: { hovering in
+                                #if os(macOS)
+                                if hovering && store.mapTheme != theme {
+                                    store.setPreviewStyle(theme: theme)
+                                } else if !hovering {
+                                    store.clearPreviewStyle()
+                                }
+                                #endif
                             }
                         }
                     }
@@ -1199,11 +1458,64 @@ struct MapAppearanceInspector: View {
 
 typealias MapAppearancePopover = MapAppearanceInspector
 
+/// Seven-colour rainbow branch palette card (`晴虹 / 霜岩 / 轻云 / 丹青 / 青瓷 / 烟雨`).
+struct RainbowSchemeSwatchCard: View {
+    let scheme: MapRainbowScheme
+    let isSelected: Bool
+    let action: () -> Void
+    var onHoverPreview: ((Bool) -> Void)? = nil
+
+    var body: some View {
+        let tokens = scheme.branches
+        let bg = Color(hex: scheme.recommendedCanvasHex)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(scheme.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x22252C))
+                    Spacer(minLength: 4)
+                    Text(scheme.subtitle.components(separatedBy: " · ").first ?? "")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color(hex: 0x68707D))
+                }
+
+                HStack(spacing: 4) {
+                    ForEach(Array(tokens.enumerated()), id: \.offset) { _, tok in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color(hex: tok.solidBg))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 11)
+                    }
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(bg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.indigo : Color.black.opacity(0.08),
+                        lineWidth: isSelected ? 2.0 : 0.8
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            onHoverPreview?(hovering)
+        }
+    }
+}
+
 /// Clean 3-tier hierarchy swatch card matching reference screenshots (`[Title]` on top, `[Root | L1 | L2]` below).
 struct ThemeSwatchCard: View {
     let theme: MapTheme
     let isSelected: Bool
     let action: () -> Void
+    var onHoverPreview: ((Bool) -> Void)? = nil
 
     var body: some View {
         let p = theme.palette
@@ -1277,6 +1589,9 @@ struct ThemeSwatchCard: View {
             .shadow(color: .black.opacity(p.isDark ? 0.18 : 0.04), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            onHoverPreview?(hovering)
+        }
     }
 }
 

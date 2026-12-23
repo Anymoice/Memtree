@@ -282,20 +282,25 @@ public enum MapNodeShape: String, Codable, Sendable, CaseIterable, Hashable {
     }
 }
 
-/// How parent → child connectors are drawn (3 columns in structure gallery).
+/// How parent → child connectors are drawn (3 core gallery columns + petal radial & 3-segment geometric oblique).
 public enum MapEdgeStyle: String, Codable, Sendable, CaseIterable, Hashable {
     /// Column 1: crisp 90° right-angle bracket (`直角折线`).
     case orthogonal
-    /// Column 2: rounded-corner bracket (`圆角折线`, keeps `"elbow"` raw value).
+    /// Column 2: rounded-corner trunk & branch (`圆角树脉`, keeps `"elbow"` raw value).
     case elbow
-    /// Column 3: smooth S-curve branching from junction (`柔和曲线`, keeps `"curve"` raw value).
+    /// Column 3: smooth S-curve branching from junction (`经典曲线`, keeps `"curve"` raw value).
     case curve
+    /// Organic radial petal arc emanating smoothly from topic center (`弧形花瓣`).
+    case flower
+    /// Clean 3-segment geometric diagonal polyline (`几何斜折`).
+    case oblique
 
     public static func compatible(rawValue: String) -> MapEdgeStyle {
         if let exact = MapEdgeStyle(rawValue: rawValue) { return exact }
         switch rawValue {
         case "straight": return .orthogonal
         case "tapered": return .curve
+        case "petal": return .flower
         default: return .elbow
         }
     }
@@ -304,6 +309,87 @@ public enum MapEdgeStyle: String, Codable, Sendable, CaseIterable, Hashable {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = Self.compatible(rawValue: raw)
     }
+}
+
+/// Optional endpoint marker drawn where a parent → child connector meets the child node.
+public enum MapLineFinishStyle: String, Codable, Sendable, CaseIterable, Hashable {
+    case none
+    case arrow
+    case triangle
+
+    public var title: String {
+        switch self {
+        case .none: "无终点"
+        case .arrow: "流向箭头"
+        case .triangle: "实心三角"
+        }
+    }
+
+    public static func compatible(rawValue: String) -> MapLineFinishStyle {
+        MapLineFinishStyle(rawValue: rawValue) ?? .none
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
+}
+
+/// Dual layout kernel mode for subtree stacking (`tidy` non-layered contour vs `boundingBox` outer box).
+public enum MapLayoutMode: String, Codable, Sendable, CaseIterable, Hashable {
+    /// Van der Ploeg / Reingold-Tilford O(N) non-layered compact contour nesting (`紧凑轮廓`).
+    case tidy
+    /// Classic outer-bounding-box stacking (`宽松框排`).
+    case boundingBox
+
+    public var title: String {
+        switch self {
+        case .tidy: "紧凑轮廓"
+        case .boundingBox: "标准框排"
+        }
+    }
+
+    public static func compatible(rawValue: String) -> MapLayoutMode {
+        MapLayoutMode(rawValue: rawValue) ?? .tidy
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
+}
+
+/// Curated named connector & structure presets pairing topology, connector geometry, and endpoint finish.
+public struct MapNamedStructureSetting: Sendable, Hashable, Identifiable {
+    public var id: String
+    public var title: String
+    public var subtitle: String
+    public var edgeStyle: MapEdgeStyle
+    public var lineFinish: MapLineFinishStyle
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String,
+        edgeStyle: MapEdgeStyle,
+        lineFinish: MapLineFinishStyle
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.edgeStyle = edgeStyle
+        self.lineFinish = lineFinish
+    }
+
+    public static let builtins: [MapNamedStructureSetting] = [
+        MapNamedStructureSetting(id: "classic_curve", title: "经典曲线", subtitle: "柔和三次曲线", edgeStyle: .curve, lineFinish: .none),
+        MapNamedStructureSetting(id: "petal_flower", title: "弧形花瓣", subtitle: "中心花瓣发散", edgeStyle: .flower, lineFinish: .none),
+        MapNamedStructureSetting(id: "rounded_trunk", title: "圆角树脉", subtitle: "主干圆角折线", edgeStyle: .elbow, lineFinish: .none),
+        MapNamedStructureSetting(id: "clean_ortho", title: "简洁直角", subtitle: "标准直角折线", edgeStyle: .orthogonal, lineFinish: .none),
+        MapNamedStructureSetting(id: "ortho_arrow", title: "直角箭头", subtitle: "带指向箭头", edgeStyle: .orthogonal, lineFinish: .arrow),
+        MapNamedStructureSetting(id: "flow_triangle", title: "流程三角", subtitle: "实心三角终点", edgeStyle: .elbow, lineFinish: .triangle),
+        MapNamedStructureSetting(id: "geo_oblique", title: "几何斜折", subtitle: "三段几何斜线", edgeStyle: .oblique, lineFinish: .none),
+    ]
 }
 
 /// One visual structure card in the 54-item `[ 结构 ]` gallery (`9 structures × 2 node shapes × 3 edge styles`).
@@ -445,6 +531,439 @@ public enum HexColorValidator {
         guard let c = rgb(raw) else { return nil }
         let lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
         return lum < 0.46
+    }
+
+    public static func hexValue(_ raw: String) -> UInt32? {
+        guard let norm = normalize(raw) else { return nil }
+        return UInt32(norm.dropFirst(), radix: 16)
+    }
+
+    public static func formatHex(_ value: UInt32) -> String {
+        String(format: "#%06X", value & 0xFFFFFF)
+    }
+}
+
+// MARK: - 5-Layer Style Cascade & 7-Color Rainbow Branch Palettes + WCAG Auto-Contrast
+
+/// Controls whether branch colours tint node card backgrounds by depth (`tinted`) or colour lines only (`line`).
+public enum MapBranchColorMode: String, Codable, Sendable, CaseIterable, Hashable {
+    /// Depth-1 solid saturated fill + high-contrast text; Depth-2 soft tinted card + subtle border (`分层润色`).
+    case tinted
+    /// Rainbow colours applied strictly to branch lines & underlines while node boxes keep theme surface (`仅线条着色`).
+    case line
+
+    public var title: String {
+        switch self {
+        case .tinted: "分层润色"
+        case .line: "仅线条"
+        }
+    }
+
+    public static func compatible(rawValue: String) -> MapBranchColorMode {
+        MapBranchColorMode(rawValue: rawValue) ?? .tinted
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
+}
+
+/// Five semantic colour tokens for one primary branch (`i % 7`) in a rainbow scheme.
+public struct RainbowBranchToken: Sendable, Hashable {
+    public var solidBg: UInt32
+    public var line: UInt32
+    public var lightBg: UInt32
+    public var lightBorder: UInt32
+    public var lightText: UInt32
+
+    public init(solidBg: UInt32, line: UInt32, lightBg: UInt32, lightBorder: UInt32, lightText: UInt32) {
+        self.solidBg = solidBg
+        self.line = line
+        self.lightBg = lightBg
+        self.lightBorder = lightBorder
+        self.lightText = lightText
+    }
+}
+
+/// Six curated 7-colour rainbow branch schemes (`Layer 3` in the 5-layer style cascade), or `.none` to follow `MapTheme` natively.
+public enum MapRainbowScheme: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    case none
+    case sunnyRainbow
+    case frostSlate
+    case softCloud
+    case mineralCinnabar
+    case celadonGlaze
+    case mistyRain
+
+    public var id: String { rawValue }
+
+    public static var activePalettes: [MapRainbowScheme] {
+        [.sunnyRainbow, .frostSlate, .softCloud, .mineralCinnabar, .celadonGlaze, .mistyRain]
+    }
+
+    public var title: String {
+        switch self {
+        case .none: "主题原色"
+        case .sunnyRainbow: "晴虹"
+        case .frostSlate: "霜岩"
+        case .softCloud: "轻云"
+        case .mineralCinnabar: "丹青"
+        case .celadonGlaze: "青瓷"
+        case .mistyRain: "烟雨"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .none: "跟随基础配色层级"
+        case .sunnyRainbow: "经典均衡 · 正统七彩"
+        case .frostSlate: "沉稳灰蓝 · 理性商务"
+        case .softCloud: "柔和粉彩 · 轻盈奶油"
+        case .mineralCinnabar: "东方岩彩 · 矿物重彩"
+        case .celadonGlaze: "温润淡釉 · 雅致留白"
+        case .mistyRain: "清冷雾蓝 · 莫兰迪调"
+        }
+    }
+
+    /// Suggested default canvas hex when applying this rainbow scheme onto a neutral white/light theme.
+    public var recommendedCanvasHex: UInt32 {
+        switch self {
+        case .none, .sunnyRainbow: 0xFFFFFF
+        case .frostSlate: 0xF5F7FA
+        case .softCloud: 0xFDFBF8
+        case .mineralCinnabar: 0xF9F6EE
+        case .celadonGlaze: 0xF4F8F6
+        case .mistyRain: 0xF6F6F9
+        }
+    }
+
+    /// Central root topic fill & text hex when a rainbow palette overrides a standard theme.
+    public var centralRootHex: (bg: UInt32, text: UInt32) {
+        switch self {
+        case .none, .sunnyRainbow: (0x262930, 0xFFFFFF)
+        case .frostSlate: (0x2D3A4B, 0xFFFFFF)
+        case .softCloud: (0x4A4458, 0xFFFFFF)
+        case .mineralCinnabar: (0x3D2E28, 0xFDF9F1)
+        case .celadonGlaze: (0x2B423D, 0xF5FAF8)
+        case .mistyRain: (0x383C4A, 0xF8F8FC)
+        }
+    }
+
+    /// Seven semantic branch tokens assigned cyclically to top-level branch `index % 7`.
+    public var branches: [RainbowBranchToken] {
+        switch self {
+        case .none:
+            return []
+        case .sunnyRainbow:
+            return [
+                RainbowBranchToken(solidBg: 0xF54A45, line: 0xE64B45, lightBg: 0xFFE6E3, lightBorder: 0xFEBAB2, lightText: 0x681B19),
+                RainbowBranchToken(solidBg: 0xFA7215, line: 0xE36817, lightBg: 0xFFE7DC, lightBorder: 0xFABEA1, lightText: 0x612600),
+                RainbowBranchToken(solidBg: 0xEBAC0A, line: 0xC38E00, lightBg: 0xFBEBCF, lightBorder: 0xE7C994, lightText: 0x4D3600),
+                RainbowBranchToken(solidBg: 0x1FBA63, line: 0x23AA5C, lightBg: 0xD8F6DF, lightBorder: 0xA7DDB4, lightText: 0x004721),
+                RainbowBranchToken(solidBg: 0x0BB4D4, line: 0x11A3C0, lightBg: 0xD6F3FB, lightBorder: 0xA1D8E7, lightText: 0x004250),
+                RainbowBranchToken(solidBg: 0x3A84F8, line: 0x3E81EB, lightBg: 0xE3EEFF, lightBorder: 0xB1CFFF, lightText: 0x123873),
+                RainbowBranchToken(solidBg: 0x915CF5, line: 0x8E60EB, lightBg: 0xEEE9FF, lightBorder: 0xD1C4FD, lightText: 0x402B6D),
+            ]
+        case .frostSlate:
+            return [
+                RainbowBranchToken(solidBg: 0x4C6B8A, line: 0x456380, lightBg: 0xE5ECF3, lightBorder: 0xBCCCE0, lightText: 0x1E2F42),
+                RainbowBranchToken(solidBg: 0x3B8296, line: 0x357688, lightBg: 0xE1F0F4, lightBorder: 0xB0D5DF, lightText: 0x153944),
+                RainbowBranchToken(solidBg: 0x4D8B7C, line: 0x447D6F, lightBg: 0xE2F1ED, lightBorder: 0xB3D8CE, lightText: 0x183D34),
+                RainbowBranchToken(solidBg: 0x6C7A89, line: 0x606D7B, lightBg: 0xEAECEF, lightBorder: 0xC6CCD4, lightText: 0x272E36),
+                RainbowBranchToken(solidBg: 0x5B6E99, line: 0x51638A, lightBg: 0xE7EBF5, lightBorder: 0xBFC9E3, lightText: 0x202B47),
+                RainbowBranchToken(solidBg: 0x7A6A94, line: 0x6E5F86, lightBg: 0xEEEAF4, lightBorder: 0xCEC4DE, lightText: 0x312642),
+                RainbowBranchToken(solidBg: 0x966B68, line: 0x875F5C, lightBg: 0xF4E9E8, lightBorder: 0xDEC2BF, lightText: 0x452624),
+            ]
+        case .softCloud:
+            return [
+                RainbowBranchToken(solidBg: 0xF28482, line: 0xE37270, lightBg: 0xFDECEC, lightBorder: 0xF9C6C5, lightText: 0x6B2726),
+                RainbowBranchToken(solidBg: 0xF5A26F, line: 0xE3905D, lightBg: 0xFEF0E6, lightBorder: 0xFAD1B6, lightText: 0x663414),
+                RainbowBranchToken(solidBg: 0xE8BD5B, line: 0xD1A645, lightBg: 0xFCF5E3, lightBorder: 0xF2DEA8, lightText: 0x59420B),
+                RainbowBranchToken(solidBg: 0x6BC497, line: 0x57B083, lightBg: 0xE7F7EF, lightBorder: 0xB8E6CE, lightText: 0x164D32),
+                RainbowBranchToken(solidBg: 0x64B8D9, line: 0x50A4C5, lightBg: 0xE6F4FA, lightBorder: 0xB4DDF0, lightText: 0x134459),
+                RainbowBranchToken(solidBg: 0x7C9CF5, line: 0x6988E0, lightBg: 0xEAF0FE, lightBorder: 0xC0D0FB, lightText: 0x1E336E),
+                RainbowBranchToken(solidBg: 0xB088F5, line: 0x9B73E0, lightBg: 0xF2ECFE, lightBorder: 0xD8C4FB, lightText: 0x3D236B),
+            ]
+        case .mineralCinnabar:
+            return [
+                RainbowBranchToken(solidBg: 0xC84B31, line: 0xB84229, lightBg: 0xF8E6E1, lightBorder: 0xE6B8AC, lightText: 0x571B0E),
+                RainbowBranchToken(solidBg: 0xD47A2C, line: 0xC26D24, lightBg: 0xF9ECE0, lightBorder: 0xE8C6A5, lightText: 0x592E08),
+                RainbowBranchToken(solidBg: 0xC2972D, line: 0xAF8724, lightBg: 0xF7F0DC, lightBorder: 0xE2CFA0, lightText: 0x4F3B06),
+                RainbowBranchToken(solidBg: 0x437C5E, line: 0x3A6E53, lightBg: 0xE3EFE8, lightBorder: 0xB0D1BF, lightText: 0x133825),
+                RainbowBranchToken(solidBg: 0x367588, line: 0x2E6778, lightBg: 0xE1EEF2, lightBorder: 0xACCBD5, lightText: 0x0F3540),
+                RainbowBranchToken(solidBg: 0x3F598A, line: 0x364E7A, lightBg: 0xE3E8F2, lightBorder: 0xB3C1DC, lightText: 0x152545),
+                RainbowBranchToken(solidBg: 0x7E4E7C, line: 0x6F436D, lightBg: 0xF0E6F0, lightBorder: 0xD3B6D2, lightText: 0x3D1C3B),
+            ]
+        case .celadonGlaze:
+            return [
+                RainbowBranchToken(solidBg: 0x4E8D7C, line: 0x437D6D, lightBg: 0xE4F1ED, lightBorder: 0xB6D8CF, lightText: 0x183D33),
+                RainbowBranchToken(solidBg: 0x5C969E, line: 0x4F858D, lightBg: 0xE5F1F3, lightBorder: 0xB7D8DD, lightText: 0x1A3D42),
+                RainbowBranchToken(solidBg: 0x709775, line: 0x628767, lightBg: 0xE8F1E9, lightBorder: 0xC0D8C3, lightText: 0x223D26),
+                RainbowBranchToken(solidBg: 0x8C9A6E, line: 0x7C895F, lightBg: 0xEEF1E7, lightBorder: 0xCED6BC, lightText: 0x343D20),
+                RainbowBranchToken(solidBg: 0xB08D57, line: 0x9E7D4B, lightBg: 0xF4EEE3, lightBorder: 0xDFCCA8, lightText: 0x4A3616),
+                RainbowBranchToken(solidBg: 0x627D98, line: 0x556E87, lightBg: 0xE6ECF2, lightBorder: 0xBCCBDA, lightText: 0x1F3245),
+                RainbowBranchToken(solidBg: 0x8A7696, line: 0x7A6785, lightBg: 0xEEEAF1, lightBorder: 0xCEC3D6, lightText: 0x36283F),
+            ]
+        case .mistyRain:
+            return [
+                RainbowBranchToken(solidBg: 0x6E7F99, line: 0x607089, lightBg: 0xE9ECF2, lightBorder: 0xC4CDDC, lightText: 0x253042),
+                RainbowBranchToken(solidBg: 0x7A8B82, line: 0x6B7B73, lightBg: 0xEAEFED, lightBorder: 0xC5D1CB, lightText: 0x28362F),
+                RainbowBranchToken(solidBg: 0x9C857B, line: 0x8B756C, lightBg: 0xF1ECEA, lightBorder: 0xD8C9C3, lightText: 0x3F2F28),
+                RainbowBranchToken(solidBg: 0x8B7B9B, line: 0x7B6C8A, lightBg: 0xEEEBF2, lightBorder: 0xCFC5D9, lightText: 0x352942),
+                RainbowBranchToken(solidBg: 0x698B96, line: 0x5B7B86, lightBg: 0xE7EFF2, lightBorder: 0xBDD1D8, lightText: 0x1F3740),
+                RainbowBranchToken(solidBg: 0xA88488, line: 0x967377, lightBg: 0xF3EBEC, lightBorder: 0xDEC7CA, lightText: 0x45292C),
+                RainbowBranchToken(solidBg: 0x8E8D7A, line: 0x7E7D6B, lightBg: 0xEFEFE9, lightBorder: 0xD2D1C3, lightText: 0x383728),
+            ]
+        }
+    }
+
+    public func token(for branchIndex: Int?) -> RainbowBranchToken? {
+        let list = branches
+        guard let branchIndex, !list.isEmpty else { return nil }
+        let idx = ((branchIndex % list.count) + list.count) % list.count
+        return list[idx]
+    }
+
+    public static func compatible(rawValue: String) -> MapRainbowScheme {
+        if let exact = MapRainbowScheme(rawValue: rawValue) { return exact }
+        switch rawValue {
+        case "classic_ref": return .sunnyRainbow
+        case "shuangyan": return .frostSlate
+        case "qingyun": return .softCloud
+        case "danqing": return .mineralCinnabar
+        case "qingci": return .celadonGlaze
+        case "yanyu": return .mistyRain
+        default: return .none
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self.compatible(rawValue: raw)
+    }
+}
+
+/// WCAG 2.1 luminance, colour mixing, and automatic contrast resolver for the 5-layer mind-map theme cascade.
+public enum ColorContrastEngine {
+    public static let darkTintMixRatio: Double = 0.24
+    public static let lightTintMixRatio: Double = 0.14
+    public static let darkFallbackText: UInt32 = 0x1D2026
+    public static let lightFallbackText: UInt32 = 0xF3F5F9
+    public static let darkFallbackNote: UInt32 = 0x4A5260
+    public static let lightFallbackNote: UInt32 = 0xC6CEDB
+
+    public static func components(_ hex: UInt32) -> (r: Double, g: Double, b: Double) {
+        (
+            Double((hex >> 16) & 0xFF) / 255.0,
+            Double((hex >> 8) & 0xFF) / 255.0,
+            Double(hex & 0xFF) / 255.0
+        )
+    }
+
+    /// True WCAG 2.1 linearized sRGB relative luminance in `[0, 1]`.
+    public static func relativeLuminance(_ hex: UInt32) -> Double {
+        func linear(_ c: Double) -> Double {
+            c <= 0.03928 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let (r, g, b) = components(hex)
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    public static func isDark(_ hex: UInt32) -> Bool {
+        relativeLuminance(hex) < 0.22
+    }
+
+    /// WCAG 2.1 contrast ratio in `[1, 21]`.
+    public static func contrastRatio(_ a: UInt32, _ b: UInt32) -> Double {
+        let la = relativeLuminance(a)
+        let lb = relativeLuminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// Linearly mixes `accent` into `base` by `ratio` in `[0, 1]`.
+    public static func mix(_ base: UInt32, with accent: UInt32, ratio: Double) -> UInt32 {
+        let t = min(max(ratio, 0), 1)
+        let (br, bg, bb) = components(base)
+        let (ar, ag, ab) = components(accent)
+        let r = UInt32(round((br * (1 - t) + ar * t) * 255)) & 0xFF
+        let g = UInt32(round((bg * (1 - t) + ag * t) * 255)) & 0xFF
+        let b = UInt32(round((bb * (1 - t) + ab * t) * 255)) & 0xFF
+        return (r << 16) | (g << 8) | b
+    }
+
+    /// Blends a branch colour onto any light or dark canvas background (`computeRainbowTintedBgColor`).
+    public static func computeRainbowTintedBg(branchHex: UInt32, canvasHex: UInt32) -> UInt32 {
+        let ratio = isDark(canvasHex) ? darkTintMixRatio : lightTintMixRatio
+        return mix(canvasHex, with: branchHex, ratio: ratio)
+    }
+
+    /// Guarantees `preferred` meets `minContrast` against `background`, falling back to soft dark/light ink and pure WCAG extremes if needed.
+    public static func ensureContrast(
+        on background: UInt32,
+        preferred: UInt32,
+        minContrast: Double = 4.5,
+        darkFallback: UInt32 = darkFallbackText,
+        lightFallback: UInt32 = lightFallbackText
+    ) -> UInt32 {
+        if contrastRatio(background, preferred) >= minContrast {
+            return preferred
+        }
+        let darkRatio = contrastRatio(background, darkFallback)
+        let lightRatio = contrastRatio(background, lightFallback)
+        let bestSoft = lightRatio >= darkRatio ? lightFallback : darkFallback
+        if max(lightRatio, darkRatio) >= minContrast {
+            return bestSoft
+        }
+        let pureWhiteRatio = contrastRatio(background, 0xFFFFFF)
+        let pureBlackRatio = contrastRatio(background, 0x000000)
+        return pureWhiteRatio >= pureBlackRatio ? 0xFFFFFF : 0x000000
+    }
+
+    /// Resolves depth-aware node fill, border, text, and note colours for a rainbow scheme on any light or dark canvas.
+    public struct ResolvedTopicColors: Sendable, Hashable {
+        public var fillHex: UInt32
+        public var borderHex: UInt32
+        public var textHex: UInt32
+        public var noteTextHex: UInt32
+        public var lineHex: UInt32
+    }
+
+    public static func resolveRainbowTopicColors(
+        scheme: MapRainbowScheme,
+        branchIndex: Int?,
+        mode: MapBranchColorMode,
+        depth: Int,
+        isUnderline: Bool,
+        canvasHex: UInt32
+    ) -> ResolvedTopicColors? {
+        guard scheme != .none else { return nil }
+        let canvasIsDark = isDark(canvasHex)
+
+        if depth == 0 {
+            let root = scheme.centralRootHex
+            let bg = canvasIsDark ? ensureContrast(on: canvasHex, preferred: root.bg, minContrast: 2.2, darkFallback: 0x2B303B, lightFallback: 0xE6EAF2) : root.bg
+            let fg = ensureContrast(on: bg, preferred: root.text, minContrast: 4.5)
+            let noteFg = ensureContrast(on: bg, preferred: fg, minContrast: 2.4, darkFallback: darkFallbackNote, lightFallback: lightFallbackNote)
+            return ResolvedTopicColors(fillHex: bg, borderHex: bg, textHex: fg, noteTextHex: noteFg, lineHex: bg)
+        }
+
+        guard let token = scheme.token(for: branchIndex) else { return nil }
+
+        if mode == .line || isUnderline {
+            let fg = ensureContrast(on: canvasHex, preferred: canvasIsDark ? lightFallbackText : darkFallbackText, minContrast: 4.5)
+            let noteFg = ensureContrast(on: canvasHex, preferred: canvasIsDark ? lightFallbackNote : darkFallbackNote, minContrast: 2.2, darkFallback: darkFallbackNote, lightFallback: lightFallbackNote)
+            return ResolvedTopicColors(
+                fillHex: canvasHex,
+                borderHex: token.line,
+                textHex: fg,
+                noteTextHex: noteFg,
+                lineHex: token.line
+            )
+        }
+
+        if depth == 1 {
+            let bg = token.solidBg
+            let fg = ensureContrast(on: bg, preferred: 0xFFFFFF, minContrast: 4.5)
+            let noteFg = ensureContrast(on: bg, preferred: fg, minContrast: 3.0, darkFallback: darkFallbackNote, lightFallback: 0xF3F5F9)
+            return ResolvedTopicColors(fillHex: bg, borderHex: bg, textHex: fg, noteTextHex: noteFg, lineHex: token.line)
+        }
+
+        if depth == 2 {
+            let bg = canvasIsDark ? computeRainbowTintedBg(branchHex: token.solidBg, canvasHex: canvasHex) : token.lightBg
+            let border = canvasIsDark ? mix(canvasHex, with: token.line, ratio: 0.52) : token.lightBorder
+            let fg = ensureContrast(on: bg, preferred: token.lightText, minContrast: 4.5)
+            let noteFg = ensureContrast(on: bg, preferred: darkFallbackNote, minContrast: 2.4, darkFallback: darkFallbackNote, lightFallback: lightFallbackNote)
+            return ResolvedTopicColors(fillHex: bg, borderHex: border, textHex: fg, noteTextHex: noteFg, lineHex: token.line)
+        }
+
+        let deepBg = computeRainbowTintedBg(branchHex: token.solidBg, canvasHex: canvasHex)
+        let deepBorder = mix(canvasHex, with: token.line, ratio: canvasIsDark ? 0.40 : 0.32)
+        let deepFg = ensureContrast(on: deepBg, preferred: canvasIsDark ? lightFallbackText : token.lightText, minContrast: 4.5)
+        let deepNote = ensureContrast(on: deepBg, preferred: canvasIsDark ? lightFallbackNote : darkFallbackNote, minContrast: 2.4, darkFallback: darkFallbackNote, lightFallback: lightFallbackNote)
+        return ResolvedTopicColors(fillHex: deepBg, borderHex: deepBorder, textHex: deepFg, noteTextHex: deepNote, lineHex: token.line)
+    }
+}
+
+/// Snapshot of all 5 style cascade layers for a document; determines whether switching styles requires relayout or pure `repaintTheme()`.
+public struct MindMapStyleCascadeConfig: Sendable, Hashable {
+    /// Layer 1: Base theme (`MapTheme`).
+    public var theme: MapTheme
+    /// Layer 2: Structural geometry & connector preset.
+    public var structure: MapStructure
+    public var nodeShape: MapNodeShape
+    public var edgeStyle: MapEdgeStyle
+    public var lineFinish: MapLineFinishStyle
+    public var layoutMode: MapLayoutMode
+    /// Layer 3: Optional 7-colour rainbow branch scheme + `tinted` / `line` mode.
+    public var rainbowScheme: MapRainbowScheme
+    public var branchColorMode: MapBranchColorMode
+    /// Layer 4: Document custom overrides.
+    public var customBackgroundHex: String?
+    public var showNotes: Bool
+    public var uniformWidth: Bool
+    public var compact: Bool
+
+    public init(
+        theme: MapTheme = .mistSlate,
+        structure: MapStructure = .balanced,
+        nodeShape: MapNodeShape = .roundedRect,
+        edgeStyle: MapEdgeStyle = .elbow,
+        lineFinish: MapLineFinishStyle = .none,
+        layoutMode: MapLayoutMode = .tidy,
+        rainbowScheme: MapRainbowScheme = .none,
+        branchColorMode: MapBranchColorMode = .tinted,
+        customBackgroundHex: String? = nil,
+        showNotes: Bool = true,
+        uniformWidth: Bool = false,
+        compact: Bool = false
+    ) {
+        self.theme = theme
+        self.structure = structure
+        self.nodeShape = nodeShape
+        self.edgeStyle = edgeStyle
+        self.lineFinish = lineFinish
+        self.layoutMode = layoutMode
+        self.rainbowScheme = rainbowScheme
+        self.branchColorMode = branchColorMode
+        self.customBackgroundHex = HexColorValidator.normalize(customBackgroundHex)
+        self.showNotes = showNotes
+        self.uniformWidth = uniformWidth
+        self.compact = compact
+    }
+
+    /// Whether nodes use unboxed underline geometry (which changes node padding & measured height).
+    public var usesUnderlineTopicMetrics: Bool {
+        guard nodeShape != .capsule else { return false }
+        if rainbowScheme != .none {
+            return branchColorMode == .line
+        }
+        return theme == .pureLine || theme == .clearFrame || theme == .plainPage
+    }
+
+    public var usesSubtopicCardMetrics: Bool {
+        if rainbowScheme != .none {
+            return branchColorMode == .tinted
+        }
+        switch theme {
+        case .breezeGreen, .pulseCoral, .voyageBlue, .secretForest, .volcano, .dreamLake:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Returns `false` when only colours, edge curves, line finishes, or canvas background changed,
+    /// allowing instant zero-relayout `repaintTheme()` without recomputing node measurements or tree coordinates!
+    public func needsLayoutRebuild(comparedTo previous: MindMapStyleCascadeConfig) -> Bool {
+        structure != previous.structure
+            || nodeShape != previous.nodeShape
+            || layoutMode != previous.layoutMode
+            || showNotes != previous.showNotes
+            || uniformWidth != previous.uniformWidth
+            || compact != previous.compact
+            || usesUnderlineTopicMetrics != previous.usesUnderlineTopicMetrics
+            || usesSubtopicCardMetrics != previous.usesSubtopicCardMetrics
     }
 }
 

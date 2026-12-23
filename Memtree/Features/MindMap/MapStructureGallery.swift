@@ -119,6 +119,28 @@ struct StructurePresetCard: View {
                 )
                 p.addPath(c)
             }
+        case .flower:
+            for t in targets {
+                var c = Path()
+                c.move(to: origin)
+                let dy = t.y - origin.y
+                let dx = t.x - origin.x
+                c.addCurve(
+                    to: t,
+                    control1: CGPoint(x: origin.x + dx * 0.20, y: origin.y + dy * 0.82),
+                    control2: CGPoint(x: origin.x + dx * 0.68, y: t.y)
+                )
+                p.addPath(c)
+            }
+        case .oblique:
+            let k1 = origin.x + (busX - origin.x) * 0.4
+            let k2 = busX + ((targets.first?.x ?? busX) - busX) * 0.55
+            for t in targets {
+                p.move(to: origin)
+                p.addLine(to: CGPoint(x: k1, y: origin.y))
+                p.addLine(to: CGPoint(x: k2, y: t.y))
+                p.addLine(to: t)
+            }
         }
         stroke(ctx, p)
     }
@@ -169,6 +191,28 @@ struct StructurePresetCard: View {
                 )
                 p.addPath(c)
             }
+        case .flower:
+            for t in targets {
+                var c = Path()
+                c.move(to: origin)
+                let dx = t.x - origin.x
+                let dy = t.y - origin.y
+                c.addCurve(
+                    to: t,
+                    control1: CGPoint(x: origin.x + dx * 0.82, y: origin.y + dy * 0.20),
+                    control2: CGPoint(x: t.x, y: origin.y + dy * 0.68)
+                )
+                p.addPath(c)
+            }
+        case .oblique:
+            let k1 = origin.y + (busY - origin.y) * 0.4
+            let k2 = busY + ((targets.first?.y ?? busY) - busY) * 0.55
+            for t in targets {
+                p.move(to: origin)
+                p.addLine(to: CGPoint(x: origin.x, y: k1))
+                p.addLine(to: CGPoint(x: t.x, y: k2))
+                p.addLine(to: t)
+            }
         }
         stroke(ctx, p)
     }
@@ -185,8 +229,12 @@ struct StructurePresetCard: View {
             let r = min(5.0, abs(e.x - s.x) * 0.65, abs(e.y - s.y) * 0.65)
             p.addArc(tangent1End: corner, tangent2End: e, radius: max(0.5, r))
             p.addLine(to: e)
-        case .curve:
+        case .curve, .flower:
             p.addQuadCurve(to: e, control: corner)
+        case .oblique:
+            let mid = CGPoint(x: s.x + (e.x - s.x) * 0.45, y: e.y)
+            p.addLine(to: mid)
+            p.addLine(to: e)
         }
         stroke(ctx, p)
     }

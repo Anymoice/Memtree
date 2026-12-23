@@ -511,12 +511,65 @@ struct CountBadge: View {
 final class MediaImageCache {
     static let shared = MediaImageCache()
     private var cache: [String: PlatformImage] = [:]
+    private var thumbnails: [String: PlatformImage] = [:]
+    private var inflightThumbnails: Set<String> = []
+    private var missingFilenames: Set<String> = []
 
     #if os(macOS)
     typealias PlatformImage = NSImage
     #else
     typealias PlatformImage = UIImage
     #endif
+
+    /// O(1) memory-only lookup safe for 120Hz `Canvas` rendering without blocking main thread on disk I/O.
+    func cachedThumbnail(named filename: String) -> PlatformImage? {
+        thumbnails[filename] ?? cache[filename]
+    }
+
+    /// Asynchronously decodes a downsampled thumbnail off the main thread ONLY when a node enters the viewport (`loadImagesNearViewPort`).
+    func warmThumbnailNearViewport(named filename: String, isInteracting: Bool = false, onDecoded: @escaping @MainActor () -> Void) {
+        guard !isInteracting,
+              !filename.isEmpty,
+              !filename.contains("/"),
+              !filename.contains(".."),
+              thumbnails[filename] == nil,
+              cache[filename] == nil,
+              !missingFilenames.contains(filename),
+              !inflightThumbnails.contains(filename) else {
+            return
+        }
+        guard let dir = try? AppPaths.mediaDirectory() else { return }
+        let url = dir.appendingPathComponent(filename)
+        inflightThumbnails.insert(filename)
+
+        Task { @MainActor [weak self] in
+            let decodedData: Data? = await Task.detached(priority: .utility) {
+                try? Data(contentsOf: url, options: .mappedIfSafe)
+            }.value
+            guard let self else { return }
+            self.inflightThumbnails.remove(filename)
+            guard let decodedData else {
+                self.missingFilenames.insert(filename)
+                return
+            }
+            #if os(macOS)
+            guard let img = NSImage(data: decodedData) else {
+                self.missingFilenames.insert(filename)
+                return
+            }
+            #else
+            guard let img = UIImage(data: decodedData) else {
+                self.missingFilenames.insert(filename)
+                return
+            }
+            #endif
+            if self.thumbnails.count > 320 {
+                self.thumbnails.removeAll(keepingCapacity: true)
+            }
+            self.thumbnails[filename] = img
+            onDecoded()
+        }
+    }
 
     func platformImage(named filename: String) -> PlatformImage? {
         guard !filename.isEmpty, !filename.contains("/"), !filename.contains("..") else { return nil }
@@ -553,6 +606,8 @@ final class MediaImageCache {
         let url = dir.appendingPathComponent(filename)
         try data.write(to: url, options: .atomic)
         cache.removeValue(forKey: filename)
+        thumbnails.removeValue(forKey: filename)
+        missingFilenames.remove(filename)
         return filename
     }
 }
