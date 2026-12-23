@@ -325,7 +325,7 @@ final class WebDAVSyncController {
             let remoteManifest = remoteSnapshot?.mediaManifest ?? []
             let (toUpload, toDownload) = SyncRepository.diffMediaManifests(local: localManifest, remote: remoteManifest)
             if !toUpload.isEmpty || !toDownload.isEmpty {
-                let mediaFolderURL = endpoints.folderURL.appendingPathComponent("media", isDirectory: true)
+                let mediaFolderURL = endpoints.directoryURL.appendingPathComponent("media", isDirectory: true)
                 if !toUpload.isEmpty {
                     status = .syncing("正在增量上传 \(toUpload.count) 个媒体文件…")
                     var mkMedia = URLRequest(url: mediaFolderURL)
