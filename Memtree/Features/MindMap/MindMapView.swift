@@ -669,7 +669,7 @@ struct MindMapCanvas: View {
     var onSpatialTap: ((CGPoint) -> Void)? = nil
     var onSelectNode: (RowID?) -> Void = { _ in }
     var onToggleCollapse: (RowID) -> Void = { _ in }
-    var onImageDecoded: (() -> Void)? = nil
+    var onImageDecoded: (@MainActor () -> Void)? = nil
 
     /// Compact margin used for PNG/PDF exports and the review context drawer.
     static let compactMargin = CGPoint(x: 64, y: 64)
@@ -2534,34 +2534,36 @@ struct MindMapView: View {
             }
         )
 
-        var visualHasher = Hasher()
-        visualHasher.combine(sceneGraph.layoutGeneration)
-        visualHasher.combine(sceneGraph.paintGeneration)
-        visualHasher.combine(asyncImageRevision)
-        visualHasher.combine(selected)
-        visualHasher.combine(isRootSelected)
-        visualHasher.combine(highlightedSet)
-        visualHasher.combine(editing)
-        visualHasher.combine(isEditingRootTitle)
-        visualHasher.combine(noteEditing)
-        visualHasher.combine(selectedRelationID)
-        visualHasher.combine(liveRelationOverride)
-        visualHasher.combine(arrowSourceID)
-        visualHasher.combine(arrowHoverStagePoint.map { Int($0.x.rounded()) })
-        visualHasher.combine(arrowHoverStagePoint.map { Int($0.y.rounded()) })
-        visualHasher.combine(hoveredArrowTargetID)
-        visualHasher.combine(dropTargetNodeID)
-        visualHasher.combine(store.heatmap)
-        visualHasher.combine(store.mastery.count)
-        visualHasher.combine(app.preferences.showCanvasGrid)
-        visualHasher.combine(store.isSearchingMap)
-        visualHasher.combine(searchQueryTrimmed)
-        visualHasher.combine(store.currentSearchMatchID)
-        visualHasher.combine(store.isRecallMode)
-        visualHasher.combine(store.revealedRecallNodes)
-        visualHasher.combine(store.mapRelations)
-        visualHasher.combine(store.mapGroups)
-        let visualStamp = visualHasher.finalize()
+        let visualStamp: Int = {
+            var visualHasher = Hasher()
+            visualHasher.combine(sceneGraph.layoutGeneration)
+            visualHasher.combine(sceneGraph.paintGeneration)
+            visualHasher.combine(asyncImageRevision)
+            visualHasher.combine(selected)
+            visualHasher.combine(isRootSelected)
+            visualHasher.combine(highlightedSet)
+            visualHasher.combine(editing)
+            visualHasher.combine(isEditingRootTitle)
+            visualHasher.combine(noteEditing)
+            visualHasher.combine(selectedRelationID)
+            visualHasher.combine(liveRelationOverride)
+            visualHasher.combine(arrowSourceID)
+            visualHasher.combine(arrowHoverStagePoint.map { Int($0.x.rounded()) })
+            visualHasher.combine(arrowHoverStagePoint.map { Int($0.y.rounded()) })
+            visualHasher.combine(hoveredArrowTargetID)
+            visualHasher.combine(dropTargetNodeID)
+            visualHasher.combine(store.heatmap)
+            visualHasher.combine(store.mastery.count)
+            visualHasher.combine(app.preferences.showCanvasGrid)
+            visualHasher.combine(store.isSearchingMap)
+            visualHasher.combine(searchQueryTrimmed)
+            visualHasher.combine(store.currentSearchMatchID)
+            visualHasher.combine(store.isRecallMode)
+            visualHasher.combine(store.revealedRecallNodes)
+            visualHasher.combine(store.mapRelations)
+            visualHasher.combine(store.mapGroups)
+            return visualHasher.finalize()
+        }()
 
         GeometryReader { geo in
             let vpSize = CGSize(width: max(1, geo.size.width), height: max(1, geo.size.height))
