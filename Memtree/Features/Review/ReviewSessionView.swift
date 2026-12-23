@@ -1145,9 +1145,9 @@ private struct GradeOptionButton: View {
     private var accent: Color {
         if let customAccent { return customAccent }
         switch grade {
-        case .hard: Color(red: 1.0, green: 0.30, blue: 0.28)
-        case .normal: Color(red: 0.06, green: 0.54, blue: 1.0)
-        case .easy: Color(red: 0.16, green: 0.78, blue: 0.38)
+        case .hard: return Color(red: 1.0, green: 0.30, blue: 0.28)
+        case .normal: return Color(red: 0.06, green: 0.54, blue: 1.0)
+        case .easy: return Color(red: 0.16, green: 0.78, blue: 0.38)
         }
     }
 

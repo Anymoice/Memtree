@@ -865,9 +865,9 @@ struct MindMapTextFormatFloatingBar: View {
         let node = primaryNode
         let heading = node?.heading ?? 0
         let style = node?.textStyle ?? []
-        let activeColor = node?.textColor ?? .none
-        let activeHighlight = node?.highlightColor ?? .none
-        let hasStyle = activeColor != .none || activeHighlight != .none || node?.customWidth != nil
+        let activeColor: NodeColor? = node?.textColor
+        let activeHighlight: NodeColor? = node?.highlight
+        let hasStyle = activeColor != nil || activeHighlight != nil || node?.customWidth != nil
 
         MindMapAnchoredFloatingCallout(
             triggerScreenRect: triggerScreenRect,
@@ -921,13 +921,13 @@ struct MindMapTextFormatFloatingBar: View {
                 } label: {
                     HStack(spacing: 3) {
                         Circle()
-                            .fill(activeColor == .none ? Color.white.opacity(0.82) : activeColor.color)
+                            .fill(activeColor?.color ?? Color.white.opacity(0.82))
                             .frame(width: 11, height: 11)
                             .overlay(
                                 Circle()
                                     .strokeBorder(
-                                        activeHighlight == .none ? Color.white.opacity(0.28) : activeHighlight.color,
-                                        lineWidth: activeHighlight == .none ? 0.8 : 2.0
+                                        activeHighlight?.color ?? Color.white.opacity(0.28),
+                                        lineWidth: activeHighlight == nil ? 0.8 : 2.0
                                     )
                             )
                         Image(systemName: "chevron.down")

@@ -477,15 +477,8 @@ struct StandaloneCardCreatorSheet: View {
 
                     // Flag picker menu
                     Menu {
-                        ForEach(CardFlag.allCases, id: \.self) { flag in
-                            Button {
-                                selectedFlag = flag
-                            } label: {
-                                Label(
-                                    selectedFlag == flag ? "✓ \(flag.title)" : flag.title,
-                                    systemImage: flag == .none ? "flag.slash" : "flag.fill"
-                                )
-                            }
+                        FlagPickerMenuContent(selected: selectedFlag) { flag in
+                            selectedFlag = flag
                         }
                     } label: {
                         Image(systemName: selectedFlag == .none ? "flag" : "flag.fill")
