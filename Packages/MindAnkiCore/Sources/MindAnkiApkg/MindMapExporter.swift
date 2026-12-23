@@ -166,7 +166,6 @@ public struct MindMapExporter: Sendable {
         case .orgChart: return "org.xmind.ui.org-chart.down"
         case .treeChart: return "org.xmind.ui.tree.right"
         case .timeline: return "org.xmind.ui.timeline.horizontal"
-        default: return "org.xmind.ui.map.unbalanced"
         }
     }
 

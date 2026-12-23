@@ -932,11 +932,11 @@ final class DocumentStore {
     }
 
     func exportFreeMindText() throws -> String {
-        try MindMapExporter(database: database).exportFreeMindText(documentID: documentID, rootNodeID: hoisted)
+        try MindMapExporter(database: repo.database).exportFreeMindText(documentID: documentID, rootNodeID: hoisted)
     }
 
     func exportXMindData() throws -> Data {
-        try MindMapExporter(database: database).exportXMindData(documentID: documentID, rootNodeID: hoisted)
+        try MindMapExporter(database: repo.database).exportXMindData(documentID: documentID, rootNodeID: hoisted)
     }
 
     func reportError(_ error: Error) {
