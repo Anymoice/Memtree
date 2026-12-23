@@ -748,7 +748,7 @@ struct MindMapBottomBar: View {
 
     private var singleNodeDock: some View {
         let node = selected.flatMap { store.tree[$0] }
-        let hasCard = (node?.qaCardMode ?? .none) != .none
+        let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
         let hasNote = node?.hasNote == true
         let hasMarker = !(node?.markerList.isEmpty ?? true)
         let heading = node?.heading ?? 0
@@ -920,7 +920,7 @@ struct MindMapBottomBar: View {
                     Menu {
                         NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
                     } label: {
-                        let numbered = (node?.numbering ?? .none) != .none
+                        let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
                         iconCircle(symbol: "list.number", isActive: numbered, disabled: false)
                     }
                     .menuIndicator(.hidden)

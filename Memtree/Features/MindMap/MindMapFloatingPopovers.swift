@@ -417,7 +417,7 @@ struct MindMapTopicFloatingToolbar: View {
                                 store.toggleBranchCard(id)
                             } label: {
                                 Label(
-                                    (node?.qaCardMode ?? .none) == .none ? "设为导图闪卡" : "取消导图闪卡",
+                                    (node?.qaCardMode ?? QACardMode.none) == QACardMode.none ? "设为导图闪卡" : "取消导图闪卡",
                                     systemImage: "rectangle.stack.badge.plus"
                                 )
                             }
