@@ -902,16 +902,16 @@ struct MindMapTextFormatFloatingBar: View {
                 divider
 
                 fmtButton("B", bold: true, active: style.contains(.bold)) {
-                    store.toggleTextStyle(.bold, ids: nodeIDs)
+                    store.toggleStyle(.bold, ids: nodeIDs)
                 }
                 fmtButton("I", italic: true, active: style.contains(.italic)) {
-                    store.toggleTextStyle(.italic, ids: nodeIDs)
+                    store.toggleStyle(.italic, ids: nodeIDs)
                 }
                 fmtButton("U", underline: true, active: style.contains(.underline)) {
-                    store.toggleTextStyle(.underline, ids: nodeIDs)
+                    store.toggleStyle(.underline, ids: nodeIDs)
                 }
                 fmtButton("S", strike: true, active: style.contains(.strikethrough)) {
-                    store.toggleTextStyle(.strikethrough, ids: nodeIDs)
+                    store.toggleStyle(.strikethrough, ids: nodeIDs)
                 }
 
                 divider
