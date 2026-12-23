@@ -133,6 +133,8 @@ public struct OutlineRepository: Sendable {
         newDeckTitle: String? = nil,
         folderID: RowID? = nil,
         payload: StandaloneCardPayload,
+        isStarred: Bool? = nil,
+        flag: CardFlag? = nil,
         now: Date = .now
     ) throws -> (deck: Document, node: OutlineNode) {
         try writer.write { db in
@@ -186,6 +188,14 @@ public struct OutlineRepository: Sendable {
             )
             try node.insert(db)
             try CardSync.afterEdit(db, node: node, now: now)
+            if let nodeID = node.id {
+                if let isStarred {
+                    try db.execute(sql: "UPDATE flashcards SET is_starred = ? WHERE node_id = ?", arguments: [isStarred, nodeID])
+                }
+                if let flag {
+                    try db.execute(sql: "UPDATE flashcards SET flag = ? WHERE node_id = ?", arguments: [flag.rawValue, nodeID])
+                }
+            }
             try db.execute(
                 sql: "UPDATE documents SET updated_at = ? WHERE id = ?",
                 arguments: [now.timeIntervalSince1970, targetDeckID]
@@ -199,6 +209,8 @@ public struct OutlineRepository: Sendable {
     public func updateStandaloneCard(
         nodeID: RowID,
         payload: StandaloneCardPayload,
+        isStarred: Bool? = nil,
+        flag: CardFlag? = nil,
         now: Date = .now
     ) throws -> OutlineNode {
         try writer.write { db in
@@ -213,6 +225,12 @@ public struct OutlineRepository: Sendable {
             node.updatedAt = now
             try node.update(db)
             try CardSync.afterEdit(db, node: node, now: now)
+            if let isStarred {
+                try db.execute(sql: "UPDATE flashcards SET is_starred = ? WHERE node_id = ?", arguments: [isStarred, nodeID])
+            }
+            if let flag {
+                try db.execute(sql: "UPDATE flashcards SET flag = ? WHERE node_id = ?", arguments: [flag.rawValue, nodeID])
+            }
             return node
         }
     }

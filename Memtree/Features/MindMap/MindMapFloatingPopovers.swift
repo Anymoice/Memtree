@@ -769,7 +769,7 @@ struct MindMapConnectionFloatingToolbar: View {
                     HStack(spacing: 3.5) {
                         Image(systemName: "character.cursor.ibeam")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("编辑文字")
+                        Text("编辑")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(Color.white)
@@ -825,7 +825,7 @@ struct MindMapConnectionFloatingToolbar: View {
                     HStack(spacing: 3) {
                         Image(systemName: "trash")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("删除连接线")
+                        Text("删除")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(Color(hex: 0xFF7B78))
@@ -843,3 +843,148 @@ struct MindMapConnectionFloatingToolbar: View {
             .frame(width: 0.8, height: 14)
     }
 }
+
+// MARK: - 4. Contextual Floating Text-Format Toolbar (`T / B / I / U / S / 颜色弹窗`)
+
+struct MindMapTextFormatFloatingBar: View {
+    let store: DocumentStore
+    let nodeIDs: [RowID]
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    let safeBottom: CGFloat
+    var preferredPlacement: MindMapPopoverPlacement = .bottom
+    let isDarkCanvas: Bool
+
+    @State private var showStylePopover = false
+
+    private var primaryNode: OutlineNode? {
+        nodeIDs.first.flatMap { store.tree[$0] }
+    }
+
+    var body: some View {
+        let node = primaryNode
+        let heading = node?.heading ?? 0
+        let style = node?.textStyle ?? []
+        let activeColor = node?.textColor ?? .none
+        let activeHighlight = node?.highlightColor ?? .none
+        let hasStyle = activeColor != .none || activeHighlight != .none || node?.customWidth != nil
+
+        MindMapAnchoredFloatingCallout(
+            triggerScreenRect: triggerScreenRect,
+            viewportSize: viewportSize,
+            safeBottom: safeBottom,
+            preferredPlacement: preferredPlacement,
+            isDarkCanvas: isDarkCanvas
+        ) {
+            HStack(spacing: 3) {
+                Menu {
+                    Button { store.setHeading(0, ids: nodeIDs) } label: {
+                        Label(heading == 0 ? "✓ 正文" : "正文", systemImage: "textformat")
+                    }
+                    ForEach(1...4, id: \.self) { level in
+                        Button { store.setHeading(level, ids: nodeIDs) } label: {
+                            Label(heading == level ? "✓ 标题 \(level)" : "标题 \(level)", systemImage: "textformat.size")
+                        }
+                    }
+                } label: {
+                    Text(heading == 0 ? "T" : "H\(heading)")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(heading > 0 ? Color(hex: 0x38BDF8) : Color.white)
+                        .frame(minWidth: 26, minHeight: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(heading > 0 ? Color.white.opacity(0.14) : Color.clear)
+                        )
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+
+                divider
+
+                fmtButton("B", bold: true, active: style.contains(.bold)) {
+                    store.toggleTextStyle(.bold, ids: nodeIDs)
+                }
+                fmtButton("I", italic: true, active: style.contains(.italic)) {
+                    store.toggleTextStyle(.italic, ids: nodeIDs)
+                }
+                fmtButton("U", underline: true, active: style.contains(.underline)) {
+                    store.toggleTextStyle(.underline, ids: nodeIDs)
+                }
+                fmtButton("S", strike: true, active: style.contains(.strikethrough)) {
+                    store.toggleTextStyle(.strikethrough, ids: nodeIDs)
+                }
+
+                divider
+
+                Button {
+                    showStylePopover.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(activeColor == .none ? Color.white.opacity(0.82) : activeColor.color)
+                            .frame(width: 11, height: 11)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        activeHighlight == .none ? Color.white.opacity(0.28) : activeHighlight.color,
+                                        lineWidth: activeHighlight == .none ? 0.8 : 2.0
+                                    )
+                            )
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill((showStylePopover || hasStyle) ? Color.white.opacity(0.16) : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showStylePopover, arrowEdge: .bottom) {
+                    InlineNodeStyleDrawer(
+                        store: store,
+                        nodeIDs: nodeIDs,
+                        isDarkCanvas: isDarkCanvas
+                    )
+                    .padding(12)
+                    .frame(width: 300)
+                    .presentationCompactAdaptation(.popover)
+                }
+            }
+        }
+    }
+
+    private func fmtButton(
+        _ label: String,
+        bold: Bool = false,
+        italic: Bool = false,
+        underline: Bool = false,
+        strike: Bool = false,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 12.5, weight: bold ? .heavy : .semibold, design: .serif))
+                .italic(italic)
+                .underline(underline)
+                .strikethrough(strike)
+                .foregroundStyle(active ? Color(hex: 0x38BDF8) : Color.white)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(active ? Color.white.opacity(0.16) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 0.8, height: 14)
+    }
+}
+

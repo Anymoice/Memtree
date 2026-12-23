@@ -111,7 +111,7 @@ struct MapNodeStyle: Hashable {
         return base + NodeHeading.sizeBoost(heading)
     }
 
-    static let noteFontSize: CGFloat = 11.5
+    static let noteFontSize: CGFloat = 10.5
 
     var isBold: Bool { depth == 0 || thickPrimaryUnderline || (fullCapsule && depth == 1) || textStyle.contains(.bold) }
     var isSemibold: Bool { depth == 1 || heading > 0 }
@@ -128,7 +128,7 @@ struct MapNodeStyle: Hashable {
     }
 
     static var notePlatformFont: PlatformFont {
-        PlatformFont.systemFont(ofSize: noteFontSize, weight: .regular)
+        PlatformFont.systemFont(ofSize: noteFontSize, weight: .light)
     }
 
     var padding: CGSize {
@@ -739,9 +739,16 @@ struct MindMapCanvas: View {
         recordDepths(parent: root, depth: 0)
 
         var summaryAnchors = Set<RowID>()
-        for g in groups where g.kind == .summary {
-            for nid in g.nodeIDs {
-                summaryAnchors.insert(nid)
+        var boundaryAnchors = Set<RowID>()
+        for g in groups {
+            if g.kind == .summary {
+                for nid in g.nodeIDs {
+                    summaryAnchors.insert(nid)
+                }
+            } else if g.kind == .boundary {
+                for nid in g.nodeIDs {
+                    boundaryAnchors.insert(nid)
+                }
             }
         }
 
@@ -773,7 +780,8 @@ struct MindMapCanvas: View {
                 uniformSiblingWidth: uniformWidth,
                 compact: compact,
                 layoutMode: layoutMode,
-                summaryAnchoredNodeIDs: summaryAnchors
+                summaryAnchoredNodeIDs: summaryAnchors,
+                boundaryAnchoredNodeIDs: boundaryAnchors
             )
         ) { id in
             let depth = depthByID[id] ?? 1
@@ -938,7 +946,7 @@ struct MindMapCanvas: View {
     static func groupBadgeCenter(_ group: MindMapGroup, box: CGRect, isLeft: Bool) -> CGPoint {
         let isSummary = group.kind == .summary
         let posX: CGFloat = isSummary ? (isLeft ? (box.minX - 54) : (box.maxX + 54)) : (box.minX + 48)
-        let posY: CGFloat = isSummary ? box.midY : (box.minY - 2)
+        let posY: CGFloat = isSummary ? box.midY : (box.minY + 11)
         return CGPoint(x: posX, y: posY)
     }
 
@@ -1797,29 +1805,36 @@ struct MindMapCanvas: View {
                     height: noteHeight
                 )
                 let useLightOverlay = isRoot || (rainbowResolved != nil && branchColorMode == .tinted && frame.depth == 1)
+                let themeAccent = rainbowResolved?.line ?? palette.branchColor(frame.branchIndex)
+                let noteFill: Color = useLightOverlay
+                    ? Color.white.opacity(0.14)
+                    : themeAccent.opacity(palette.isDark ? 0.16 : 0.085)
+                let barColor: Color = useLightOverlay
+                    ? Color.white.opacity(0.68)
+                    : themeAccent.opacity(palette.isDark ? 0.72 : 0.58)
                 nodeCtx.fill(
-                    Path(roundedRect: noteBox, cornerRadius: 6),
-                    with: .color(useLightOverlay ? Color.white.opacity(0.16) : Color.orange.opacity(palette.isDark ? 0.15 : 0.085))
+                    Path(roundedRect: noteBox, cornerRadius: 5.5),
+                    with: .color(noteFill)
                 )
-                let barRect = CGRect(x: noteBox.minX + 5, y: noteBox.minY + 4, width: 2.5, height: max(8, noteBox.height - 8))
+                let barRect = CGRect(x: noteBox.minX + 5, y: noteBox.minY + 4, width: 2.0, height: max(8, noteBox.height - 8))
                 nodeCtx.fill(
-                    Path(roundedRect: barRect, cornerRadius: 1.25),
-                    with: .color(useLightOverlay ? Color.white.opacity(0.78) : Color.orange.opacity(0.85))
+                    Path(roundedRect: barRect, cornerRadius: 1.0),
+                    with: .color(barColor)
                 )
                 let noteTextColor = isRoot
-                    ? palette.rootText.opacity(0.88)
-                    : (rainbowResolved?.noteText ?? palette.secondaryText)
+                    ? palette.rootText.opacity(0.78)
+                    : (rainbowResolved?.noteText.opacity(0.84) ?? palette.secondaryText.opacity(0.86))
                 let resolvedNote = nodeCtx.resolve(
                     Text(note)
-                        .font(.system(size: MapNodeStyle.noteFontSize))
+                        .font(.system(size: 10.5, weight: .light))
                         .foregroundStyle(noteTextColor)
                 )
                 nodeCtx.draw(
                     resolvedNote,
                     in: CGRect(
-                        x: noteBox.minX + 12,
+                        x: noteBox.minX + 11,
                         y: noteBox.minY + 4,
-                        width: max(20, noteBox.width - 17),
+                        width: max(20, noteBox.width - 16),
                         height: max(12, noteBox.height - 8)
                     )
                 )
@@ -1846,7 +1861,7 @@ struct MindMapCanvas: View {
             let txt = ctx.resolve(
                 Text("\(p)")
                     .font(.system(size: size * 0.68, weight: .heavy, design: .rounded))
-                    .foregroundStyle(p == 3 ? Color.black.opacity(0.86) : Color.white)
+                    .foregroundStyle(Color.white)
             )
             ctx.draw(txt, at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
         } else if let frac = marker.progressFraction {
@@ -1867,10 +1882,16 @@ struct MindMapCanvas: View {
                     ctx.fill(pie, with: .color(marker.color))
                 }
             }
-        } else if marker == .progPause || marker == .progCancel {
+        } else if marker == .progPause || marker == .progCancel || marker == .progReview || marker == .progBlocked {
             let circle = Path(ellipseIn: box.insetBy(dx: 0.5, dy: 0.5))
             ctx.fill(circle, with: .color(marker.color))
-            var sym = ctx.resolve(Image(systemName: marker == .progPause ? "pause.fill" : "xmark"))
+            let iconName: String = switch marker {
+            case .progPause: "pause.fill"
+            case .progReview: "eye.fill"
+            case .progBlocked: "exclamationmark"
+            default: "xmark"
+            }
+            var sym = ctx.resolve(Image(systemName: iconName))
             sym.shading = .color(.white)
             ctx.draw(sym, in: box.insetBy(dx: 3.8, dy: 3.8))
         } else {
@@ -2173,6 +2194,7 @@ private struct ScreenSpaceRelationOverlay: View {
                     .shadow(color: .black.opacity(isSelected ? 0.16 : 0.08), radius: isSelected ? 4 : 2, y: 1)
                 }
                 .buttonStyle(.plain)
+                .scaleEffect(max(0.18, camera.scale))
                 .position(midScreen)
             }
 
@@ -3199,6 +3221,7 @@ struct MindMapView: View {
                     .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
                 }
                 .buttonStyle(.plain)
+                .scaleEffect(max(0.18, s))
                 .position(screenPt)
             }
         }
@@ -3320,13 +3343,32 @@ struct MindMapView: View {
         safeBottom: CGFloat,
         isDarkCanvas: Bool
     ) -> some View {
-        let canShowPopover = (!isAnyInlineEditorActive || editingGroupID != nil)
-            && !camera.isPopoverSuppressedByGesture
+        let basePopoverReady = !camera.isPopoverSuppressedByGesture
             && !isBoxSelecting
             && !isDirectMarqueeDragging
             && arrowSourceID == nil
             && draggedNodeID == nil
             && !store.isRecallMode
+
+        // 0. Active Inline Text Editing Floating Format Bar (`T / B / I / U / S / 颜色`)
+        if basePopoverReady,
+           let editID = editing,
+           let editFrame = layout.frames[editID] {
+            let screenRect = camera.stageToScreen(editFrame.rect)
+            if screenRect.intersects(CGRect(origin: .zero, size: viewportSize).insetBy(dx: -40, dy: -40)) {
+                MindMapTextFormatFloatingBar(
+                    store: store,
+                    nodeIDs: [editID],
+                    triggerScreenRect: screenRect,
+                    viewportSize: viewportSize,
+                    safeBottom: safeBottom,
+                    preferredPlacement: .top,
+                    isDarkCanvas: isDarkCanvas
+                )
+            }
+        }
+
+        let canShowPopover = (!isAnyInlineEditorActive || editingGroupID != nil) && basePopoverReady
 
         if canShowPopover {
             // 1. Summary Brace / Boundary Inline Floating Toolbar & In-Place Editor
@@ -3479,6 +3521,16 @@ struct MindMapView: View {
                             onDeleteBranch: { id in
                                 deleteNodeBranch(id)
                             }
+                        )
+
+                        MindMapTextFormatFloatingBar(
+                            store: store,
+                            nodeIDs: [selID],
+                            triggerScreenRect: screenRect,
+                            viewportSize: viewportSize,
+                            safeBottom: safeBottom,
+                            preferredPlacement: .bottom,
+                            isDarkCanvas: isDarkCanvas
                         )
                     }
                 }

@@ -17,6 +17,9 @@ public struct SettingsRepository: Sendable {
         case sampleInstalled = "library.sampleInstalled"
         case homeTodoItems = "home.todoItems"
         case homeCountdownGoal = "home.countdownGoal"
+        case userProfile = "user.profile"
+        case userCheckIn = "user.checkin"
+        case syncedPreferences = "app.syncedPreferences"
     }
 
     public func value<T: Decodable & Sendable>(_ type: T.Type, for key: Key) throws -> T? {
@@ -66,6 +69,22 @@ public struct SettingsRepository: Sendable {
                 try db.execute(sql: "DELETE FROM app_settings WHERE key = ?", arguments: [Key.homeCountdownGoal.rawValue])
             }
         }
+    }
+
+    public func userProfile() -> UserProfile {
+        (try? value(UserProfile.self, for: .userProfile)) ?? UserProfile()
+    }
+
+    public func setUserProfile(_ profile: UserProfile) throws {
+        try set(profile, for: .userProfile)
+    }
+
+    public func checkInState() -> CheckInState {
+        (try? value(CheckInState.self, for: .userCheckIn)) ?? CheckInState()
+    }
+
+    public func setCheckInState(_ state: CheckInState) throws {
+        try set(state, for: .userCheckIn)
     }
 }
 

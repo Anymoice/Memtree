@@ -2,115 +2,33 @@ import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Unified「同步」settings subpage consolidating:
-/// 1. 局域网直连同步 (Bonjour + TCP real-time peer sync, zero account)
-/// 2. WebDAV 通用同步 (坚果云 / Nextcloud / 群晖 NAS / 自定义 WebDAV)
-/// 3. iCloud 同步 (免开发者账号 iCloud Drive 文件夹同步 + CloudKit 私有库)
-/// 4. 百度网盘同步 (OAuth 2.0 应用目录双向合并)
+/// Unified「同步」settings subpage keeping ONLY:
+/// 1. WebDAV 同步（坚果云）
+/// 2. iCloud 同步（iCloud Drive 文件夹 / CloudKit）
 struct SyncCenterSubpage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @State private var isSyncingAll = false
 
     var body: some View {
-        @Bindable var lan = app.lanSync
         let webdav = app.webdav
         let folderSync = app.folderSync
         let cloud = app.cloud
-        let baidu = app.baiduPan
 
         Form {
-            // MARK: 1. Real-Time LAN Direct Sync
-            Section {
-                Toggle(isOn: $lan.isEnabled) {
-                    SettingsRowLabel(title: "局域网直连同步", systemImage: "wifi")
-                }
-
-                if lan.isEnabled {
-                    Toggle(isOn: $lan.autoRealtimePush) {
-                        SettingsRowLabel(title: "内容变更后自动实时同步", systemImage: "bolt.horizontal")
-                    }
-
-                    HStack(spacing: 10) {
-                        SettingsRowLabel(title: "配对口令（选填）", systemImage: "key")
-                        Spacer()
-                        TextField("留空则同网免口令", text: $lan.pairingPasscode)
-                            .multilineTextAlignment(.trailing)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                    }
-
-                    HStack(spacing: 10) {
-                        SettingsRowLabel(title: "本机名称", systemImage: "laptopcomputer.and.iphone")
-                        Spacer()
-                        Text(lan.localDeviceName)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if lan.peers.isEmpty {
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text("正在搜索同一 Wi‑Fi 下打开局域网同步的设备…")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        ForEach(lan.peers) { peer in
-                            Button {
-                                Task { await lan.sync(with: peer) }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    SettingsRowLabel(title: peer.name, systemImage: "iphone.radiowaves.left.and.right")
-                                    Spacer()
-                                    if lan.status.isBusy {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Text("立即同步")
-                                            .font(.footnote.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(lan.status.isBusy)
-                        }
-                    }
-
-                    if lan.status != .unconfigured {
-                        HStack {
-                            Text("最近状态")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(lan.status.label)
-                                .font(.caption)
-                                .foregroundStyle(lan.status.isError ? .red : .secondary)
-                        }
-                    }
-                }
-            } header: {
-                Text("局域网毫秒级实时同步")
-            } footer: {
-                Text("Mac、iPhone 与 iPad 连接同一 Wi‑Fi 并同时开启此开关即可自动发现并毫秒级双向合并，无需任何账号或服务器。")
-            }
-
-            // MARK: 2. Cloud & Cross-Network Channels
             Section {
                 NavigationLink {
                     WebDAVSyncSubpage()
                 } label: {
                     HStack {
-                        SettingsRowLabel(title: "WebDAV 同步", systemImage: "server.rack")
+                        SettingsRowLabel(title: "坚果云 WebDAV 同步", systemImage: "server.rack")
                         Spacer()
                         if webdav.status.isBusy {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text(webdav.isConfigured ? webdav.preset.title : "未配置")
+                            Text(webdav.isConfigured ? "已连接" : "未配置")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(webdav.isConfigured ? Color.green : Color.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -128,30 +46,12 @@ struct SyncCenterSubpage: View {
                             .lineLimit(1)
                     }
                 }
-
-                NavigationLink {
-                    BaiduPanSyncSubpage()
-                } label: {
-                    HStack {
-                        SettingsRowLabel(title: "百度网盘同步", systemImage: "externaldrive.badge.icloud")
-                        Spacer()
-                        if baidu.status.isBusy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(baidu.isConnected ? (baidu.accountName.isEmpty ? "已绑定" : baidu.accountName) : "未绑定")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                }
             } header: {
-                Text("跨网络云同步")
+                Text("云端同步方式")
             } footer: {
-                Text("所有同步通道共用同一套增量合并引擎（按每条记录最新修改时间合并，互不覆盖），可单独使用也可多通道并存互补。")
+                Text("支持同步导图、卡片、学习记录、待办、倒数日、每日字数统计、个人资料、签到与等级等全部应用数据。")
             }
 
-            // MARK: 3. One-Tap Sync All Active Channels
             if app.activeSyncSummaryLabel != "未开启" {
                 Section {
                     Button {
@@ -163,7 +63,7 @@ struct SyncCenterSubpage: View {
                         }
                     } label: {
                         HStack {
-                            SettingsRowLabel(title: "立即同步全部已启用通道", systemImage: "arrow.triangle.2.circlepath")
+                            SettingsRowLabel(title: "立即同步全部数据", systemImage: "arrow.triangle.2.circlepath")
                             Spacer()
                             if isSyncingAll {
                                 ProgressView().controlSize(.small)
@@ -174,7 +74,7 @@ struct SyncCenterSubpage: View {
                     .disabled(isSyncingAll)
                 }
             }
-            // MARK: 4. Media Storage & Orphan Cleanup
+
             MediaStorageCleanupSection()
         }
         .formStyle(.grouped)
@@ -193,7 +93,7 @@ struct SyncCenterSubpage: View {
     }
 }
 
-// MARK: - WebDAV Configuration Subpage
+// MARK: - Polished Jianguoyun WebDAV Login & Sync Subpage
 
 struct WebDAVSyncSubpage: View {
     @Environment(AppModel.self) private var app
@@ -201,29 +101,149 @@ struct WebDAVSyncSubpage: View {
     @State private var revealPassword = false
     @State private var confirmDisconnect = false
 
+    private var inputFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04)
+    }
+
+    private var inputBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.16)
+    }
+
     var body: some View {
         @Bindable var webdav = app.webdav
 
         Form {
+            // Header Banner Card
             Section {
-                HStack {
-                    SettingsRowLabel(title: "同步状态", systemImage: "bolt.horizontal.icloud")
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.monoInk(colorScheme).opacity(0.10))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: "externaldrive.badge.icloud")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Theme.monoInk(colorScheme))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("坚果云 WebDAV 全量极速同步")
+                            .font(.headline)
+                        Text(webdav.status.label)
+                            .font(.caption)
+                            .foregroundStyle(webdav.status.isError ? .red : .secondary)
+                            .lineLimit(2)
+                    }
                     Spacer()
                     if webdav.status.isBusy {
                         ProgressView().controlSize(.small)
                     }
-                    Text(webdav.status.label)
-                        .font(.footnote)
-                        .foregroundStyle(webdav.status.isError ? .red : .secondary)
-                        .multilineTextAlignment(.trailing)
                 }
+                .padding(.vertical, 4)
+            }
 
-                Picker(selection: $webdav.preset) {
-                    ForEach(WebDAVSyncController.ProviderPreset.allCases) { item in
-                        Text(item.title).tag(item)
+            // Polished Credentials Card with clear bordered fields & soft placeholders
+            Section {
+                VStack(alignment: .leading, spacing: 14) {
+                    labeledField(title: "坚果云账号（邮箱）", icon: "envelope") {
+                        TextField(
+                            "",
+                            text: $webdav.username,
+                            prompt: Text("请输入坚果云注册邮箱").foregroundStyle(Color.secondary.opacity(0.45))
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                        #if os(iOS)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
                     }
-                } label: {
-                    SettingsRowLabel(title: "服务商预设", systemImage: "cloud")
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label("第三方应用密码", systemImage: "key.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(revealPassword ? "隐藏" : "显示") {
+                                revealPassword.toggle()
+                            }
+                            .font(.caption)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+
+                        Group {
+                            if revealPassword {
+                                TextField(
+                                    "",
+                                    text: $webdav.password,
+                                    prompt: Text("请输入坚果云应用专用密码").foregroundStyle(Color.secondary.opacity(0.45))
+                                )
+                                .textFieldStyle(.plain)
+                                .font(.subheadline.monospaced())
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                #endif
+                                .autocorrectionDisabled()
+                            } else {
+                                SecureField(
+                                    "",
+                                    text: $webdav.password,
+                                    prompt: Text("请输入坚果云应用专用密码").foregroundStyle(Color.secondary.opacity(0.45))
+                                )
+                                .textFieldStyle(.plain)
+                                .font(.subheadline.monospaced())
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(inputFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(inputBorder, lineWidth: 1)
+                        )
+                    }
+
+                    labeledField(title: "服务器地址", icon: "link") {
+                        TextField(
+                            "",
+                            text: $webdav.serverURL,
+                            prompt: Text("https://dav.jianguoyun.com/dav/").foregroundStyle(Color.secondary.opacity(0.45))
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.subheadline.monospaced())
+                        #if os(iOS)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                    }
+
+                    labeledField(title: "同步目录名", icon: "folder") {
+                        TextField(
+                            "",
+                            text: $webdav.remoteFolder,
+                            prompt: Text("Memtree").foregroundStyle(Color.secondary.opacity(0.45))
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.subheadline.monospaced())
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                    }
+                }
+                .padding(.vertical, 6)
+            } header: {
+                Text("登录坚果云")
+            } footer: {
+                Text("获取方式：登录坚果云网页版 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用「Memtree」并复制生成的应用密码。密码加密存储于本机钥匙串。")
+            }
+
+            // Sync Strategy
+            Section("极速同步策略") {
+                Toggle(isOn: $webdav.autoSyncOnLaunch) {
+                    SettingsRowLabel(title: "启动与切回前台时自动同步", systemImage: "bolt.fill")
                 }
 
                 Picker(selection: $webdav.autoSyncInterval) {
@@ -231,89 +251,33 @@ struct WebDAVSyncSubpage: View {
                         Text(interval.title).tag(interval)
                     }
                 } label: {
-                    SettingsRowLabel(title: "前台自动同步频率", systemImage: "timer")
+                    SettingsRowLabel(title: "远端变更检测频率", systemImage: "timer")
                 }
-
-                Toggle(isOn: $webdav.autoSyncOnLaunch) {
-                    SettingsRowLabel(title: "启动应用时自动同步", systemImage: "arrow.clockwise")
-                }
-            } header: {
-                Text("连接概览")
             }
 
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    SettingsRowLabel(title: "服务器地址 (URL)", systemImage: "link")
-                    TextField("https://dav.jianguoyun.com/dav/", text: $webdav.serverURL)
-                        .font(.subheadline.monospaced())
-                        #if os(iOS)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    SettingsRowLabel(title: "账号 / 邮箱", systemImage: "person")
-                    TextField("输入网盘账号或邮箱", text: $webdav.username)
-                        .font(.subheadline)
-                        #if os(iOS)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        SettingsRowLabel(title: "应用密码", systemImage: "lock.rectangle")
-                        Spacer()
-                        Button(revealPassword ? "隐藏" : "显示") {
-                            revealPassword.toggle()
-                        }
-                        .font(.caption)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                    }
-                    if revealPassword {
-                        TextField("填入第三方应用专用密码", text: $webdav.password)
-                            .font(.subheadline.monospaced())
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                    } else {
-                        SecureField("填入第三方应用专用密码", text: $webdav.password)
-                            .font(.subheadline.monospaced())
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    SettingsRowLabel(title: "远端同步目录名", systemImage: "folder")
-                    TextField("Memtree", text: $webdav.remoteFolder)
-                        .font(.subheadline.monospaced())
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                }
-            } header: {
-                Text("服务器与凭证")
-            } footer: {
-                Text("若使用坚果云：登录坚果云网页版 →「账户信息 → 安全选项 → 第三方应用管理」新建应用密码填入上方，服务器保持默认 `https://dav.jianguoyun.com/dav/` 即可。密码加密保存在本机钥匙串中。")
-            }
-
+            // Action Buttons
             Section {
                 Button {
                     Task { await webdav.syncNow() }
                 } label: {
                     HStack {
-                        SettingsRowLabel(title: "测试连接并立即同步", systemImage: "arrow.triangle.2.circlepath")
                         Spacer()
                         if webdav.status.isBusy {
                             ProgressView().controlSize(.small)
+                            Text("正在同步全部数据…")
+                                .font(.subheadline.weight(.semibold))
+                        } else {
+                            Label("保存配置并立即同步", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.subheadline.weight(.semibold))
                         }
+                        Spacer()
                     }
+                    .padding(.vertical, 4)
+                    .foregroundStyle(Theme.monoOnInk(colorScheme))
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(webdav.isConfigured ? Theme.monoInk(colorScheme) : Color.secondary.opacity(0.35))
+                    )
                 }
                 .buttonStyle(.plain)
                 .disabled(!webdav.isConfigured || webdav.status.isBusy)
@@ -322,7 +286,7 @@ struct WebDAVSyncSubpage: View {
                     Button(role: .destructive) {
                         confirmDisconnect = true
                     } label: {
-                        SettingsRowLabel(title: "清除 WebDAV 密码并停用", systemImage: "trash", tint: .red)
+                        SettingsRowLabel(title: "退出坚果云并停用同步", systemImage: "trash", tint: .red)
                     }
                     .buttonStyle(.plain)
                 }
@@ -330,11 +294,31 @@ struct WebDAVSyncSubpage: View {
         }
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
-        .navigationTitle("WebDAV 同步")
-        .confirmationDialog("停用 WebDAV 同步？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+        .navigationTitle("坚果云 WebDAV")
+        .confirmationDialog("退出坚果云同步？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("清除密码并停用（保留本地数据）", role: .destructive) {
                 webdav.disconnect()
             }
+        }
+    }
+
+    private func labeledField<Content: View>(
+        title: String,
+        icon: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            content()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(inputFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(inputBorder, lineWidth: 1)
+                )
         }
     }
 }

@@ -261,7 +261,7 @@ struct ExpandLevelMenu: View {
 
 // MARK: - Inline Expandable Color & Highlight Drawer (Item #6: Expands directly below floating bar)
 
-private struct InlineNodeStyleDrawer: View {
+struct InlineNodeStyleDrawer: View {
     let store: DocumentStore
     let nodeIDs: [RowID]
     let isDarkCanvas: Bool
@@ -423,9 +423,9 @@ private struct InlineNodeStyleDrawer: View {
 /// Visual 64-item Marker & Sticker Picker harmonized to the vivid 7-color palette (`image5.png`).
 struct NodeMarkersPopover: View {
     enum Tab: String, CaseIterable {
-        case status = "标旗·进度"
-        case symbols = "缤纷符号"
-        case stickers = "精选贴纸"
+        case status = "旗标"
+        case symbols = "符号"
+        case stickers = "贴纸"
     }
 
     let store: DocumentStore
@@ -449,7 +449,7 @@ struct NodeMarkersPopover: View {
 
     var body: some View {
         let active = Set(activeMarkers)
-        let sevenCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+        let nineCols = Array(repeating: GridItem(.flexible(), spacing: 5), count: 9)
         let sixCols = Array(repeating: GridItem(.flexible(), spacing: 7), count: 6)
         let fourCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
@@ -473,54 +473,61 @@ struct NodeMarkersPopover: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(height: 28)
 
-            switch tab {
-            case .status:
-                markerSection(title: "七彩圆标", items: NodeMarker.colorDots, columns: sevenCols, active: active)
-                markerSection(title: "优先级 (1–7)", items: NodeMarker.priorities, columns: sevenCols, active: active)
-                markerSection(title: "任务进度", items: NodeMarker.progresses, columns: sevenCols, active: active)
-                markerSection(title: "七彩旗帜", items: NodeMarker.flags, columns: sevenCols, active: active)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 11) {
+                    switch tab {
+                    case .status:
+                        markerSection(title: "九色圆标", items: NodeMarker.colorDots, columns: nineCols, active: active, badgeSize: 16.5)
+                        markerSection(title: "优先级 (1–9)", items: NodeMarker.priorities, columns: nineCols, active: active, badgeSize: 17)
+                        markerSection(title: "任务进度", items: NodeMarker.progresses, columns: nineCols, active: active, badgeSize: 16.5)
+                        markerSection(title: "九色旗帜", items: NodeMarker.flags, columns: nineCols, active: active, badgeSize: 16.5)
 
-            case .symbols:
-                markerSection(title: "学习与逻辑符号", items: NodeMarker.symbols, columns: sixCols, active: active, badgeSize: 19)
+                    case .symbols:
+                        markerSection(title: "学习与逻辑符号", items: NodeMarker.symbols, columns: sixCols, active: active, badgeSize: 19)
 
-            case .stickers:
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("趣味记忆贴纸")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: fourCols, spacing: 8) {
-                        ForEach(NodeMarker.stickers) { m in
-                            Button {
-                                store.toggleMarker(m, ids: nodeIDs)
-                            } label: {
-                                VStack(spacing: 3) {
-                                    NodeMarkerBadgeView(marker: m, size: 24)
-                                    Text(m.title.replacingOccurrences(of: "贴纸：", with: ""))
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                    case .stickers:
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("趣味记忆贴纸")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            LazyVGrid(columns: fourCols, spacing: 8) {
+                                ForEach(NodeMarker.stickers) { m in
+                                    Button {
+                                        store.toggleMarker(m, ids: nodeIDs)
+                                    } label: {
+                                        VStack(spacing: 3) {
+                                            NodeMarkerBadgeView(marker: m, size: 24)
+                                            Text(m.title.replacingOccurrences(of: "贴纸：", with: ""))
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(active.contains(m) ? m.color.opacity(0.18) : Color.primary.opacity(0.045))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .strokeBorder(active.contains(m) ? m.color : Color.clear, lineWidth: 1.5)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(m.title)
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(active.contains(m) ? m.color.opacity(0.18) : Color.primary.opacity(0.045))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(active.contains(m) ? m.color : Color.clear, lineWidth: 1.5)
-                                )
                             }
-                            .buttonStyle(.plain)
-                            .help(m.title)
                         }
                     }
                 }
+                .padding(.vertical, 2)
             }
+            .frame(maxHeight: .infinity)
         }
         .padding(14)
-        .frame(width: 298)
+        .frame(width: 344, height: 342)
     }
 
     private func markerSection(
@@ -751,255 +758,170 @@ struct MindMapBottomBar: View {
         let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
         let hasNote = node?.hasNote == true
         let hasMarker = !(node?.markerList.isEmpty ?? true)
-        let heading = node?.heading ?? 0
-        let textStyle = node?.textStyle ?? []
         let activeSwatchColor = node?.textColor?.color ?? node?.highlight?.color
 
-        return VStack(spacing: 6) {
-            // ROW 1: 子级 · 同级 · 备注 · 制卡 · 贴纸 · 样式 (ALL sharing identical 34pt capsule height & 0.95pt border!)
-            HStack(spacing: 5) {
-                uniformActionCapsule(
-                    title: "子级",
-                    symbol: "arrow.turn.down.right",
-                    isActive: false,
-                    disabled: selected == nil && !isRootSelected,
-                    help: "添加子主题 (Tab)"
-                ) {
-                    onAddChild()
-                }
+        return HStack(spacing: 5) {
+            uniformActionCapsule(
+                title: "备注",
+                symbol: hasNote || isEditingNoteInline ? "note.text" : "note.text.badge.plus",
+                isActive: isEditingNoteInline,
+                isSubtleHighlighted: hasNote && !isEditingNoteInline,
+                disabled: selected == nil,
+                help: "直接在导图节点内编辑备注 (⇧Return)"
+            ) {
+                if let selected { onToggleInlineNote(selected) }
+            }
 
-                if selected != nil {
-                    uniformActionCapsule(
-                        title: "同级",
-                        symbol: "return",
-                        isActive: false,
-                        disabled: selected == nil,
-                        help: "在下方插入同级主题 (Return)"
-                    ) {
-                        onAddSiblingAfter()
-                    }
-                }
+            uniformActionCapsule(
+                title: hasCard ? "已制卡" : "制卡",
+                symbol: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
+                isActive: hasCard,
+                disabled: selected == nil,
+                help: "将此节点及其下属分支制作成闪卡 (⌘K)"
+            ) {
+                if let selected { store.toggleBranchCard(selected) }
+            }
 
-                uniformActionCapsule(
-                    title: "备注",
-                    symbol: hasNote || isEditingNoteInline ? "note.text" : "note.text.badge.plus",
-                    isActive: isEditingNoteInline,
-                    isSubtleHighlighted: hasNote && !isEditingNoteInline,
-                    disabled: selected == nil,
-                    help: "直接在导图节点内编辑备注 (⇧Return)"
-                ) {
-                    if let selected { onToggleInlineNote(selected) }
+            Button {
+                showMarkerPopover.toggle()
+            } label: {
+                capsuleSurface(
+                    title: "贴纸",
+                    symbol: hasMarker ? "face.smiling.inverse" : "face.smiling",
+                    isActive: hasMarker,
+                    disabled: selected == nil
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(selected == nil)
+            .popover(isPresented: $showMarkerPopover) {
+                if let selected {
+                    NodeMarkersPopover(store: store, nodeID: selected)
                 }
+            }
+            .help("添加九色旗标、符号与趣味贴纸")
 
-                uniformActionCapsule(
-                    title: hasCard ? "已制卡" : "制卡",
-                    symbol: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
-                    isActive: hasCard,
-                    disabled: selected == nil,
-                    help: "将此节点及其下属分支制作成闪卡 (⌘K)"
-                ) {
-                    if let selected { store.toggleBranchCard(selected) }
-                }
-
+            HStack(spacing: 1) {
                 Button {
-                    showMarkerPopover.toggle()
+                    showStylePopover.toggle()
                 } label: {
-                    capsuleSurface(
-                        title: "贴纸",
-                        symbol: hasMarker ? "face.smiling.inverse" : "face.smiling",
-                        isActive: hasMarker,
-                        disabled: selected == nil
+                    ConcentricColorSwatchView(
+                        activeColor: activeSwatchColor,
+                        fallbackColor: selected == nil ? Color.secondary.opacity(0.4) : Color.primary
                     )
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(selected == nil)
-                .popover(isPresented: $showMarkerPopover) {
+                .popover(isPresented: $showStylePopover) {
                     if let selected {
-                        NodeMarkersPopover(store: store, nodeID: selected)
-                    }
-                }
-                .help("添加七彩符号、优先级、进度与趣味贴纸")
-
-                Button {
-                    store.isPresentingAppearanceInspector = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: Self.capsuleHeight, height: Self.capsuleHeight)
-                        .background(Circle().fill(wellBackground))
-                        .overlay(Circle().strokeBorder(uniformBorderColor, lineWidth: 0.95))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("打开导图「结构 / 配色」面板")
-            }
-
-            // ROW 2: [文字样式: T · B · I · U · 同心圆色标] + [插图 · 序号 · 连线 · 框选 · 概要 · 删除]
-            // Both groups share the EXACT SAME 34pt capsule height and 0.95pt border as Row 1!
-            HStack(spacing: 6) {
-                HStack(spacing: 1) {
-                    Menu {
-                        ForEach(Array(NodeHeading.range), id: \.self) { level in
-                            Button {
-                                store.setHeading(level, ids: selected.map { [$0] })
-                            } label: {
-                                if heading == level {
-                                    Label(NodeHeading.title(level), systemImage: "checkmark")
-                                } else {
-                                    Text(NodeHeading.title(level))
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(heading == 0 ? "T" : "H\(heading)")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(selected == nil ? Color.secondary.opacity(0.45) : (heading > 0 ? activeOnInk : Color.primary))
-                            .frame(width: 27, height: 26)
-                            .background {
-                                if heading > 0 && selected != nil {
-                                    Circle().fill(activeInk)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.plain)
-                    .disabled(selected == nil)
-                    .help("标题字号层级 (T / H1–H4)")
-
-                    inlineStyleToggle(symbol: "bold", active: textStyle.contains(.bold), help: "加粗 (⌘B)") {
-                        store.toggleStyle(.bold, ids: selected.map { [$0] })
-                    }
-                    inlineStyleToggle(symbol: "italic", active: textStyle.contains(.italic), help: "斜体 (⌘I)") {
-                        store.toggleStyle(.italic, ids: selected.map { [$0] })
-                    }
-                    inlineStyleToggle(symbol: "underline", active: textStyle.contains(.underline), help: "下划线 (⌘U)") {
-                        store.toggleStyle(.underline, ids: selected.map { [$0] })
-                    }
-                    inlineStyleToggle(symbol: "strikethrough", active: textStyle.contains(.strikethrough), help: "删除线 (⌘⇧X)") {
-                        store.toggleStyle(.strikethrough, ids: selected.map { [$0] })
-                    }
-
-                    // Concentric Double-Circle Color Button (`同心圆样式`) — expands inline drawer directly below Row 2
-                    Button {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            showStylePopover.toggle()
-                        }
-                    } label: {
-                        ConcentricColorSwatchView(
-                            activeColor: activeSwatchColor,
-                            fallbackColor: selected == nil ? Color.secondary.opacity(0.4) : Color.primary
+                        InlineNodeStyleDrawer(
+                            store: store,
+                            nodeIDs: [selected],
+                            isDarkCanvas: isDarkCanvas
                         )
-                        .background {
-                            if showStylePopover && selected != nil {
-                                Circle().fill(isDarkCanvas ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
-                            }
-                        }
-                        .contentShape(Circle())
+                        .padding(12)
+                        .frame(width: 288)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(selected == nil)
-                    .help("展开或收起文字颜色、高亮与节点宽度")
                 }
-                .padding(.horizontal, 5)
-                .frame(height: Self.capsuleHeight)
-                .background(Capsule().fill(wellBackground))
-                .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+                .help("文字颜色、背景高亮与节点宽度")
 
-                HStack(spacing: 1) {
-                    compactIconTool(
-                        symbol: "photo",
-                        isActive: false,
-                        disabled: selected == nil,
-                        help: "插入节点图片"
-                    ) {
-                        if let selected { onPickImage(selected) }
+                compactIconTool(
+                    symbol: "photo",
+                    isActive: false,
+                    disabled: selected == nil,
+                    help: "插入节点图片"
+                ) {
+                    if let selected { onPickImage(selected) }
+                }
+
+                Menu {
+                    NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
+                } label: {
+                    let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
+                    iconCircle(symbol: "list.number", isActive: numbered, disabled: false)
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help("同级或下属子主题编号")
+
+                compactIconTool(
+                    symbol: "point.topleft.down.curvedto.point.bottomright.up",
+                    isActive: isLinkingArrow,
+                    disabled: selected == nil && !isLinkingArrow,
+                    help: "添加跨分支箭头引用"
+                ) {
+                    if isLinkingArrow {
+                        onCancelModes()
+                    } else if let selected {
+                        onStartArrowLink(selected)
                     }
+                }
 
-                    Menu {
-                        NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
-                    } label: {
-                        let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
-                        iconCircle(symbol: "list.number", isActive: numbered, disabled: false)
-                    }
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.plain)
-                    .help("同级或下属子主题编号")
+                compactIconTool(
+                    symbol: "selection.pin.in.out",
+                    isActive: isBoxSelecting,
+                    disabled: false,
+                    help: "拖拽蓝色选框圈选多个节点（联动外框描述/概要描述/批量制卡）"
+                ) {
+                    onToggleBoxSelect()
+                }
 
-                    compactIconTool(
-                        symbol: "point.topleft.down.curvedto.point.bottomright.up",
-                        isActive: isLinkingArrow,
-                        disabled: selected == nil && !isLinkingArrow,
-                        help: "添加跨分支箭头引用"
-                    ) {
-                        if isLinkingArrow {
-                            onCancelModes()
-                        } else if let selected {
-                            onStartArrowLink(selected)
-                        }
-                    }
-
-                    compactIconTool(
-                        symbol: "selection.pin.in.out",
-                        isActive: isBoxSelecting,
-                        disabled: false,
-                        help: "拖拽蓝色选框圈选多个节点（联动外框描述/概要描述/批量制卡）"
-                    ) {
-                        onToggleBoxSelect()
-                    }
-
-                    Menu {
-                        if let selected {
-                            Button {
-                                onGroupCurrentBranch(selected)
-                            } label: {
-                                Label("为当前分支添加外框描述", systemImage: "rectangle.dashed")
-                            }
-                            Button {
-                                onCreateSummaryBrace(selected)
-                            } label: {
-                                Label("为当前分支添加概要描述", systemImage: "curlybraces")
-                            }
+                Menu {
+                    if let selected {
+                        Button {
+                            onGroupCurrentBranch(selected)
+                        } label: {
+                            Label("为当前分支添加外框描述", systemImage: "rectangle.dashed")
                         }
                         Button {
-                            onToggleBoxSelect()
+                            onCreateSummaryBrace(selected)
                         } label: {
-                            Label(
-                                isBoxSelecting ? "退出拖拽框选模式" : "拖拽框选多个节点添加外框/概要",
-                                systemImage: "selection.pin.in.out"
-                            )
+                            Label("为当前分支添加概要描述", systemImage: "curlybraces")
                         }
+                    }
+                    Button {
+                        onToggleBoxSelect()
                     } label: {
-                        iconCircle(symbol: "curlybraces", isActive: false, disabled: false)
+                        Label(
+                            isBoxSelecting ? "退出拖拽框选模式" : "拖拽框选多个节点添加外框/概要",
+                            systemImage: "selection.pin.in.out"
+                        )
                     }
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.plain)
-                    .help("添加外框描述或大括号概要描述")
-
-                    compactIconTool(
-                        symbol: "trash",
-                        isActive: false,
-                        disabled: selected == nil,
-                        help: "删除选中节点及其子节点 (Delete)"
-                    ) {
-                        if let selected { onDelete(selected) }
-                    }
+                } label: {
+                    iconCircle(symbol: "curlybraces", isActive: false, disabled: false)
                 }
-                .padding(.horizontal, 5)
-                .frame(height: Self.capsuleHeight)
-                .background(Capsule().fill(wellBackground))
-                .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
-            }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help("添加外框描述或大括号概要描述")
 
-            if showStylePopover, let selected {
-                InlineNodeStyleDrawer(
-                    store: store,
-                    nodeIDs: [selected],
-                    isDarkCanvas: isDarkCanvas
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                compactIconTool(
+                    symbol: "trash",
+                    isActive: false,
+                    disabled: selected == nil,
+                    help: "删除选中节点及其子节点 (Delete)"
+                ) {
+                    if let selected { onDelete(selected) }
+                }
             }
+            .padding(.horizontal, 5)
+            .frame(height: Self.capsuleHeight)
+            .background(Capsule().fill(wellBackground))
+            .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+
+            Button {
+                store.isPresentingAppearanceInspector.toggle()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(store.isPresentingAppearanceInspector ? activeOnInk : Color.primary)
+                    .frame(width: Self.capsuleHeight, height: Self.capsuleHeight)
+                    .background(Circle().fill(store.isPresentingAppearanceInspector ? activeInk : wellBackground))
+                    .overlay(Circle().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("展开或收起导图「结构 / 配色」面板")
         }
         .onChange(of: selected) { _, newValue in
             if newValue == nil && showStylePopover {

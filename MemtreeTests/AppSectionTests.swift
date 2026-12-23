@@ -9,7 +9,7 @@ struct AppSectionTests {
     @Test("Four tabs appear in the exact required order with 文件 leading and 统计 as third tab")
     func tabOrderAndSymbols() {
         #expect(AppSection.allCases == [.mindMap, .cards, .statistics, .settings])
-        #expect(AppSection.allCases.map(\.labelText) == ["文件", "卡片", "统计", "设置"])
+        #expect(AppSection.allCases.map(\.labelText) == ["文件", "卡片", "统计", "我的"])
         let symbols = AppSection.allCases.map(\.systemImage)
         #expect(Set(symbols).count == symbols.count)
     }

@@ -27,6 +27,16 @@ struct MemtreeApp: App {
         .commands { MemtreeCommands(model: model) }
 
         #if os(macOS)
+        Window("新建卡片", id: "new-standalone-card") {
+            StandaloneCardCreatorSheet(
+                initialDeckID: model.newStandaloneCardDeckID,
+                initialFolderID: model.newStandaloneCardFolderID
+            )
+            .environment(model)
+            .preferredColorScheme(model.preferences.appearance.colorScheme)
+        }
+        .defaultSize(width: 600, height: 660)
+
         Settings {
             SettingsView()
                 .environment(model)

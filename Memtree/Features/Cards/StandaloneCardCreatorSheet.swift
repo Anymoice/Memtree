@@ -7,6 +7,7 @@ import SwiftUI
 struct StandaloneCardCreatorSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     let initialDeckID: RowID?
     let initialFolderID: RowID?
@@ -27,7 +28,11 @@ struct StandaloneCardCreatorSheet: View {
     @State private var phonetic = ""
     @State private var exampleSentence = ""
     @State private var exampleTranslation = ""
-    @State private var tagsInput = ""
+    @State private var tags: [String] = []
+    @State private var isAddingTag = false
+    @State private var newTagDraft = ""
+    @State private var isStarred = false
+    @State private var selectedFlag: CardFlag = .none
     @State private var nextClozeNumber = 1
     @State private var savedCountInSession = 0
     @State private var occlusionPayload = ImageOcclusionPayload()
@@ -86,7 +91,7 @@ struct StandaloneCardCreatorSheet: View {
 
                 cardFieldsSection
 
-                tagsSection
+                cardBottomMetaSection
 
                 if editingNodeID == nil {
                     Section {
@@ -129,14 +134,14 @@ struct StandaloneCardCreatorSheet: View {
             .onAppear(perform: hydrateInitialState)
         }
         #if os(macOS)
-        .frame(minWidth: 540, idealWidth: 600, minHeight: 560, idealHeight: 660)
+        .frame(minWidth: 480, minHeight: 500)
         #endif
     }
 
     // MARK: - Sections
 
     private var cardKindPickerSection: some View {
-        Section {
+        Section("卡片题型") {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(StandaloneCardKind.allCases, id: \.self) { item in
@@ -152,12 +157,16 @@ struct StandaloneCardCreatorSheet: View {
                                 Text(item.title)
                                     .font(.subheadline.weight(.semibold))
                             }
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.primary)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8)
                             .background(
                                 Capsule()
-                                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.07))
+                                    .fill(
+                                        isSelected
+                                            ? Theme.monoInk(colorScheme)
+                                            : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.07)
+                                    )
                             )
                         }
                         .buttonStyle(.plain)
@@ -166,10 +175,6 @@ struct StandaloneCardCreatorSheet: View {
                 .padding(.vertical, 2)
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
-        } header: {
-            Text("预设卡片题型")
-        } footer: {
-            Text(kind.subtitle + " · 独立卡片仅存入卡片牌组，不生成思维导图。")
         }
     }
 
@@ -180,7 +185,7 @@ struct StandaloneCardCreatorSheet: View {
             }
 
             if isCreatingNewDeck || standaloneDecks.isEmpty {
-                TextField("输入新卡片牌组名称（如：英语高频词、专业课考点）", text: $newDeckTitle)
+                softTextField("输入新卡片牌组名称", text: $newDeckTitle)
             } else {
                 Picker("存入牌组", selection: $selectedDeckID) {
                     ForEach(standaloneDecks) { deck in
@@ -213,88 +218,71 @@ struct StandaloneCardCreatorSheet: View {
 
     private var imageOcclusionFields: some View {
         Group {
-            Section("卡片标题（选填）") {
-                TextField("例如：心脏主要血管解剖图", text: $prompt)
+            Section("标题（选填）") {
+                softTextField("请输入标题", text: $prompt)
             }
             Section("图片与遮挡框") {
                 ImageOcclusionEditorView(payload: $occlusionPayload)
-            }
-            Section("补充解析（选填）") {
-                TextField("翻面后显示的文字说明或助记…", text: $explanation, axis: .vertical)
-                    .lineLimit(2...6)
             }
         }
     }
 
     private var qaFields: some View {
         Group {
-            Section("正面 · 问题") {
-                TextField("输入提问内容…", text: $prompt, axis: .vertical)
+            Section("问题") {
+                softTextField("请输入问题", text: $prompt, axis: .vertical)
                     .lineLimit(3...8)
             }
-            Section("背面 · 答案") {
-                TextField("输入标准答案…", text: $answer, axis: .vertical)
+            Section("答案") {
+                softTextField("请输入答案", text: $answer, axis: .vertical)
                     .lineLimit(4...10)
-            }
-            Section("补充解析（选填）") {
-                TextField("解题思路、易错点或出处…", text: $explanation, axis: .vertical)
-                    .lineLimit(2...6)
             }
         }
     }
 
     private var clozeFields: some View {
-        Group {
-            Section {
-                TextField("例如：记忆遗忘曲线最早由心理学家 {{c1::艾宾浩斯}} 提出。", text: $prompt, axis: .vertical)
-                    .lineLimit(4...9)
+        Section {
+            softTextField("请输入填空内容（例如：{{c1::答案}}）", text: $prompt, axis: .vertical)
+                .lineLimit(4...9)
 
-                HStack(spacing: 10) {
-                    Button {
-                        appendClozeToken(index: max(1, nextClozeNumber))
-                        nextClozeNumber += 1
-                    } label: {
-                        Label("插入新挖空 c\(nextClozeNumber)", systemImage: "curlybraces")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button {
-                        let sameIdx = max(1, nextClozeNumber - 1)
-                        appendClozeToken(index: sameIdx)
-                    } label: {
-                        Label("同组挖空 c\(max(1, nextClozeNumber - 1))", systemImage: "plus.square.on.square")
-                            .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Spacer()
+            HStack(spacing: 10) {
+                Button {
+                    appendClozeToken(index: max(1, nextClozeNumber))
+                    nextClozeNumber += 1
+                } label: {
+                    Label("插入新挖空 c\(nextClozeNumber)", systemImage: "curlybraces")
+                        .font(.caption.weight(.semibold))
                 }
-            } header: {
-                Text("填空正文")
-            } footer: {
-                if ClozeParser.containsCloze(prompt) {
-                    Text("预览：\(ClozeRenderer.plainText(prompt))")
-                } else {
-                    Text("请至少包含一处 `{{c1::答案}}` 或 `{{c1::答案::提示}}` 格式的挖空。")
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    let sameIdx = max(1, nextClozeNumber - 1)
+                    appendClozeToken(index: sameIdx)
+                } label: {
+                    Label("同组挖空 c\(max(1, nextClozeNumber - 1))", systemImage: "plus.square.on.square")
+                        .font(.caption.weight(.medium))
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
             }
-
-            Section("背面补充解析（选填）") {
-                TextField("输入整句解析或拓展备注…", text: $explanation, axis: .vertical)
-                    .lineLimit(2...6)
+        } header: {
+            Text("填空正文")
+        } footer: {
+            if ClozeParser.containsCloze(prompt) {
+                Text("预览：\(ClozeRenderer.plainText(prompt))")
             }
         }
     }
 
     private var multipleChoiceFields: some View {
         Group {
-            Section("题干") {
-                TextField("输入选择题题干…", text: $prompt, axis: .vertical)
+            Section("问题") {
+                softTextField("请输入题干", text: $prompt, axis: .vertical)
                     .lineLimit(3...8)
-                Toggle("多选题（允许多个正确选项）", isOn: $allowsMultipleSelection)
+                Toggle("多选题", isOn: $allowsMultipleSelection)
                     .onChange(of: allowsMultipleSelection) { _, isMulti in
                         if !isMulti {
                             var foundFirst = false
@@ -314,7 +302,7 @@ struct StandaloneCardCreatorSheet: View {
                     }
             }
 
-            Section {
+            Section("选项（点击左侧标记正确答案）") {
                 ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                     HStack(spacing: 10) {
                         Button {
@@ -336,8 +324,8 @@ struct StandaloneCardCreatorSheet: View {
                         }
                         .buttonStyle(.plain)
 
-                        TextField(
-                            "选项 \(StandaloneCardPayload.optionLetter(index)) 内容",
+                        softTextField(
+                            "请输入选项 \(StandaloneCardPayload.optionLetter(index))",
                             text: Binding(
                                 get: { options[index].text },
                                 set: { options[index].text = $0 }
@@ -366,41 +354,23 @@ struct StandaloneCardCreatorSheet: View {
                         Label("添加选项 \(StandaloneCardPayload.optionLetter(options.count))", systemImage: "plus.circle")
                     }
                 }
-            } header: {
-                Text("选项列表（点选左侧字母标记正确答案）")
-            }
-
-            Section("答案解析（选填）") {
-                TextField("解释正确选项与干扰项原因…", text: $explanation, axis: .vertical)
-                    .lineLimit(2...6)
             }
         }
     }
 
     private var singleSidedFields: some View {
-        Group {
-            Section {
-                TextField("卡片标题 / 核心概念（选填）", text: $prompt)
-                TextField("输入知识点正文、摘录、公式或记忆口诀…", text: $answer, axis: .vertical)
-                    .lineLimit(5...12)
-            } header: {
-                Text("单面卡内容")
-            } footer: {
-                Text("单面卡在复习时无需翻转，直接完整展示全部内容供通读与记忆评分。")
-            }
-
-            Section("备注或出处（选填）") {
-                TextField("章节来源或延伸说明…", text: $explanation, axis: .vertical)
-                    .lineLimit(2...5)
-            }
+        Section("内容") {
+            softTextField("请输入标题（选填）", text: $prompt)
+            softTextField("请输入内容", text: $answer, axis: .vertical)
+                .lineLimit(5...12)
         }
     }
 
     private var vocabularyFields: some View {
         Group {
-            Section("词条与读音") {
+            Section("单词") {
                 HStack(spacing: 10) {
-                    TextField("单词或词组（如：ephemeral）", text: $prompt)
+                    softTextField("请输入单词或词组", text: $prompt)
                         .font(.headline)
                     Button {
                         let word = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -418,32 +388,155 @@ struct StandaloneCardCreatorSheet: View {
                     .help("试听发音")
                 }
 
-                TextField("音标（选填，如：/ɪˈfem.ər.əl/）", text: $phonetic)
+                softTextField("请输入音标（选填）", text: $phonetic)
             }
 
-            Section("词性与释义") {
-                TextField("例如：adj. 短暂的；朝生暮死的", text: $answer, axis: .vertical)
+            Section("释义") {
+                softTextField("请输入词性与释义", text: $answer, axis: .vertical)
                     .lineLimit(2...6)
             }
 
-            Section("例句与助记（选填）") {
-                TextField("原版例句…", text: $exampleSentence, axis: .vertical)
+            Section("例句（选填）") {
+                softTextField("请输入例句", text: $exampleSentence, axis: .vertical)
                     .lineLimit(2...4)
-                TextField("例句译文…", text: $exampleTranslation, axis: .vertical)
-                    .lineLimit(2...4)
-                TextField("词根词缀 / 联想助记 / 近反义词…", text: $explanation, axis: .vertical)
+                softTextField("请输入译文", text: $exampleTranslation, axis: .vertical)
                     .lineLimit(2...4)
             }
         }
     }
 
-    private var tagsSection: some View {
-        Section("标签（选填）") {
-            TextField("多个标签用空格分隔，如：考研 高频 易错", text: $tagsInput)
+    /// Bottom meta bar: `+ 添加标签` dashed pill + removable chips on the left, `☆` star & `⚑` flag on the right.
+    private var cardBottomMetaSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    isAddingTag.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text("添加标签")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule()
+                                        .strokeBorder(
+                                            Color.secondary.opacity(0.45),
+                                            style: StrokeStyle(lineWidth: 1, dash: [3.5, 2.5])
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            ForEach(tags, id: \.self) { tag in
+                                HStack(spacing: 4) {
+                                    Text("#\(tag)")
+                                        .font(.caption.weight(.medium))
+                                    Button {
+                                        tags.removeAll { $0 == tag }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .foregroundStyle(Color.primary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.07))
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    // Star button
+                    Button {
+                        isStarred.toggle()
+                        Haptics.softTap(enabled: app.preferences.enableHaptics)
+                    } label: {
+                        Image(systemName: isStarred ? "star.fill" : "star")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(isStarred ? Color.orange : Color.secondary)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isStarred ? "取消收藏" : "收藏卡片")
+
+                    // Flag picker menu
+                    Menu {
+                        ForEach(CardFlag.allCases, id: \.self) { flag in
+                            Button {
+                                selectedFlag = flag
+                            } label: {
+                                Label(
+                                    selectedFlag == flag ? "✓ \(flag.title)" : flag.title,
+                                    systemImage: flag == .none ? "flag.slash" : "flag.fill"
+                                )
+                            }
+                        }
+                    } label: {
+                        Image(systemName: selectedFlag == .none ? "flag" : "flag.fill")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(selectedFlag == .none ? Color.secondary : selectedFlag.color)
+                            .frame(width: 30, height: 30)
+                    }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .help("设置旗标")
+                }
+
+                if isAddingTag {
+                    HStack(spacing: 8) {
+                        softTextField("输入标签名称（空格可分隔多个）", text: $newTagDraft)
+                            .onSubmit(commitTagDraft)
+
+                        Button("添加", action: commitTagDraft)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 
     // MARK: - Helpers & Persistence
+
+    private func softTextField(_ placeholder: String, text: Binding<String>, axis: Axis = .horizontal) -> some View {
+        TextField(
+            "",
+            text: text,
+            prompt: Text(placeholder).foregroundStyle(Color.secondary.opacity(0.45)),
+            axis: axis
+        )
+    }
+
+    private func commitTagDraft() {
+        let parsed = newTagDraft
+            .components(separatedBy: CharacterSet(charactersIn: " ,，;；\n\t"))
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#")).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for item in parsed where !tags.contains(item) {
+            tags.append(item)
+        }
+        newTagDraft = ""
+        isAddingTag = false
+    }
 
     private func hydrateInitialState() {
         if let payload = initialPayload {
@@ -456,10 +549,14 @@ struct StandaloneCardCreatorSheet: View {
             phonetic = payload.phonetic
             exampleSentence = payload.exampleSentence
             exampleTranslation = payload.exampleTranslation
-            tagsInput = payload.tags.joined(separator: " ")
+            tags = payload.tags
             occlusionPayload = payload.occlusion ?? ImageOcclusionPayload()
             let maxCloze = ClozeParser.indices(in: payload.prompt).max() ?? 0
             nextClozeNumber = maxCloze + 1
+            if let editingNodeID, let meta = try? app.review.cardMetadata(forNode: editingNodeID) {
+                isStarred = meta.isStarred
+                selectedFlag = meta.flag
+            }
             return
         }
 
@@ -501,14 +598,10 @@ struct StandaloneCardCreatorSheet: View {
         }
     }
 
-    private func parsedTags() -> [String] {
-        tagsInput
-            .components(separatedBy: CharacterSet(charactersIn: " ,，;；\n\t"))
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#")).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
     private func buildPayload() -> StandaloneCardPayload {
+        if !newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            commitTagDraft()
+        }
         let cleanedOptions = options
             .map { StandaloneChoiceOption(id: $0.id, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines), isCorrect: $0.isCorrect) }
             .filter { !$0.text.isEmpty }
@@ -523,7 +616,7 @@ struct StandaloneCardCreatorSheet: View {
             phonetic: kind == .vocabulary ? phonetic.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             exampleSentence: kind == .vocabulary ? exampleSentence.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             exampleTranslation: kind == .vocabulary ? exampleTranslation.trimmingCharacters(in: .whitespacesAndNewlines) : "",
-            tags: parsedTags(),
+            tags: tags,
             occlusion: kind == .imageOcclusion ? occlusionPayload : nil
         )
     }
@@ -532,7 +625,12 @@ struct StandaloneCardCreatorSheet: View {
         let payload = buildPayload()
         do {
             if let editingNodeID {
-                _ = try app.outline.updateStandaloneCard(nodeID: editingNodeID, payload: payload)
+                _ = try app.outline.updateStandaloneCard(
+                    nodeID: editingNodeID,
+                    payload: payload,
+                    isStarred: isStarred,
+                    flag: selectedFlag
+                )
                 app.info("卡片已更新")
                 onSaved?()
                 dismiss()
@@ -544,7 +642,9 @@ struct StandaloneCardCreatorSheet: View {
                 deckID: useNewDeck ? nil : selectedDeckID,
                 newDeckTitle: useNewDeck ? newDeckTitle : nil,
                 folderID: initialFolderID,
-                payload: payload
+                payload: payload,
+                isStarred: isStarred,
+                flag: selectedFlag
             )
             onSaved?()
             if keepOpenForNext {
@@ -570,6 +670,8 @@ struct StandaloneCardCreatorSheet: View {
         phonetic = ""
         exampleSentence = ""
         exampleTranslation = ""
+        isStarred = false
+        selectedFlag = .none
         occlusionPayload = ImageOcclusionPayload()
         nextClozeNumber = 1
     }

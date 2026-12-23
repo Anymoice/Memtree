@@ -150,9 +150,13 @@ struct CardsView: View {
         }
         do {
             for try await (r, s) in stream {
-                rows = r
-                summary = s
-                selection.formIntersection(r.map(\.id))
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    rows = r
+                    summary = s
+                    selection.formIntersection(r.map(\.id))
+                }
             }
         } catch is CancellationError {
         } catch {

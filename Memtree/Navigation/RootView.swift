@@ -56,11 +56,17 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background:
+                app.isAppInForeground = false
                 app.biometricLock.handleSceneBackground()
             case .active:
+                app.isAppInForeground = true
                 app.biometricLock.handleSceneActive()
+                Task {
+                    await app.webdav.checkRemoteAndSyncIfChanged()
+                    await app.syncSystemReminders(requestPermission: false)
+                }
             case .inactive:
-                break
+                app.isAppInForeground = false
             @unknown default:
                 break
             }
@@ -255,6 +261,7 @@ struct MindMapCompactWorkspace: View {
 #if os(macOS)
 struct MacSidebarShellView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @State private var sidebarSelection: MacSidebarItem? = .tab(.mindMap)
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var query = ""
@@ -298,6 +305,7 @@ struct MacSidebarShellView: View {
                 }
             }
             .listStyle(.sidebar)
+            .tint(colorScheme == .dark ? Color(white: 0.28) : Color(white: 0.16))
             .searchable(text: $query, placement: .sidebar, prompt: "搜索文件节点或 #标签")
             .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
@@ -310,6 +318,9 @@ struct MacSidebarShellView: View {
             .modifier(LibraryDialogs(prompt: $prompt, deleteTarget: $deleteTarget))
         } detail: {
             detailContent
+                .transaction { tx in
+                    tx.animation = nil
+                }
         }
         .nativeSelectionFeedback(trigger: sidebarSelection, enabled: app.preferences.enableHaptics)
         .onAppear {
@@ -540,10 +551,21 @@ struct MindMapSplitWorkspace: View {
 
 struct SessionPresenter: ViewModifier {
     @Environment(AppModel.self) private var app
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
 
     func body(content: Content) -> some View {
         @Bindable var app = app
         content
+            #if os(macOS)
+            .onChange(of: app.isPresentingNewStandaloneCard) { _, shouldOpen in
+                if shouldOpen {
+                    app.isPresentingNewStandaloneCard = false
+                    openWindow(id: "new-standalone-card")
+                }
+            }
+            #else
             .sheet(isPresented: $app.isPresentingNewStandaloneCard) {
                 StandaloneCardCreatorSheet(
                     initialDeckID: app.newStandaloneCardDeckID,
@@ -551,6 +573,7 @@ struct SessionPresenter: ViewModifier {
                 )
                 .environment(app)
             }
+            #endif
         #if os(iOS)
             .fullScreenCover(item: $app.session) { session in
                 ZStack {
@@ -651,12 +674,12 @@ struct BannerOverlay: View {
                 .foregroundStyle(.secondary)
             }
             #if os(iOS)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .fixedSize(horizontal: true, vertical: false)
+            .appleGlassBar(cornerRadius: 16)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(maxWidth: 320)
-            .appleGlassBar(cornerRadius: 18)
-            .padding(.horizontal, 16)
-            .padding(.top, 52)
+            .padding(.top, 4)
             #else
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

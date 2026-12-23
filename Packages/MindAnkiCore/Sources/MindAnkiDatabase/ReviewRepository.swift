@@ -352,6 +352,21 @@ public struct ReviewRepository: Sendable {
         }
     }
 
+    public func cardMetadata(forNode nodeID: RowID) throws -> (isStarred: Bool, flag: CardFlag) {
+        try database.reader.read { db in
+            if let row = try Row.fetchOne(
+                db,
+                sql: "SELECT is_starred, flag FROM flashcards WHERE node_id = ? LIMIT 1",
+                arguments: [nodeID]
+            ) {
+                let starred: Bool = row["is_starred"] ?? false
+                let flagRaw: Int = row["flag"] ?? 0
+                return (starred, CardFlag(rawValue: flagRaw) ?? .none)
+            }
+            return (false, .none)
+        }
+    }
+
     /// Marks or unmarks cards as permanently familiar (excluded from future scheduled reviews).
     public func setFamiliar(_ cardIDs: [RowID], _ familiar: Bool) throws {
         try database.writer.write { db in

@@ -177,7 +177,7 @@ struct V0130MindMapEngineTests {
     func rainbowPalettesWCAGContrastAndStyleCascadeChecks() {
         let activeSchemes = MapRainbowScheme.allCases.filter { $0 != .none }
         #expect(activeSchemes.count == 6)
-        #expect(activeSchemes.map(\.title) == ["晴虹", "霜岩", "轻云", "丹青", "青瓷", "烟雨"])
+        #expect(activeSchemes.map(\.title) == ["极光", "峡湾", "植境", "陶韵", "珊瑚", "暮绸"])
 
         for scheme in activeSchemes {
             #expect(scheme.branches.count == 7)

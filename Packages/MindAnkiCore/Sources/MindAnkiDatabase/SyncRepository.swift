@@ -215,7 +215,22 @@ public struct MediaAssetDigest: Sendable, Hashable, Codable {
     }
 }
 
-/// Portable, conflict-merging database snapshot used by multi-channel sync (WebDAV, iCloud Drive, Baidu Pan, LAN).
+/// Portable daily writing-statistics record keyed by study day and optional document `sync_id`.
+public struct SyncWritingStat: Sendable, Hashable, Codable {
+    public var dayStart: Double
+    public var documentSyncID: String?
+    public var typedChars: Int
+    public var updatedAt: Double
+
+    public init(dayStart: Double, documentSyncID: String?, typedChars: Int, updatedAt: Double) {
+        self.dayStart = dayStart
+        self.documentSyncID = documentSyncID
+        self.typedChars = typedChars
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Portable, conflict-merging database snapshot used by multi-channel sync (WebDAV, iCloud Drive).
 public struct SyncSnapshot: Sendable, Hashable, Codable {
     public var formatVersion: Int
     public var exportedAt: Date
@@ -224,6 +239,8 @@ public struct SyncSnapshot: Sendable, Hashable, Codable {
     public var appSettings: [String: String]?
     /// Optional SHA-1 manifest of local media files for incremental multi-channel media sync (v0.14.0+).
     public var mediaManifest: [MediaAssetDigest]?
+    /// Daily paste-filtered writing statistics across devices (v0.15.0+).
+    public var writingStats: [SyncWritingStat]?
 
     public init(
         formatVersion: Int = 1,
@@ -231,7 +248,8 @@ public struct SyncSnapshot: Sendable, Hashable, Codable {
         records: [SyncRecord],
         tombstones: [SyncTombstone] = [],
         appSettings: [String: String]? = nil,
-        mediaManifest: [MediaAssetDigest]? = nil
+        mediaManifest: [MediaAssetDigest]? = nil,
+        writingStats: [SyncWritingStat]? = nil
     ) {
         self.formatVersion = formatVersion
         self.exportedAt = exportedAt
@@ -239,6 +257,7 @@ public struct SyncSnapshot: Sendable, Hashable, Codable {
         self.tombstones = tombstones
         self.appSettings = appSettings
         self.mediaManifest = mediaManifest
+        self.writingStats = writingStats
     }
 }
 
@@ -349,6 +368,11 @@ public struct SyncRepository: Sendable {
         let syncedSettingKeys = [
             SettingsRepository.Key.homeTodoItems.rawValue,
             SettingsRepository.Key.homeCountdownGoal.rawValue,
+            SettingsRepository.Key.userProfile.rawValue,
+            SettingsRepository.Key.userCheckIn.rawValue,
+            SettingsRepository.Key.syncedPreferences.rawValue,
+            SettingsRepository.Key.fsrsParameters.rawValue,
+            SettingsRepository.Key.rolloverHour.rawValue,
         ]
         var settingsMap: [String: String] = [:]
         for key in syncedSettingKeys {
@@ -356,11 +380,26 @@ public struct SyncRepository: Sendable {
                 settingsMap[key] = val
             }
         }
+        let statRows = try Row.fetchAll(db, sql: """
+            SELECT ws.day_start, d.sync_id AS doc_sync_id, ws.typed_chars, ws.updated_at
+            FROM writing_stats ws
+            LEFT JOIN documents d ON d.id = ws.document_id
+            ORDER BY ws.day_start, ws.document_id
+            """)
+        let writingStats: [SyncWritingStat] = statRows.map { row in
+            SyncWritingStat(
+                dayStart: row["day_start"],
+                documentSyncID: row["doc_sync_id"],
+                typedChars: row["typed_chars"],
+                updatedAt: row["updated_at"]
+            )
+        }
         return SyncSnapshot(
             exportedAt: now,
             records: all,
             tombstones: tombstones,
-            appSettings: settingsMap.isEmpty ? nil : settingsMap
+            appSettings: settingsMap.isEmpty ? nil : settingsMap,
+            writingStats: writingStats.isEmpty ? nil : writingStats
         )
     }
 
@@ -409,16 +448,42 @@ public struct SyncRepository: Sendable {
 
                 applyResult = try Self.apply(db, survivingRemoteRecords, deletions: effectiveDeletions)
 
-                // Merge portable home settings (Todos & Countdown) when local has none or remote snapshot is newer.
+                // Merge portable app settings with semantic conflict-free resolvers where applicable.
                 if let remoteSettings = remote.appSettings {
                     for (k, v) in remoteSettings {
                         let localVal = try String.fetchOne(db, sql: "SELECT value FROM app_settings WHERE key = ?", arguments: [k])
-                        if localVal == nil || remote.exportedAt >= localBefore.exportedAt {
+                        let resolvedValue: String? = Self.mergeSettingValue(
+                            key: k,
+                            local: localVal,
+                            remote: v,
+                            remoteIsNewer: remote.exportedAt >= localBefore.exportedAt
+                        )
+                        if let resolvedValue {
                             try db.execute(
                                 sql: "INSERT INTO app_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                                arguments: [k, v]
+                                arguments: [k, resolvedValue]
                             )
                         }
+                    }
+                }
+
+                // Merge daily writing statistics (take max typed_chars per (day_start, document_id)).
+                if let remoteStats = remote.writingStats {
+                    for stat in remoteStats {
+                        let docID: RowID
+                        if let docSyncID = stat.documentSyncID,
+                           let found = try RowID.fetchOne(db, sql: "SELECT id FROM documents WHERE sync_id = ?", arguments: [docSyncID]) {
+                            docID = found
+                        } else {
+                            docID = 0
+                        }
+                        try db.execute(sql: """
+                            INSERT INTO writing_stats (day_start, document_id, typed_chars, updated_at)
+                            VALUES (?, ?, ?, ?)
+                            ON CONFLICT(day_start, document_id) DO UPDATE SET
+                                typed_chars = MAX(writing_stats.typed_chars, excluded.typed_chars),
+                                updated_at = MAX(writing_stats.updated_at, excluded.updated_at)
+                            """, arguments: [stat.dayStart, docID, max(0, stat.typedChars), stat.updatedAt])
                     }
                 }
             }
@@ -440,10 +505,62 @@ public struct SyncRepository: Sendable {
                 exportedAt: now,
                 records: after.records,
                 tombstones: finalTombstones,
-                appSettings: after.appSettings
+                appSettings: after.appSettings,
+                writingStats: after.writingStats
             )
             return (unified, applyResult)
         }
+    }
+
+    private static func mergeSettingValue(
+        key: String,
+        local: String?,
+        remote: String,
+        remoteIsNewer: Bool
+    ) -> String? {
+        guard let local else { return remote }
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        // 1. Check-in state: union of all checked dates & max daily usage seconds.
+        if key == SettingsRepository.Key.userCheckIn.rawValue,
+           let localState = try? decoder.decode(CheckInState.self, from: Data(local.utf8)),
+           let remoteState = try? decoder.decode(CheckInState.self, from: Data(remote.utf8)) {
+            let merged = CheckInState.merge(localState, remoteState)
+            if let data = try? encoder.encode(merged) {
+                return String(decoding: data, as: UTF8.self)
+            }
+        }
+
+        // 2. User profile: pick whichever has the newer updatedAt timestamp.
+        if key == SettingsRepository.Key.userProfile.rawValue,
+           let localProfile = try? decoder.decode(UserProfile.self, from: Data(local.utf8)),
+           let remoteProfile = try? decoder.decode(UserProfile.self, from: Data(remote.utf8)) {
+            return remoteProfile.updatedAt >= localProfile.updatedAt ? remote : local
+        }
+
+        // 3. Home Todos: union by UUID, taking latest updatedAt per item.
+        if key == SettingsRepository.Key.homeTodoItems.rawValue,
+           let localTodos = try? decoder.decode([HomeTodoItem].self, from: Data(local.utf8)),
+           let remoteTodos = try? decoder.decode([HomeTodoItem].self, from: Data(remote.utf8)) {
+            var byID: [UUID: HomeTodoItem] = [:]
+            for item in localTodos { byID[item.id] = item }
+            for item in remoteTodos {
+                if let existing = byID[item.id] {
+                    if item.updatedAt > existing.updatedAt {
+                        byID[item.id] = item
+                    }
+                } else {
+                    byID[item.id] = item
+                }
+            }
+            let merged = byID.values.sorted { $0.createdAt > $1.createdAt }
+            if let data = try? encoder.encode(merged) {
+                return String(decoding: data, as: UTF8.self)
+            }
+        }
+
+        return remoteIsNewer ? remote : nil
     }
 
     /// Atomically rolls back the entire local SQLite knowledge base to an archived `SyncSnapshot`
@@ -458,6 +575,7 @@ public struct SyncRepository: Sendable {
             }
             try db.execute(sql: "DELETE FROM sync_aliases")
             try db.execute(sql: "DELETE FROM sync_outbox")
+            try db.execute(sql: "DELETE FROM writing_stats")
             let result = try Self.apply(db, snapshot.records, deletions: [])
             if let settings = snapshot.appSettings {
                 for (k, v) in settings {
@@ -465,6 +583,21 @@ public struct SyncRepository: Sendable {
                         sql: "INSERT INTO app_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         arguments: [k, v]
                     )
+                }
+            }
+            if let stats = snapshot.writingStats {
+                for stat in stats {
+                    let docID: RowID
+                    if let docSyncID = stat.documentSyncID,
+                       let found = try RowID.fetchOne(db, sql: "SELECT id FROM documents WHERE sync_id = ?", arguments: [docSyncID]) {
+                        docID = found
+                    } else {
+                        docID = 0
+                    }
+                    try db.execute(sql: """
+                        INSERT OR REPLACE INTO writing_stats (day_start, document_id, typed_chars, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        """, arguments: [stat.dayStart, docID, max(0, stat.typedChars), stat.updatedAt])
                 }
             }
             // Re-queue restored records so optional cloud sync converges cleanly if enabled.

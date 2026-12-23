@@ -20,9 +20,10 @@ struct SettingsView: View {
         #if os(macOS)
         ScrollView {
             Form {
+                UserProfileAndCheckInSection()
+                CloudSyncOverviewSection()
                 GeneralSettingsSection()
                 SystemAndPrivacySettingsSection()
-                CloudSyncOverviewSection()
                 AboutAndUpdateSection()
             }
             .formStyle(.grouped)
@@ -33,22 +34,321 @@ struct SettingsView: View {
         }
         .frame(minWidth: embeddedInTab ? nil : 560, minHeight: embeddedInTab ? nil : 560)
         .background(Theme.groupedBackground)
-        .navigationTitle("设置")
+        .navigationTitle("我的")
         #else
         Form {
+            UserProfileAndCheckInSection()
+            CloudSyncOverviewSection()
             GeneralSettingsSection()
             SystemAndPrivacySettingsSection()
-            CloudSyncOverviewSection()
             AboutAndUpdateSection()
         }
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
-        .navigationTitle("设置")
+        .navigationTitle("我的")
         #endif
     }
 }
 
-// MARK: - 1. General & Maintenance (ChatGPT-Style Uniform Iconized Rows)
+// MARK: - 0. User Profile & 12-Level Check-In Card (356 Days Max)
+
+private struct UserProfileAndCheckInSection: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showProfileEditor = false
+    @State private var showLevelLadder = false
+
+    var body: some View {
+        let profile = app.userProfile
+        let checkIn = app.checkInState
+        let level = checkIn.currentLevel
+        let nextLevel = checkIn.nextLevel
+        let streak = checkIn.currentStreak(asOf: .now)
+        let total = checkIn.totalDays
+        let checkedToday = checkIn.isCheckedIn(on: .now)
+        let todayMinutes = checkIn.usageSeconds(on: .now) / 60
+        let canCheckIn = checkIn.canCheckInToday(todayReviews: app.todayReviewCount, now: .now)
+
+        Section {
+            // Profile Header
+            HStack(spacing: 14) {
+                Button {
+                    showProfileEditor = true
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Theme.monoInk(colorScheme).opacity(colorScheme == .dark ? 0.16 : 0.08))
+                            .frame(width: 56, height: 56)
+                        Text(profile.avatarEmoji)
+                            .font(.system(size: 28))
+                    }
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 7) {
+                        Text(profile.nickname.isEmpty ? "Memtree 学习者" : profile.nickname)
+                            .font(.headline.weight(.bold))
+                            .lineLimit(1)
+
+                        Button {
+                            showLevelLadder = true
+                        } label: {
+                            Text("Lv.\(level.level) \(level.title)")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(Theme.monoOnInk(colorScheme))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(Theme.monoInk(colorScheme), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(profile.bio.isEmpty ? "用思维导图与间隔重复构建长期记忆" : profile.bio)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    showProfileEditor = true
+                } label: {
+                    Image(systemName: "pencil.circle")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("编辑个人信息")
+            }
+            .padding(.vertical, 4)
+
+            // Check-In Stats & Level Progress
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 0) {
+                    metricCell(value: "\(streak)", unit: "天", label: "连续签到")
+                    Divider().frame(height: 28)
+                    metricCell(value: "\(total)", unit: "天", label: "累计签到")
+                    Divider().frame(height: 28)
+                    metricCell(value: "Lv.\(level.level)", unit: "/12", label: level.title)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        if let nextLevel {
+                            Text("距离 Lv.\(nextLevel.level) \(nextLevel.title) 还差 \(max(0, nextLevel.requiredDays - total)) 天")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("已达成最高等级 Lv.12 参天（满级 356 天）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                        }
+                        Spacer()
+                        Text("\(min(total, CheckInLevel.maxLevelDays))/\(CheckInLevel.maxLevelDays)天")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    ProgressView(value: checkIn.progressToNextLevel)
+                        .progressViewStyle(.linear)
+                        .tint(Theme.monoInk(colorScheme))
+                }
+
+                // Today's Check-In Rule & Action Button
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(checkedToday ? "今日已达成签到" : "今日签到条件（满足其一即可）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(checkedToday ? .green : .primary)
+                        Text("学习卡片 \(min(app.todayReviewCount, CheckInState.requiredDailyCards))/\(CheckInState.requiredDailyCards) 张 · 使用时长 \(min(todayMinutes, 10))/10 分钟")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if checkedToday {
+                        Label("已签到", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                    } else {
+                        Button {
+                            app.performCheckIn(silent: false)
+                        } label: {
+                            Text(canCheckIn ? "立即签到" : "未达标")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(canCheckIn ? Theme.monoOnInk(colorScheme) : .secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule().fill(
+                                        canCheckIn
+                                            ? Theme.monoInk(colorScheme)
+                                            : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canCheckIn)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .sheet(isPresented: $showProfileEditor) {
+            UserProfileEditorSheet(initial: profile) { updated in
+                app.saveUserProfile(updated)
+            }
+        }
+        .sheet(isPresented: $showLevelLadder) {
+            CheckInLevelLadderSheet(totalDays: total, currentLevel: level)
+        }
+    }
+
+    private func metricCell(value: String, unit: String, label: String) -> some View {
+        VStack(spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text(value)
+                    .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                Text(unit)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct UserProfileEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var nickname: String
+    @State private var bio: String
+    @State private var avatarEmoji: String
+    let onSave: (UserProfile) -> Void
+
+    init(initial: UserProfile, onSave: @escaping (UserProfile) -> Void) {
+        _nickname = State(initialValue: initial.nickname)
+        _bio = State(initialValue: initial.bio)
+        _avatarEmoji = State(initialValue: initial.avatarEmoji)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("选择头像") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 10) {
+                        ForEach(UserProfile.presetAvatars, id: \.self) { emoji in
+                            let selected = avatarEmoji == emoji
+                            Button {
+                                avatarEmoji = emoji
+                            } label: {
+                                Text(emoji)
+                                    .font(.title2)
+                                    .frame(width: 42, height: 42)
+                                    .background(
+                                        Circle().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                                    )
+                                    .overlay(
+                                        Circle().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1.8)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("个人资料") {
+                    TextField("昵称", text: $nickname)
+                    TextField("学习签名", text: $bio, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("编辑个人信息")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        onSave(UserProfile(
+                            nickname: nickname.trimmingCharacters(in: .whitespacesAndNewlines),
+                            bio: bio.trimmingCharacters(in: .whitespacesAndNewlines),
+                            avatarEmoji: avatarEmoji
+                        ))
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
+    }
+}
+
+private struct CheckInLevelLadderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let totalDays: Int
+    let currentLevel: CheckInLevel
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(CheckInLevel.ladder) { item in
+                        let reached = totalDays >= item.requiredDays
+                        HStack {
+                            Text("Lv.\(item.level)")
+                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                .frame(width: 44, alignment: .leading)
+                            Text(item.title)
+                                .font(.subheadline.weight(item.level == currentLevel.level ? .bold : .regular))
+                            Spacer()
+                            Text(item.requiredDays == 0 ? "初始等级" : "累计 \(item.requiredDays) 天")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: reached ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(reached ? Color.green : Color.secondary.opacity(0.35))
+                        }
+                    }
+                } header: {
+                    Text("12 级成长体系（满级 356 天）")
+                } footer: {
+                    Text("每日复习满 5 张卡片或使用软件满 10 分钟即可达成当日签到，签到记录自动随坚果云多端同步。")
+                }
+            }
+            .navigationTitle("签到等级说明")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
+    }
+}
+
+// MARK: - 1. General & Maintenance
 
 private struct GeneralSettingsSection: View {
     @Environment(AppModel.self) private var app
@@ -56,7 +356,7 @@ private struct GeneralSettingsSection: View {
 
     var body: some View {
         @Bindable var prefs = app.preferences
-        Section {
+        Section("外观与通用") {
             Picker(selection: $prefs.appearance) {
                 ForEach(AppAppearanceMode.allCases) { mode in
                     Text(mode.title).tag(mode)
@@ -83,11 +383,13 @@ private struct GeneralSettingsSection: View {
             }
             #endif
 
+            #if os(macOS)
             NavigationLink {
                 ShortcutsGuideSubpage()
             } label: {
-                SettingsRowLabel(title: "键盘快捷键与快捷指令", systemImage: "keyboard")
+                SettingsRowLabel(title: "键盘快捷键", systemImage: "keyboard")
             }
+            #endif
 
             NavigationLink {
                 BackupAndMaintenanceSubpage()
@@ -187,15 +489,15 @@ private struct SystemAndPrivacySettingsSection: View {
                 app.refreshSpotlightIndex()
             }
         } header: {
-            Text("隐私与系统能力")
+            Text("隐私与提醒")
         } footer: {
-            Text("智能提醒仅在本地运行，当日复习清零后自动顺延至次日不打扰；开启聚焦搜索后可通过系统全局搜索直接定位导图节点。")
+            Text("智能提醒仅在本地运行，当日复习清零后自动顺延至次日不打扰。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }
 }
 
-// MARK: - 2. Unified Sync Entry (iCloud, WebDAV, LAN Direct, Baidu Netdisk)
+// MARK: - 2. Unified Sync Entry (WebDAV 坚果云 & iCloud)
 
 private struct CloudSyncOverviewSection: View {
     @Environment(AppModel.self) private var app
@@ -218,7 +520,7 @@ private struct CloudSyncOverviewSection: View {
         } header: {
             Text("多端同步")
         } footer: {
-            Text("整合局域网毫秒级实时直连、WebDAV（坚果云 / NAS）、iCloud 与百度网盘同步。")
+            Text("支持坚果云 WebDAV 全量极速同步与 iCloud 同步。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }

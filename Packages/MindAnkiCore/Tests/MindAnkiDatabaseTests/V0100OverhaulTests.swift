@@ -70,13 +70,13 @@ struct V0100OverhaulTests {
         #expect(MapTheme.compatible(rawValue: "underline") == .pureLine)
         #expect(MapTheme.compatible(rawValue: "capsule") == .plainPage)
 
-        #expect(NodeMarker.allCases.count == 64)
+        #expect(NodeMarker.allCases.count == 72)
         let groupedCount = NodeMarker.Category.allCases.reduce(0) { $0 + NodeMarker.markers(in: $1).count }
-        #expect(groupedCount == 64)
-        #expect(NodeMarker.markers(in: .colorDot).count == 7)
-        #expect(NodeMarker.markers(in: .priority).count == 7)
-        #expect(NodeMarker.markers(in: .progress).count == 7)
-        #expect(NodeMarker.markers(in: .symbol).count == 27)
+        #expect(groupedCount == 72)
+        #expect(NodeMarker.markers(in: .colorDot).count == 9)
+        #expect(NodeMarker.markers(in: .priority).count == 9)
+        #expect(NodeMarker.markers(in: .progress).count == 9)
+        #expect(NodeMarker.markers(in: .symbol).count == 29)
         #expect(NodeMarker.markers(in: .sticker).count == 16)
     }
 

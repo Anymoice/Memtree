@@ -38,6 +38,10 @@ public enum MindMapLayout {
         /// Nodes carrying summary braces / boundaries requiring trailing depth clearance in tidy contour layout.
         public var summaryAnchoredNodeIDs: Set<RowID>
         public var summaryExtraClearance: CGFloat
+        /// Node IDs wrapped by a dashed `.boundary` group — reserves vertical top/bottom clearance even in compact mode.
+        public var boundaryAnchoredNodeIDs: Set<RowID>
+        public var boundaryTopClearance: CGFloat
+        public var boundaryBottomClearance: CGFloat
 
         public init(
             horizontalGap: CGFloat = 60,
@@ -49,7 +53,10 @@ public enum MindMapLayout {
             layoutMode: MapLayoutMode = .tidy,
             splitIndex: Int? = nil,
             summaryAnchoredNodeIDs: Set<RowID> = [],
-            summaryExtraClearance: CGFloat = 84
+            summaryExtraClearance: CGFloat = 84,
+            boundaryAnchoredNodeIDs: Set<RowID> = [],
+            boundaryTopClearance: CGFloat = 34,
+            boundaryBottomClearance: CGFloat = 14
         ) {
             self.horizontalGap = compact ? min(horizontalGap, 34) : horizontalGap
             self.verticalGap = compact ? min(verticalGap, 6) : verticalGap
@@ -61,6 +68,9 @@ public enum MindMapLayout {
             self.splitIndex = splitIndex
             self.summaryAnchoredNodeIDs = summaryAnchoredNodeIDs
             self.summaryExtraClearance = summaryExtraClearance
+            self.boundaryAnchoredNodeIDs = boundaryAnchoredNodeIDs
+            self.boundaryTopClearance = boundaryTopClearance
+            self.boundaryBottomClearance = boundaryBottomClearance
         }
 
         /// Gaps for the vertical (organisation chart) structure.
@@ -452,9 +462,12 @@ public enum MindMapLayout {
             if config.layoutMode == .boundingBox {
                 func computeBoundingBoxSpan(_ i: Int) -> (lo: CGFloat, hi: CGFloat) {
                     let b = breadth(i)
+                    let hasBoundary = !vertical && (items[i].key.map { config.boundaryAnchoredNodeIDs.contains($0) } ?? false)
+                    let bTop: CGFloat = hasBoundary ? config.boundaryTopClearance : 0
+                    let bBot: CGFloat = hasBoundary ? config.boundaryBottomClearance : 0
                     let children = items[i].children
                     guard !children.isEmpty else {
-                        return (-b / 2, b / 2)
+                        return (-b / 2 - bTop, b / 2 + bBot)
                     }
                     var childSpans: [(lo: CGFloat, hi: CGFloat)] = []
                     childSpans.reserveCapacity(children.count)
@@ -479,7 +492,7 @@ public enum MindMapLayout {
                         minLo = min(minLo, rel + childSpans[k].lo)
                         maxHi = max(maxHi, rel + childSpans[k].hi)
                     }
-                    return (minLo, maxHi)
+                    return (minLo - bTop, maxHi + bBot)
                 }
 
                 var rootSpans: [(lo: CGFloat, hi: CGFloat)] = []
@@ -526,7 +539,10 @@ public enum MindMapLayout {
                     let pillExtra: CGFloat = items[i].hidden ? 14 : 0
                     let hasSummary = items[i].key.map { config.summaryAnchoredNodeIDs.contains($0) } ?? false
                     let summaryExtra: CGFloat = hasSummary ? config.summaryExtraClearance : 0
-                    env.insert(dMin: dStart[i], dMax: dEnd[i] + pillExtra + summaryExtra, lo: -b / 2, hi: b / 2)
+                    let hasBoundary = !vertical && (items[i].key.map { config.boundaryAnchoredNodeIDs.contains($0) } ?? false)
+                    let bTop: CGFloat = hasBoundary ? config.boundaryTopClearance : 0
+                    let bBot: CGFloat = hasBoundary ? config.boundaryBottomClearance : 0
+                    env.insert(dMin: dStart[i], dMax: dEnd[i] + pillExtra + summaryExtra, lo: -b / 2 - bTop, hi: b / 2 + bBot)
 
                     let children = items[i].children
                     guard !children.isEmpty else { return env }
@@ -538,6 +554,13 @@ public enum MindMapLayout {
                     }
 
                     env.formUnion(with: childAcc, shift: -mid)
+                    if hasBoundary {
+                        for idx in env.slots.indices {
+                            if let span = env.slots[idx] {
+                                env.slots[idx] = (lo: span.lo - bTop, hi: span.hi + bBot)
+                            }
+                        }
+                    }
 
                     let corridorStart = (ceil(dEnd[i] / Self.bucketStep) + 1) * Self.bucketStep
                     let corridorEnd = dStart[children[0]]

@@ -243,24 +243,28 @@ extension NodeNumbering {
 }
 
 extension NodeMarker {
-    // Harmonized vivid 7-color marker palette (Red, Orange, Yellow, Green, Blue, Purple, Gray)
-    static let vividRed = Color(hex: 0xFF5652)
-    static let vividOrange = Color(hex: 0xFFB300)
-    static let vividYellow = Color(hex: 0xF5D000)
-    static let vividGreen = Color(hex: 0x00D948)
-    static let vividBlue = Color(hex: 0x00A2FF)
-    static let vividPurple = Color(hex: 0xE066FF)
-    static let vividGray = Color(hex: 0x9AA1AC)
+    // Fresh curated 9-color marker palette (Coral, Tangerine, AmberGold, Mint, Teal, Sky, Indigo, Violet, Slate)
+    static let vividRed = Color(hex: 0xEE5A66)
+    static let vividOrange = Color(hex: 0xF28B3C)
+    static let vividYellow = Color(hex: 0xE2A418) // Rich golden amber so white numeral "3" has crisp contrast
+    static let vividGreen = Color(hex: 0x2DB87B)
+    static let vividTeal = Color(hex: 0x1CA9B3)
+    static let vividBlue = Color(hex: 0x3393F2)
+    static let vividIndigo = Color(hex: 0x5B6CE8)
+    static let vividPurple = Color(hex: 0xA26BE8)
+    static let vividGray = Color(hex: 0x8A95A5)
 
     var title: String {
         switch self {
-        case .dotRed: "红色圆标"
-        case .dotOrange: "橙色圆标"
-        case .dotYellow: "黄色圆标"
-        case .dotGreen: "绿色圆标"
-        case .dotBlue: "蓝色圆标"
-        case .dotPurple: "紫色圆标"
-        case .dotGray: "灰色圆标"
+        case .dotRed: "珊瑚红圆标"
+        case .dotOrange: "暖橘圆标"
+        case .dotYellow: "琥珀金圆标"
+        case .dotGreen: "薄荷绿圆标"
+        case .dotTeal: "海青圆标"
+        case .dotBlue: "晴空蓝圆标"
+        case .dotIndigo: "靛蓝圆标"
+        case .dotPurple: "丁香紫圆标"
+        case .dotGray: "岩灰圆标"
         case .p1: "优先级 1"
         case .p2: "优先级 2"
         case .p3: "优先级 3"
@@ -268,20 +272,26 @@ extension NodeMarker {
         case .p5: "优先级 5"
         case .p6: "优先级 6"
         case .p7: "优先级 7"
+        case .p8: "优先级 8"
+        case .p9: "优先级 9"
         case .prog0: "未开始 0%"
         case .prog25: "进度 25%"
         case .prog50: "进度 50%"
         case .prog75: "进度 75%"
         case .prog100: "已完成 100%"
         case .progPause: "已暂停"
+        case .progReview: "待复核"
+        case .progBlocked: "阻塞中"
         case .progCancel: "已取消"
-        case .flagRed: "红旗"
-        case .flagOrange: "橙旗"
-        case .flagYellow: "黄旗"
-        case .flagGreen: "绿旗"
-        case .flagBlue: "蓝旗"
-        case .flagPurple: "紫旗"
-        case .flagGray: "灰旗"
+        case .flagRed: "珊瑚旗"
+        case .flagOrange: "暖橘旗"
+        case .flagYellow: "琥珀旗"
+        case .flagGreen: "薄荷旗"
+        case .flagTeal: "海青旗"
+        case .flagBlue: "晴空旗"
+        case .flagIndigo: "靛蓝旗"
+        case .flagPurple: "丁香旗"
+        case .flagGray: "岩灰旗"
         case .star: "星标重点"
         case .fire: "高频考点"
         case .heart: "喜爱收藏"
@@ -325,17 +335,21 @@ extension NodeMarker {
         switch self {
         case .dotRed, .p1, .progCancel, .flagRed, .heart, .fire, .target, .stickerTarget, .stickerFire, .stickerAlarm:
             Self.vividRed
-        case .dotOrange, .p2, .progPause, .flagOrange, .warning, .bolt, .bell, .stickerRocket, .stickerPencil:
+        case .dotOrange, .p2, .progPause, .progBlocked, .flagOrange, .warning, .bolt, .bell, .stickerRocket, .stickerPencil:
             Self.vividOrange
         case .dotYellow, .p3, .flagYellow, .star, .idea, .crown, .key, .stickerTrophy, .stickerBulb, .stickerMedal, .stickerSparkles:
             Self.vividYellow
         case .dotGreen, .p4, .prog100, .flagGreen, .book, .thumbsUp, .stickerBook, .stickerClover, .stickerCheck:
             Self.vividGreen
-        case .dotBlue, .p5, .prog25, .prog50, .prog75, .flagBlue, .pin, .tag, .clock, .link, .bookmark, .stickerMagnifier, .stickerCompass, .stickerGem:
+        case .dotTeal, .p5, .flagTeal, .stickerCompass:
+            Self.vividTeal
+        case .dotBlue, .p6, .prog25, .prog50, .prog75, .flagBlue, .pin, .tag, .clock, .link, .bookmark, .stickerMagnifier, .stickerGem:
             Self.vividBlue
-        case .dotPurple, .p6, .flagPurple, .question, .brain, .formula, .stickerPuzzle:
+        case .dotIndigo, .p7, .progReview, .flagIndigo:
+            Self.vividIndigo
+        case .dotPurple, .p8, .flagPurple, .question, .brain, .formula, .stickerPuzzle:
             Self.vividPurple
-        case .dotGray, .p7, .prog0, .flagGray:
+        case .dotGray, .p9, .prog0, .flagGray:
             Self.vividGray
         }
     }
@@ -353,6 +367,8 @@ extension NodeMarker {
         case .p5: 5
         case .p6: 6
         case .p7: 7
+        case .p8: 8
+        case .p9: 9
         default: nil
         }
     }
@@ -393,7 +409,7 @@ extension NodeMarker {
 
     var systemImage: String {
         switch self {
-        case .dotRed, .dotOrange, .dotYellow, .dotGreen, .dotBlue, .dotPurple, .dotGray:
+        case .dotRed, .dotOrange, .dotYellow, .dotGreen, .dotTeal, .dotBlue, .dotIndigo, .dotPurple, .dotGray:
             "circle.fill"
         case .p1: "1.square.fill"
         case .p2: "2.square.fill"
@@ -402,14 +418,18 @@ extension NodeMarker {
         case .p5: "5.square.fill"
         case .p6: "6.square.fill"
         case .p7: "7.square.fill"
+        case .p8: "8.square.fill"
+        case .p9: "9.square.fill"
         case .prog0: "circle"
         case .prog25: "chart.pie.fill"
         case .prog50: "circle.lefthalf.filled"
         case .prog75: "chart.pie.fill"
         case .prog100: "checkmark.circle.fill"
         case .progPause: "pause.circle.fill"
+        case .progReview: "eye.circle.fill"
+        case .progBlocked: "exclamationmark.circle.fill"
         case .progCancel: "xmark.circle.fill"
-        case .flagRed, .flagOrange, .flagYellow, .flagGreen, .flagBlue, .flagPurple, .flagGray:
+        case .flagRed, .flagOrange, .flagYellow, .flagGreen, .flagTeal, .flagBlue, .flagIndigo, .flagPurple, .flagGray:
             "flag.fill"
         case .star: "star.fill"
         case .fire: "flame.fill"
@@ -450,10 +470,10 @@ extension NodeMarker {
         }
     }
 
-    static let colorDots: [NodeMarker] = [.dotRed, .dotOrange, .dotYellow, .dotGreen, .dotBlue, .dotPurple, .dotGray]
-    static let priorities: [NodeMarker] = [.p1, .p2, .p3, .p4, .p5, .p6, .p7]
-    static let progresses: [NodeMarker] = [.prog0, .prog25, .prog50, .prog75, .prog100, .progPause, .progCancel]
-    static let flags: [NodeMarker] = [.flagRed, .flagOrange, .flagYellow, .flagGreen, .flagBlue, .flagPurple, .flagGray]
+    static let colorDots: [NodeMarker] = [.dotRed, .dotOrange, .dotYellow, .dotGreen, .dotTeal, .dotBlue, .dotIndigo, .dotPurple, .dotGray]
+    static let priorities: [NodeMarker] = [.p1, .p2, .p3, .p4, .p5, .p6, .p7, .p8, .p9]
+    static let progresses: [NodeMarker] = [.prog0, .prog25, .prog50, .prog75, .prog100, .progPause, .progReview, .progBlocked, .progCancel]
+    static let flags: [NodeMarker] = [.flagRed, .flagOrange, .flagYellow, .flagGreen, .flagTeal, .flagBlue, .flagIndigo, .flagPurple, .flagGray]
     static let symbols: [NodeMarker] = [
         .star, .fire, .heart, .idea, .question, .warning,
         .pin, .book, .bolt, .tag, .bell, .clock,
@@ -487,7 +507,7 @@ struct NodeMarkerBadgeView: View {
         } else if let p = marker.priorityNumber {
             Text("\(p)")
                 .font(.system(size: size * 0.68, weight: .heavy, design: .rounded))
-                .foregroundStyle(p == 3 ? Color.black.opacity(0.86) : Color.white)
+                .foregroundStyle(Color.white)
                 .frame(width: size, height: size)
                 .background(RoundedRectangle(cornerRadius: size * 0.30, style: .continuous).fill(marker.color))
         } else if let frac = marker.progressFraction {
@@ -506,11 +526,17 @@ struct NodeMarkerBadgeView: View {
                 }
             }
             .frame(width: size, height: size)
-        } else if marker == .progPause || marker == .progCancel {
+        } else if marker == .progPause || marker == .progCancel || marker == .progReview || marker == .progBlocked {
+            let icon: String = switch marker {
+            case .progPause: "pause.fill"
+            case .progReview: "eye.fill"
+            case .progBlocked: "exclamationmark"
+            default: "xmark"
+            }
             ZStack {
                 Circle().fill(marker.color)
-                Image(systemName: marker == .progPause ? "pause.fill" : "xmark")
-                    .font(.system(size: size * 0.48, weight: .heavy))
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.46, weight: .heavy))
                     .foregroundStyle(.white)
             }
             .frame(width: size, height: size)
@@ -719,18 +745,20 @@ extension MapTheme {
         case .pureLine: "纯境"
         case .clearFrame: "明线"
         case .plainPage: "素页"
-        case .inkDraft: "墨稿"
-        case .warmPaper: "雁皮"
-        case .mistSlate: "薄雾"
-        case .breezeGreen: "清风"
-        case .pulseCoral: "脉搏"
-        case .voyageBlue: "远航"
-        case .focusNight: "焦点"
+        // 浅色 (6 套单色系梯度)
+        case .inkDraft: "素墨"
+        case .mistSlate: "海盐"
+        case .breezeGreen: "松露"
+        case .warmPaper: "琥珀"
+        case .pulseCoral: "绯樱"
+        case .voyageBlue: "鸢尾"
+        // 深色 (6 套单色系梯度)
+        case .focusNight: "曜石"
         case .deepDive: "深潜"
-        case .nightChart: "夜图"
-        case .secretForest: "秘林"
-        case .volcano: "火山"
-        case .dreamLake: "梦湖"
+        case .secretForest: "幽林"
+        case .volcano: "熔岩"
+        case .nightChart: "绯夜"
+        case .dreamLake: "星渊"
         }
     }
 
@@ -739,7 +767,7 @@ extension MapTheme {
         self == .pureLine || self == .clearFrame || self == .plainPage
     }
 
-    /// Deeper subtopics (`depth >= 2`) use filled cards in 6 lush themes and clean underlines in the other 9.
+    /// Deeper subtopics (`depth >= 2`) use filled cards in lush themes and clean underlines in minimal ones.
     var usesSubtopicCards: Bool {
         palette.subtopicCardFill != nil
     }
@@ -749,72 +777,66 @@ extension MapTheme {
     func uiIconTint(for colorScheme: ColorScheme) -> Color {
         let isDarkUI = (colorScheme == .dark)
         switch self {
-        case .pureLine:
-            return isDarkUI ? Color(hex: 0xD8DCE4) : Color(hex: 0x3A3F47)
-        case .clearFrame:
-            return isDarkUI ? Color(hex: 0xE2E6EE) : Color(hex: 0x26292E)
-        case .plainPage:
-            return isDarkUI ? Color(hex: 0xE5E8EF) : Color(hex: 0x24262B)
-        case .inkDraft:
-            return isDarkUI ? Color(hex: 0xC8D0DC) : Color(hex: 0x3A3D42)
-        case .warmPaper:
-            return isDarkUI ? Color(hex: 0xD4BEAA) : Color(hex: 0x847362)
+        case .pureLine, .clearFrame, .plainPage, .inkDraft:
+            return isDarkUI ? Color(hex: 0xD2D7E0) : Color(hex: 0x2B313B)
         case .mistSlate:
-            return isDarkUI ? Color(hex: 0x9BB4DC) : Color(hex: 0x5D7290)
+            return isDarkUI ? Color(hex: 0x7AB4FA) : Color(hex: 0x2463B5)
         case .breezeGreen:
-            return isDarkUI ? Color(hex: 0x72CE66) : Color(hex: 0x4EA643)
+            return isDarkUI ? Color(hex: 0x5FD49A) : Color(hex: 0x1D7A4E)
+        case .warmPaper:
+            return isDarkUI ? Color(hex: 0xF2B863) : Color(hex: 0xB86A14)
         case .pulseCoral:
-            return isDarkUI ? Color(hex: 0xF09B67) : Color(hex: 0xD97D45)
+            return isDarkUI ? Color(hex: 0xF5849E) : Color(hex: 0xC42B52)
         case .voyageBlue:
-            return isDarkUI ? Color(hex: 0x66ABFA) : Color(hex: 0x3582DC)
+            return isDarkUI ? Color(hex: 0xB695FA) : Color(hex: 0x6735C9)
         case .focusNight:
-            return isDarkUI ? Color(hex: 0xE0E2E7) : Color(hex: 0x3C3E44)
+            return isDarkUI ? Color(hex: 0xE2E5EC) : Color(hex: 0x353942)
         case .deepDive:
-            return isDarkUI ? Color(hex: 0x96AAE0) : Color(hex: 0x4B5F96)
-        case .nightChart:
-            return isDarkUI ? Color(hex: 0xB49AE0) : Color(hex: 0x785CA8)
+            return isDarkUI ? Color(hex: 0x5AC2FA) : Color(hex: 0x1D5C8A)
         case .secretForest:
-            return isDarkUI ? Color(hex: 0x9CB34B) : Color(hex: 0x687A28)
+            return isDarkUI ? Color(hex: 0x52D9A6) : Color(hex: 0x1B6B4F)
         case .volcano:
-            return isDarkUI ? Color(hex: 0xCC7B58) : Color(hex: 0x9A5436)
+            return isDarkUI ? Color(hex: 0xF5A84B) : Color(hex: 0x9C5514)
+        case .nightChart:
+            return isDarkUI ? Color(hex: 0xF57D96) : Color(hex: 0x9C2847)
         case .dreamLake:
-            return isDarkUI ? Color(hex: 0x6AB3B2) : Color(hex: 0x417E7D)
+            return isDarkUI ? Color(hex: 0xB599FA) : Color(hex: 0x57399E)
         }
     }
 
-    /// Title accent colour displayed inside `ThemeSwatchCard` matching reference design.
+    /// Title accent colour displayed inside `ThemeSwatchCard`.
     var cardTitleColor: Color {
         switch self {
         case .pureLine, .clearFrame, .plainPage, .inkDraft:
-            Color(hex: 0x26282C)
-        case .warmPaper:
-            Color(hex: 0x7E6B58)
+            Color(hex: 0x1F242D)
         case .mistSlate:
-            Color(hex: 0x5C708E)
+            Color(hex: 0x1D4E89)
         case .breezeGreen:
-            Color(hex: 0x52A847)
+            Color(hex: 0x166534)
+        case .warmPaper:
+            Color(hex: 0x9A4B0C)
         case .pulseCoral:
-            Color(hex: 0xD97D46)
+            Color(hex: 0xA81D42)
         case .voyageBlue:
-            Color(hex: 0x3684DF)
+            Color(hex: 0x5528B0)
         case .focusNight:
-            Color(hex: 0xECEDF0)
+            Color(hex: 0xECEDF2)
         case .deepDive:
-            Color(hex: 0xB8C6EA)
-        case .nightChart:
-            Color(hex: 0xCDBCEE)
+            Color(hex: 0x93D5FA)
         case .secretForest:
-            Color(hex: 0xB7C86C)
+            Color(hex: 0x86E5C0)
         case .volcano:
-            Color(hex: 0xDFA287)
+            Color(hex: 0xF7C179)
+        case .nightChart:
+            Color(hex: 0xFAA4B6)
         case .dreamLake:
-            Color(hex: 0x8ECACA)
+            Color(hex: 0xCBB8FA)
         }
     }
 
     var palette: MapPalette {
         switch self {
-        // MARK: Minimalist Light (3)
+        // MARK: Legacy Minimalist Light (retained for backward compatibility)
         case .pureLine:
             MapPalette(
                 canvas: Color(hex: 0xFFFFFF), dotGrid: Color(hex: 0xE7E9EE),
@@ -849,140 +871,140 @@ extension MapTheme {
                 previewHexes: [0xFFFFFF, 0x2C2E33, 0xC2C6CE, 0xC2C6CE]
             )
 
-        // MARK: Tinted Light (6)
-        case .inkDraft:
+        // MARK: 浅色 — 6 Single-Hue Monochromatic Light Depth Gradients
+        case .inkDraft: // 素墨（灰阶单色）
             MapPalette(
-                canvas: Color(hex: 0xF6F7F9), dotGrid: Color(hex: 0xDFE2E8),
-                rootFill: Color(hex: 0x3A3D42), rootText: .white,
-                primaryCardFill: Color(hex: 0xDCDEE4), subtopicCardFill: nil,
-                text: Color(hex: 0x202328), secondaryText: Color(hex: 0x68707C),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0xECEEF2),
-                branches: [Color(hex: 0x7A808C)],
+                canvas: Color(hex: 0xF9FAFB), dotGrid: Color(hex: 0xE2E6EC),
+                rootFill: Color(hex: 0x1F242D), rootText: .white,
+                primaryCardFill: Color(hex: 0xDCE1E8), subtopicCardFill: Color(hex: 0xEEF1F5),
+                text: Color(hex: 0x1F242D), secondaryText: Color(hex: 0x5A6372),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0xEEF1F5),
+                branches: [Color(hex: 0x646E7D)],
                 isDark: false,
-                previewHexes: [0xF6F7F9, 0x3A3D42, 0xDCDEE4, 0xC8CCD4]
+                previewHexes: [0xF9FAFB, 0x1F242D, 0xDCE1E8, 0xEEF1F5]
             )
-        case .warmPaper:
+        case .mistSlate: // 海盐（冷蓝单色）
             MapPalette(
-                canvas: Color(hex: 0xFAF8F5), dotGrid: Color(hex: 0xE5DFD6),
-                rootFill: Color(hex: 0x857462), rootText: .white,
-                primaryCardFill: Color(hex: 0xE0DBD3), subtopicCardFill: nil,
-                text: Color(hex: 0x342C24), secondaryText: Color(hex: 0x7C7063),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0xEFECE6),
-                branches: [Color(hex: 0x9C8D7C)],
+                canvas: Color(hex: 0xF6FAFE), dotGrid: Color(hex: 0xD8E7F8),
+                rootFill: Color(hex: 0x1D5BA6), rootText: .white,
+                primaryCardFill: Color(hex: 0xCCE1FA), subtopicCardFill: Color(hex: 0xE6F1FD),
+                text: Color(hex: 0x142E4F), secondaryText: Color(hex: 0x4A6B94),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0xE6F1FD),
+                branches: [Color(hex: 0x3B7DD1)],
                 isDark: false,
-                previewHexes: [0xFAF8F5, 0x857462, 0xE0DBD3, 0xCCC4B8]
+                previewHexes: [0xF6FAFE, 0x1D5BA6, 0xCCE1FA, 0xE6F1FD]
             )
-        case .mistSlate:
+        case .breezeGreen: // 松露（森绿单色）
             MapPalette(
-                canvas: Color(hex: 0xF4F7FB), dotGrid: Color(hex: 0xDCE3EE),
-                rootFill: Color(hex: 0x687A96), rootText: .white,
-                primaryCardFill: Color(hex: 0xD5DDE9), subtopicCardFill: nil,
-                text: Color(hex: 0x222C3A), secondaryText: Color(hex: 0x66768C),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0xE7ECF4),
-                branches: [Color(hex: 0x7B8FA8)],
+                canvas: Color(hex: 0xF5FBF8), dotGrid: Color(hex: 0xD4ECDF),
+                rootFill: Color(hex: 0x1B7349), rootText: .white,
+                primaryCardFill: Color(hex: 0xC6EAD7), subtopicCardFill: Color(hex: 0xE4F6EC),
+                text: Color(hex: 0x123826), secondaryText: Color(hex: 0x45735C),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0xE4F6EC),
+                branches: [Color(hex: 0x2F9664)],
                 isDark: false,
-                previewHexes: [0xF4F7FB, 0x687A96, 0xD5DDE9, 0xBCC8DA]
+                previewHexes: [0xF5FBF8, 0x1B7349, 0xC6EAD7, 0xE4F6EC]
             )
-        case .breezeGreen:
+        case .warmPaper: // 琥珀（暖金单色）
             MapPalette(
-                canvas: Color(hex: 0xF6FBF5), dotGrid: Color(hex: 0xDAE9D8),
-                rootFill: Color(hex: 0x5FB353), rootText: .white,
-                primaryCardFill: Color(hex: 0xD2ECCF), subtopicCardFill: Color(hex: 0xE7F5E5),
-                text: Color(hex: 0x1E331B), secondaryText: Color(hex: 0x5C7A58),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0xE7F5E5),
-                branches: [Color(hex: 0x6BBD5F)],
+                canvas: Color(hex: 0xFFFBF3), dotGrid: Color(hex: 0xF2E3C9),
+                rootFill: Color(hex: 0xB86214), rootText: .white,
+                primaryCardFill: Color(hex: 0xF8DFB8), subtopicCardFill: Color(hex: 0xFCF0DB),
+                text: Color(hex: 0x42250A), secondaryText: Color(hex: 0x8A633D),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0xFCF0DB),
+                branches: [Color(hex: 0xD4802A)],
                 isDark: false,
-                previewHexes: [0xF6FBF5, 0x5FB353, 0xD2ECCF, 0xE7F5E5]
+                previewHexes: [0xFFFBF3, 0xB86214, 0xF8DFB8, 0xFCF0DB]
             )
-        case .pulseCoral:
+        case .pulseCoral: // 绯樱（玫瑰单色）
             MapPalette(
-                canvas: Color(hex: 0xFDF8F5), dotGrid: Color(hex: 0xEFE0D7),
-                rootFill: Color(hex: 0xDF8751), rootText: .white,
-                primaryCardFill: Color(hex: 0xF7DDD0), subtopicCardFill: Color(hex: 0xFCEEE6),
-                text: Color(hex: 0x382419), secondaryText: Color(hex: 0x886856),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0xFCEEE6),
-                branches: [Color(hex: 0xE39362)],
+                canvas: Color(hex: 0xFFF7F9), dotGrid: Color(hex: 0xF5D8E0),
+                rootFill: Color(hex: 0xC22952), rootText: .white,
+                primaryCardFill: Color(hex: 0xF8CFD9), subtopicCardFill: Color(hex: 0xFDE8ED),
+                text: Color(hex: 0x471222), secondaryText: Color(hex: 0x8E4C5F),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0xFDE8ED),
+                branches: [Color(hex: 0xDC4C72)],
                 isDark: false,
-                previewHexes: [0xFDF8F5, 0xDF8751, 0xF7DDD0, 0xFCEEE6]
+                previewHexes: [0xFFF7F9, 0xC22952, 0xF8CFD9, 0xFDE8ED]
             )
-        case .voyageBlue:
+        case .voyageBlue: // 鸢尾（紫罗兰单色）
             MapPalette(
-                canvas: Color(hex: 0xF4F8FD), dotGrid: Color(hex: 0xDAE5F3),
-                rootFill: Color(hex: 0x3E8CE4), rootText: .white,
-                primaryCardFill: Color(hex: 0xCBE0F8), subtopicCardFill: Color(hex: 0xE3EFFC),
-                text: Color(hex: 0x1A2B40), secondaryText: Color(hex: 0x5E7693),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0xE3EFFC),
-                branches: [Color(hex: 0x4E96E8)],
+                canvas: Color(hex: 0xFAF8FF), dotGrid: Color(hex: 0xE3DBF8),
+                rootFill: Color(hex: 0x6234C2), rootText: .white,
+                primaryCardFill: Color(hex: 0xDDD1FA), subtopicCardFill: Color(hex: 0xEFE9FD),
+                text: Color(hex: 0x26144F), secondaryText: Color(hex: 0x634E91),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0xEFE9FD),
+                branches: [Color(hex: 0x7E54DB)],
                 isDark: false,
-                previewHexes: [0xF4F8FD, 0x3E8CE4, 0xCBE0F8, 0xE3EFFC]
+                previewHexes: [0xFAF8FF, 0x6234C2, 0xDDD1FA, 0xEFE9FD]
             )
 
-        // MARK: Dark (6)
-        case .focusNight:
+        // MARK: 深色 — 6 Single-Hue Monochromatic Dark Depth Gradients
+        case .focusNight: // 曜石（灰阶暗色）
             MapPalette(
-                canvas: Color(hex: 0x1D1E22), dotGrid: Color(hex: 0x31333A),
-                rootFill: Color(hex: 0xD4D6DA), rootText: Color(hex: 0x18191C),
-                primaryCardFill: Color(hex: 0x4E5057), subtopicCardFill: nil,
-                text: Color(hex: 0xECEDF0), secondaryText: Color(hex: 0x9CA0AA),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0x2F3137),
-                branches: [Color(hex: 0x7A7E88)],
+                canvas: Color(hex: 0x14161A), dotGrid: Color(hex: 0x282C34),
+                rootFill: Color(hex: 0xDFE3EA), rootText: Color(hex: 0x14161A),
+                primaryCardFill: Color(hex: 0x323742), subtopicCardFill: Color(hex: 0x22262E),
+                text: Color(hex: 0xECEFF4), secondaryText: Color(hex: 0x9AA2B0),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0x22262E),
+                branches: [Color(hex: 0x757D8C)],
                 isDark: true,
-                previewHexes: [0x1D1E22, 0xD4D6DA, 0x55575E, 0x55575E]
+                previewHexes: [0x14161A, 0xDFE3EA, 0x323742, 0x22262E]
             )
-        case .deepDive:
+        case .deepDive: // 深潜（深蓝暗色）
             MapPalette(
-                canvas: Color(hex: 0x0F1424), dotGrid: Color(hex: 0x232B44),
-                rootFill: Color(hex: 0x8496C6), rootText: Color(hex: 0x0D1220),
-                primaryCardFill: Color(hex: 0x2B3554), subtopicCardFill: nil,
-                text: Color(hex: 0xE6ECFA), secondaryText: Color(hex: 0x8E9CC2),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0x1D253C),
-                branches: [Color(hex: 0x5B6E9E)],
+                canvas: Color(hex: 0x0E1624), dotGrid: Color(hex: 0x1E2D47),
+                rootFill: Color(hex: 0x3B9AE8), rootText: Color(hex: 0xFFFFFF),
+                primaryCardFill: Color(hex: 0x1C3454), subtopicCardFill: Color(hex: 0x15253D),
+                text: Color(hex: 0xE6F0FC), secondaryText: Color(hex: 0x8BA8CC),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0x15253D),
+                branches: [Color(hex: 0x4A89C4)],
                 isDark: true,
-                previewHexes: [0x0F1424, 0x8496C6, 0x2B3554, 0x3E4D76]
+                previewHexes: [0x0E1624, 0x3B9AE8, 0x1C3454, 0x15253D]
             )
-        case .nightChart:
+        case .secretForest: // 幽林（深绿暗色）
             MapPalette(
-                canvas: Color(hex: 0x161020), dotGrid: Color(hex: 0x2C223D),
-                rootFill: Color(hex: 0x9F84C6), rootText: Color(hex: 0x160F22),
-                primaryCardFill: Color(hex: 0x3E3054), subtopicCardFill: nil,
-                text: Color(hex: 0xEFEAF8), secondaryText: Color(hex: 0xA292BE),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0x281F38),
-                branches: [Color(hex: 0x735B98)],
+                canvas: Color(hex: 0x0E1A16), dotGrid: Color(hex: 0x1D332B),
+                rootFill: Color(hex: 0x2FB580), rootText: Color(hex: 0xFFFFFF),
+                primaryCardFill: Color(hex: 0x193D30), subtopicCardFill: Color(hex: 0x132B22),
+                text: Color(hex: 0xE4F5EE), secondaryText: Color(hex: 0x82B5A0),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0x132B22),
+                branches: [Color(hex: 0x3B9B74)],
                 isDark: true,
-                previewHexes: [0x161020, 0x9F84C6, 0x3E3054, 0x544172]
+                previewHexes: [0x0E1A16, 0x2FB580, 0x193D30, 0x132B22]
             )
-        case .secretForest:
+        case .volcano: // 熔岩（暖琥珀暗色）
             MapPalette(
-                canvas: Color(hex: 0x131610), dotGrid: Color(hex: 0x272D20),
-                rootFill: Color(hex: 0x768732), rootText: Color(hex: 0xF7F9EE),
-                primaryCardFill: Color(hex: 0x31391B), subtopicCardFill: Color(hex: 0x232915),
-                text: Color(hex: 0xE8EEDE), secondaryText: Color(hex: 0x95A182),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0x232915),
-                branches: [Color(hex: 0x62712B)],
+                canvas: Color(hex: 0x1A140F), dotGrid: Color(hex: 0x33271D),
+                rootFill: Color(hex: 0xD9822B), rootText: Color(hex: 0xFFFFFF),
+                primaryCardFill: Color(hex: 0x472D18), subtopicCardFill: Color(hex: 0x2E1F13),
+                text: Color(hex: 0xF7ECE0), secondaryText: Color(hex: 0xC29F7E),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0x2E1F13),
+                branches: [Color(hex: 0xB87332)],
                 isDark: true,
-                previewHexes: [0x131610, 0x768732, 0x31391B, 0x232915]
+                previewHexes: [0x1A140F, 0xD9822B, 0x472D18, 0x2E1F13]
             )
-        case .volcano:
+        case .nightChart: // 绯夜（深玫红暗色）
             MapPalette(
-                canvas: Color(hex: 0x1A120F), dotGrid: Color(hex: 0x33241E),
-                rootFill: Color(hex: 0x9E5A3C), rootText: Color(hex: 0xFDF5F0),
-                primaryCardFill: Color(hex: 0x482A1E), subtopicCardFill: Color(hex: 0x321E16),
-                text: Color(hex: 0xF4E8E2), secondaryText: Color(hex: 0xAF9285),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0x321E16),
-                branches: [Color(hex: 0x824B33)],
+                canvas: Color(hex: 0x1B1216), dotGrid: Color(hex: 0x36222B),
+                rootFill: Color(hex: 0xDC5374), rootText: Color(hex: 0xFFFFFF),
+                primaryCardFill: Color(hex: 0x4A1E2E), subtopicCardFill: Color(hex: 0x301720),
+                text: Color(hex: 0xF8E8EC), secondaryText: Color(hex: 0xC48E9D),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0x301720),
+                branches: [Color(hex: 0xB84A67)],
                 isDark: true,
-                previewHexes: [0x1A120F, 0x9E5A3C, 0x482A1E, 0x321E16]
+                previewHexes: [0x1B1216, 0xDC5374, 0x4A1E2E, 0x301720]
             )
-        case .dreamLake:
+        case .dreamLake: // 星渊（深紫暗色）
             MapPalette(
-                canvas: Color(hex: 0x0E1819), dotGrid: Color(hex: 0x1F3234),
-                rootFill: Color(hex: 0x4E8A89), rootText: Color(hex: 0xF2FAFA),
-                primaryCardFill: Color(hex: 0x203C3E), subtopicCardFill: Color(hex: 0x172B2D),
-                text: Color(hex: 0xE4F2F2), secondaryText: Color(hex: 0x86A8A8),
-                topicFillOpacity: 1.0, boxFill: Color(hex: 0x172B2D),
-                branches: [Color(hex: 0x3E7171)],
+                canvas: Color(hex: 0x141121), dotGrid: Color(hex: 0x292242),
+                rootFill: Color(hex: 0x8A64E8), rootText: Color(hex: 0xFFFFFF),
+                primaryCardFill: Color(hex: 0x332459), subtopicCardFill: Color(hex: 0x221A3B),
+                text: Color(hex: 0xEFEAFC), secondaryText: Color(hex: 0xA696CC),
+                topicFillOpacity: 1.0, boxFill: Color(hex: 0x221A3B),
+                branches: [Color(hex: 0x7657BF)],
                 isDark: true,
-                previewHexes: [0x0E1819, 0x4E8A89, 0x203C3E, 0x172B2D]
+                previewHexes: [0x141121, 0x8A64E8, 0x332459, 0x221A3B]
             )
         }
     }
@@ -1174,10 +1196,14 @@ struct MapAppearanceInspector: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
                     .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                    .contentShape(Circle())
             }
-            .nativeGlassButton()
-            .buttonBorderShape(.circle)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
     }
 
@@ -1373,10 +1399,10 @@ struct MapAppearanceInspector: View {
                     .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8)
             )
 
-            // 2. Seven-Colour Rainbow Branch Palettes (`晴虹 · 霜岩 · 轻云 · 丹青 · 青瓷 · 烟雨`) + `分层润色 / 仅线条`
+            // 2.「彩色」— 6 Original Multi-Branch Colour Palettes (`极光 · 峡湾 · 植境 · 陶韵 · 珊瑚 · 暮绸`)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("七彩分支色板")
+                    Text("彩色")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.leading, 2)
@@ -1392,13 +1418,6 @@ struct MapAppearanceInspector: View {
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 152)
-
-                        Button("关闭七彩") {
-                            store.setMapRainbowScheme(.none)
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -1408,14 +1427,17 @@ struct MapAppearanceInspector: View {
                             scheme: scheme,
                             isSelected: store.mapRainbowScheme == scheme
                         ) {
-                            store.setMapRainbowScheme(store.mapRainbowScheme == scheme ? .none : scheme)
+                            store.setMapRainbowScheme(scheme)
+                            if store.mapTheme.isDarkTheme {
+                                store.setMapTheme(.inkDraft)
+                            }
                         }
                     }
                 }
             }
 
-            // 3. Minimalist, Light, and Dark Base Theme Grids (3 columns)
-            ForEach(MapTheme.Tier.allCases, id: \.self) { tier in
+            // 3.「浅色」(6) &「深色」(6) — Single-Hue Monochromatic Depth Gradients
+            ForEach([MapTheme.Tier.light, MapTheme.Tier.dark], id: \.self) { tier in
                 VStack(alignment: .leading, spacing: 9) {
                     Text(tier.title)
                         .font(.subheadline.weight(.semibold))
@@ -1426,8 +1448,9 @@ struct MapAppearanceInspector: View {
                         ForEach(MapTheme.themes(in: tier), id: \.self) { theme in
                             ThemeSwatchCard(
                                 theme: theme,
-                                isSelected: store.mapTheme == theme
+                                isSelected: store.mapRainbowScheme == .none && store.mapTheme == theme
                             ) {
+                                store.setMapRainbowScheme(.none)
                                 store.setMapTheme(theme)
                                 app.preferences.defaultMapTheme = theme
                             }

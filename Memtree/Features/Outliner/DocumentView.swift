@@ -97,7 +97,7 @@ struct DocumentView: View {
     }
 
     private var isCardDeck: Bool {
-        store.document?.isCardDeck == true
+        app.document(store.documentID)?.isCardDeck ?? (store.document?.isCardDeck == true)
     }
 
     /// When viewing a mind map canvas directly, synchronize top navigation bar & Liquid Glass
@@ -301,7 +301,8 @@ struct DocumentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 220)
+                .labelsHidden()
+                .fixedSize()
                 .help("切换导图 / 大纲 / 左右分屏视图")
             }
 
@@ -341,17 +342,18 @@ struct DocumentView: View {
                 moreOverflowMenu
             }
         } else {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     app.presentNewStandaloneCard(deckID: store.documentID)
                 } label: {
-                    Label("新建卡片", systemImage: "plus")
+                    Image(systemName: "plus")
                 }
-
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     store.exportApkg()
                 } label: {
-                    Label("导出牌组", systemImage: "square.and.arrow.up")
+                    Image(systemName: "square.and.arrow.up")
                 }
             }
         }

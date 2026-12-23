@@ -18,7 +18,7 @@ enum AppSection: String, Hashable, Identifiable, CaseIterable {
         case .mindMap: "文件"
         case .cards: "卡片"
         case .statistics: "统计"
-        case .settings: "设置"
+        case .settings: "我的"
         }
     }
 
@@ -27,7 +27,7 @@ enum AppSection: String, Hashable, Identifiable, CaseIterable {
         case .mindMap: "文件"
         case .cards: "卡片"
         case .statistics: "统计"
-        case .settings: "设置"
+        case .settings: "我的"
         }
     }
 
@@ -36,7 +36,7 @@ enum AppSection: String, Hashable, Identifiable, CaseIterable {
         case .mindMap: "folder"
         case .cards: "rectangle.stack"
         case .statistics: "chart.bar.xaxis"
-        case .settings: "gearshape"
+        case .settings: "person.crop.circle"
         }
     }
 

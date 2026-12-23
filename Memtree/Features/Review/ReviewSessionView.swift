@@ -26,6 +26,8 @@ struct ReviewSessionView: View {
     @State private var editTypedChars = 0
     @State private var swipeOffset: CGSize = .zero
     @State private var showScratchpad = false
+    @State private var showMnemonicSheet = false
+    @State private var showReviewSettings = false
     @FocusState private var isScratchpadFocused: Bool
 
     private var speech: SpeechManager { SpeechManager.shared }
@@ -33,6 +35,10 @@ struct ReviewSessionView: View {
     // Anti-misfire thresholds (more than 2x horizontal & nearly 3x vertical distance + strict angle lock)
     private static let horizontalSwipeThreshold: CGFloat = 148
     private static let upwardSwipeThreshold: CGFloat = 188
+
+    private var currentMnemonic: String {
+        MnemonicCodec.extract(from: session.currentNode?.note)
+    }
 
     private var canSwipeToGrade: Bool {
         app.preferences.enableSwipeToGrade && session.revealed && !session.hasMoreBranchItemsToReveal
@@ -95,12 +101,17 @@ struct ReviewSessionView: View {
             } else if let projection = session.projection {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        breadcrumbRow(projection)
+                        if app.preferences.showCardBreadcrumb {
+                            breadcrumbRow(projection)
+                        }
 
                         CardFace(
                             projection: projection,
                             revealed: session.revealed,
                             visibleBranchLimit: session.revealedBranchCount,
+                            fontScale: app.preferences.reviewFontScale,
+                            bgPreset: app.preferences.reviewCardBgPreset,
+                            textAlignment: app.preferences.reviewTextAlignment,
                             onDoubleTap: handleDoubleTapReveal,
                             onRequestReveal: {
                                 if !session.revealed {
@@ -120,7 +131,7 @@ struct ReviewSessionView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 6)
-                                .background(Capsule().fill(preview.tint))
+                                .background(Capsule().fill(app.preferences.gradeColor(for: preview)))
                                 .padding(.top, 12)
                                 .transition(.scale.combined(with: .opacity))
                             }
@@ -150,6 +161,36 @@ struct ReviewSessionView: View {
                                     }
                                 }
                         )
+
+                        if !currentMnemonic.isEmpty {
+                            Button {
+                                showMnemonicSheet = true
+                            } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "lightbulb.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.orange)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("助记")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.orange)
+                                        Text(currentMnemonic)
+                                            .font(.callout)
+                                            .foregroundStyle(.primary)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                                .padding(12)
+                                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
 
                         if !session.revealed && session.isScratchpadEnabled {
                             scratchpadInputCard
@@ -204,11 +245,25 @@ struct ReviewSessionView: View {
         }
         .onChange(of: session.position) { _, _ in
             swipeOffset = .zero
+            if app.preferences.autoCloseScratchpadOnNextCard {
+                showScratchpad = false
+            }
         }
         .onDisappear {
             SpeechManager.shared.stop()
         }
         .sheet(isPresented: $session.isEditing) { editSheet }
+        .sheet(isPresented: $showMnemonicSheet) {
+            ReviewMnemonicSheet(initialText: currentMnemonic) { updatedMnemonic in
+                guard let node = session.currentNode else { return }
+                let mergedNote = MnemonicCodec.updating(note: node.note, mnemonic: updatedMnemonic)
+                session.saveEdit(content: node.content, note: mergedNote, typedCount: 0)
+            }
+        }
+        .sheet(isPresented: $showReviewSettings) {
+            ReviewSettingsSheet()
+                .environment(app)
+        }
         #if os(macOS)
         .frame(minWidth: 660, minHeight: 560)
         #endif
@@ -250,14 +305,13 @@ struct ReviewSessionView: View {
         )
     }
 
-    // MARK: Compact Single-Line Top Bar (Item #16: No wrapping on 今日复习 1/41, icon-only 熟悉)
+    // MARK: Clean Minimal Top Bar (Title, Progress, Undo)
 
     private var topBar: some View {
-        let shortcutsActive = !isScratchpadFocused
         let currentIndex = min(session.position + 1, max(session.total, 1))
 
         return VStack(spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Button {
                     close()
                 } label: {
@@ -286,143 +340,15 @@ struct ReviewSessionView: View {
 
                 Spacer(minLength: 4)
 
-                if let card = session.card, !session.finished {
-                    HStack(spacing: 2) {
-                        // 0. 手写草稿纸 (PencilKit / macOS Canvas)
-                        Button {
-                            withAnimation(.spring(duration: 0.24)) {
-                                showScratchpad.toggle()
-                            }
-                        } label: {
-                            Image(systemName: showScratchpad ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(showScratchpad ? .orange : .primary)
-                                .frame(width: 28, height: 28)
-                        }
-                        .bareReviewShortcut("d", enabled: shortcutsActive)
-                        .help(showScratchpad ? "收起草稿纸 (D)" : "打开草稿纸 (D)")
-
-                        // 1. 离线语音朗读
-                        Button {
-                            speech.toggleSpeak(session.speechText)
-                        } label: {
-                            Image(systemName: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .symbolEffect(.bounce, value: speech.isSpeaking)
-                                .frame(width: 28, height: 28)
-                        }
-                        .bareReviewShortcut("v", enabled: shortcutsActive)
-                        .help(speech.isSpeaking ? "停止朗读 (V)" : "离线语音朗读 (V)")
-
-                        // 2. 收藏 (Star)
-                        Button {
-                            session.toggleStar()
-                        } label: {
-                            Image(systemName: card.isStarred ? "star.fill" : "star")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(card.isStarred ? .yellow : .primary)
-                                .frame(width: 28, height: 28)
-                        }
-                        .bareReviewShortcut("s", enabled: shortcutsActive)
-                        .help(card.isStarred ? "取消收藏 (S)" : "收藏卡片 (S)")
-
-                        // 3. 分类旗标 (Icon-only in compact header so custom flag names never wrap the title)
-                        Menu {
-                            FlagPickerMenuContent(selected: card.flag) { flag in
-                                session.setFlag(flag)
-                            }
-                        } label: {
-                            Image(systemName: card.flag == .none ? "flag" : "flag.fill")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(card.flag == .none ? .primary : card.flag.color)
-                                .frame(width: 28, height: 28)
-                        }
-                        .menuIndicator(.hidden)
-                        .help("设置多色分类旗标")
-
-                        // 4. 熟悉（仅保留图标，不带文字防止换行）
-                        Button {
-                            session.markCurrentFamiliar()
-                        } label: {
-                            Image(systemName: "checkmark.seal")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.green)
-                                .frame(width: 28, height: 28)
-                                .background(Color.green.opacity(0.12), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .bareReviewShortcut("f", enabled: shortcutsActive)
-                        .help("标记为已熟悉，后续不再安排复习 (F)")
-                    }
-                }
-
                 Button { session.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14.5, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: 26, height: 28)
+                        .frame(width: 28, height: 28)
                 }
                 .disabled(!session.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
                 .help("撤销上一步 (⌘Z)")
-
-                if !session.finished {
-                    Menu {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                session.isScratchpadEnabled.toggle()
-                                if session.isScratchpadEnabled && !session.revealed {
-                                    DispatchQueue.main.async { isScratchpadFocused = true }
-                                } else {
-                                    isScratchpadFocused = false
-                                }
-                            }
-                        } label: {
-                            Label(
-                                session.isScratchpadEnabled ? "关闭默写校验" : "开启默写校验",
-                                systemImage: session.isScratchpadEnabled ? "checkmark" : "character.textbox"
-                            )
-                        }
-
-                        if !session.isCurrentDocumentCardDeck {
-                            Button { session.showContext.toggle() } label: {
-                                Label {
-                                    Text(session.showContext ? "隐藏导图脉络" : "导图脉络定位")
-                                } icon: {
-                                    Image.mindMapModeIcon
-                                }
-                            }
-                        }
-                        Button { beginEdit() } label: {
-                            Label("编辑卡片内容", systemImage: "pencil")
-                        }
-                        if let card = session.card {
-                            Button {
-                                app.open(card.documentID, revealing: card.nodeID)
-                                close()
-                            } label: {
-                                Label(
-                                    session.isCurrentDocumentCardDeck ? "打开所属牌组" : "在思维导图中打开",
-                                    systemImage: session.isCurrentDocumentCardDeck ? "rectangle.stack" : "arrow.up.forward.app"
-                                )
-                            }
-                        }
-                        Divider()
-                        Button { session.skip() } label: {
-                            Label("跳过此卡", systemImage: "forward")
-                        }
-                        Button { session.suspendCurrent() } label: {
-                            Label("暂停此卡", systemImage: "pause.circle")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 15.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 26, height: 28)
-                    }
-                    .menuIndicator(.hidden)
-                }
             }
             .buttonStyle(.borderless)
             .tint(.primary)
@@ -468,12 +394,12 @@ struct ReviewSessionView: View {
         }
     }
 
-    // MARK: Frameless Low-Profile Bottom Bar (Item #16: No glass ring around grade buttons, pushed lower for max card space)
+    // MARK: Bottom Grade Buttons + Customizable Tool Strip (`画板 · 朗读 · 助记 · 编辑 · 收藏 · 旗标 · 熟悉 · 更多`)
 
     @ViewBuilder
     private var bottomBar: some View {
         let shortcutsActive = !isScratchpadFocused
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             if session.revealed {
                 if session.hasMoreBranchItemsToReveal {
                     HStack(spacing: 8) {
@@ -505,13 +431,14 @@ struct ReviewSessionView: View {
                     }
                 }
 
-                // Direct 3-option row without outer glass box, positioned low near bottom safe area
+                // Direct 3-option row without outer glass box
                 HStack(spacing: 10) {
                     ForEach(Array(CardGrade.allCases.enumerated()), id: \.element) { index, grade in
                         GradeOptionButton(
                             grade: grade,
                             shortcutIndex: index + 1,
-                            interval: app.preferences.showIntervalPreview && session.updatesSchedule ? session.intervalLabel(grade) : nil
+                            interval: app.preferences.showIntervalPreview && session.updatesSchedule ? session.intervalLabel(grade) : nil,
+                            customAccent: app.preferences.gradeColor(for: grade)
                         ) {
                             session.grade(grade)
                         }
@@ -559,11 +486,199 @@ struct ReviewSessionView: View {
                 .bareReviewShortcut(.space, enabled: shortcutsActive)
                 .help("显示答案（按空格或双击卡片区域）")
             }
+
+            if let card = session.card, !session.finished {
+                reviewBottomToolStrip(card: card, shortcutsActive: shortcutsActive)
+            }
         }
-        .frame(maxWidth: 480)
-        .padding(.horizontal, 18)
+        .frame(maxWidth: 540)
+        .padding(.horizontal, 14)
         .padding(.top, 4)
-        .padding(.bottom, 4)
+        .padding(.bottom, 6)
+    }
+
+    private func reviewBottomToolStrip(card: Flashcard, shortcutsActive: Bool) -> some View {
+        let tools = app.preferences.visibleReviewTools
+        return HStack(spacing: 2) {
+            ForEach(tools) { tool in
+                reviewBottomToolButton(tool, card: card, shortcutsActive: shortcutsActive)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func reviewBottomToolButton(_ tool: ReviewToolItem, card: Flashcard, shortcutsActive: Bool) -> some View {
+        switch tool {
+        case .scratchpad:
+            Button {
+                withAnimation(.spring(duration: 0.24)) {
+                    showScratchpad.toggle()
+                }
+            } label: {
+                toolLabel(
+                    icon: showScratchpad ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle",
+                    title: "画板",
+                    tint: showScratchpad ? .orange : .secondary
+                )
+            }
+            .buttonStyle(.plain)
+            .bareReviewShortcut("d", enabled: shortcutsActive)
+            .help("草稿画板 (D)")
+
+        case .speak:
+            Button {
+                speech.toggleSpeak(session.speechText)
+            } label: {
+                toolLabel(
+                    icon: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2",
+                    title: "朗读",
+                    tint: speech.isSpeaking ? .accentColor : .secondary
+                )
+            }
+            .buttonStyle(.plain)
+            .bareReviewShortcut("v", enabled: shortcutsActive)
+            .help("离线语音朗读 (V)")
+
+        case .mnemonic:
+            Button {
+                showMnemonicSheet = true
+            } label: {
+                toolLabel(
+                    icon: currentMnemonic.isEmpty ? "lightbulb" : "lightbulb.fill",
+                    title: "助记",
+                    tint: currentMnemonic.isEmpty ? .secondary : .orange
+                )
+            }
+            .buttonStyle(.plain)
+            .help("添加或查看助记")
+
+        case .edit:
+            Button {
+                beginEdit()
+            } label: {
+                toolLabel(icon: "pencil", title: "编辑", tint: .secondary)
+            }
+            .buttonStyle(.plain)
+            .help("编辑卡片 (E)")
+
+        case .star:
+            Button {
+                session.toggleStar()
+            } label: {
+                toolLabel(
+                    icon: card.isStarred ? "star.fill" : "star",
+                    title: "收藏",
+                    tint: card.isStarred ? .orange : .secondary
+                )
+            }
+            .buttonStyle(.plain)
+            .bareReviewShortcut("s", enabled: shortcutsActive)
+            .help(card.isStarred ? "取消收藏 (S)" : "收藏卡片 (S)")
+
+        case .flag:
+            Menu {
+                FlagPickerMenuContent(selected: card.flag) { flag in
+                    session.setFlag(flag)
+                }
+            } label: {
+                toolLabel(
+                    icon: card.flag == .none ? "flag" : "flag.fill",
+                    title: "旗标",
+                    tint: card.flag == .none ? .secondary : card.flag.color
+                )
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .help("设置旗标")
+
+        case .familiar:
+            Button {
+                session.markCurrentFamiliar()
+            } label: {
+                toolLabel(icon: "checkmark.seal", title: "熟悉", tint: .green)
+            }
+            .buttonStyle(.plain)
+            .bareReviewShortcut("f", enabled: shortcutsActive)
+            .help("标记为已熟悉，后续不再安排复习 (F)")
+
+        case .more:
+            Menu {
+                Button {
+                    showReviewSettings = true
+                } label: {
+                    Label("卡片与复习设置…", systemImage: "slider.horizontal.3")
+                }
+
+                Divider()
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        session.isScratchpadEnabled.toggle()
+                        if session.isScratchpadEnabled && !session.revealed {
+                            DispatchQueue.main.async { isScratchpadFocused = true }
+                        } else {
+                            isScratchpadFocused = false
+                        }
+                    }
+                } label: {
+                    Label(
+                        session.isScratchpadEnabled ? "关闭默写校验" : "开启默写校验",
+                        systemImage: session.isScratchpadEnabled ? "checkmark" : "character.textbox"
+                    )
+                }
+
+                if !session.isCurrentDocumentCardDeck {
+                    Button { session.showContext.toggle() } label: {
+                        Label {
+                            Text(session.showContext ? "隐藏导图脉络" : "导图脉络定位")
+                        } icon: {
+                            Image.mindMapModeIcon
+                        }
+                    }
+                }
+
+                Button {
+                    app.open(card.documentID, revealing: card.nodeID)
+                    close()
+                } label: {
+                    Label(
+                        session.isCurrentDocumentCardDeck ? "打开所属牌组" : "在思维导图中打开",
+                        systemImage: session.isCurrentDocumentCardDeck ? "rectangle.stack" : "arrow.up.forward.app"
+                    )
+                }
+
+                Divider()
+
+                Button { session.skip() } label: {
+                    Label("跳过此卡", systemImage: "forward")
+                }
+                Button { session.suspendCurrent() } label: {
+                    Label("暂停此卡", systemImage: "pause.circle")
+                }
+            } label: {
+                toolLabel(icon: "ellipsis.circle", title: "更多", tint: .secondary)
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .help("更多功能与卡片设置")
+        }
+    }
+
+    private func toolLabel(icon: String, title: String, tint: Color) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(height: 20)
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     // MARK: Context Drawer
@@ -820,11 +935,23 @@ struct FlagPickerMenuContent: View {
 /// Question / answer rendering for Q&A, Branch, and Cloze cards, visually
 /// separating primary topic body text (`正文`) from supplementary notes (`备注`).
 struct CardFace: View {
+    @Environment(\.colorScheme) private var colorScheme
     let projection: CardProjection
     let revealed: Bool
     var visibleBranchLimit: Int? = nil
+    var fontScale: Double = 1.0
+    var bgPreset: ReviewCardBgPreset = .systemDefault
+    var textAlignment: ReviewTextAlignment = .leading
     var onDoubleTap: (() -> Void)? = nil
     var onRequestReveal: (() -> Void)? = nil
+
+    private var scaledTitleFont: Font {
+        .system(size: round(20 * fontScale), weight: .semibold)
+    }
+
+    private var scaledClozeFont: Font {
+        .system(size: round(20 * fontScale), weight: .regular)
+    }
 
     var body: some View {
         Group {
@@ -844,8 +971,8 @@ struct CardFace: View {
                 )
                 .padding(20)
             } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: textAlignment.horizontalAlignment, spacing: 18) {
+                    VStack(alignment: textAlignment.horizontalAlignment, spacing: 8) {
                         HStack {
                             Text("正文")
                                 .font(.caption2.weight(.semibold))
@@ -867,8 +994,13 @@ struct CardFace: View {
                 .padding(22)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
-        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
+        .multilineTextAlignment(textAlignment.textAlignment)
+        .frame(maxWidth: .infinity, minHeight: 220, alignment: textAlignment.frameAlignment)
+        .background(
+            bgPreset.fillColor(for: colorScheme),
+            in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous)
+        )
+        .environment(\.colorScheme, bgPreset.forcesDarkForeground ? .dark : colorScheme)
         .overlay(
             RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
@@ -888,11 +1020,11 @@ struct CardFace: View {
                 source: projection.source,
                 activeIndex: projection.clozeIndex,
                 side: revealed ? .back : .front,
-                font: .title3
+                font: scaledClozeFont
             )
             .lineSpacing(6)
         case .qaNote, .qaChildren:
-            RichLine(text: ClozeRenderer.plainText(projection.source), font: .title3.weight(.semibold))
+            RichLine(text: ClozeRenderer.plainText(projection.source), font: scaledTitleFont)
                 .lineSpacing(5)
         }
     }
@@ -1007,9 +1139,11 @@ private struct GradeOptionButton: View {
     let grade: CardGrade
     var shortcutIndex: Int = 1
     let interval: String?
+    var customAccent: Color? = nil
     let action: () -> Void
 
     private var accent: Color {
+        if let customAccent { return customAccent }
         switch grade {
         case .hard: Color(red: 1.0, green: 0.30, blue: 0.28)
         case .normal: Color(red: 0.06, green: 0.54, blue: 1.0)

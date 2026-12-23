@@ -38,6 +38,14 @@ final class AppModel {
     private(set) var homeTodos: [HomeTodoItem] = []
     /// Home page customizable countdown goal persisted in `app_settings`.
     private(set) var countdownGoal: HomeCountdownGoal?
+    /// User profile shown on「我的」and synced across devices via `app_settings`.
+    private(set) var userProfile = UserProfile()
+    /// 12-level daily check-in state synced across devices via `app_settings`.
+    private(set) var checkInState = CheckInState()
+    /// Number of flashcards reviewed today (used for the 5-card daily check-in rule).
+    private(set) var todayReviewCount: Int = 0
+    /// Tracks whether the app is currently active in foreground (for 10-min usage check-in timer).
+    var isAppInForeground = true
     /// Currently running review session (presented full screen on iOS / sheet on macOS).
     var session: ReviewSession?
     /// Global, user-visible error / info banner.
@@ -49,6 +57,7 @@ final class AppModel {
     private var observationTask: Task<Void, Never>?
     private var clockTask: Task<Void, Never>?
     private var documentStores: [RowID: DocumentStore] = [:]
+    private var lastAppliedSyncedPrefsTimestamp: TimeInterval = 0
 
     let preferences = AppPreferences()
     let updater = UpdateChecker()
@@ -60,6 +69,7 @@ final class AppModel {
     let transfer = TransferController()
     let biometricLock = BiometricLockController()
     let reminders = ReviewReminderController()
+    let systemReminders = SystemRemindersSyncController()
     let snapshots = LocalSnapshotManager()
 
     /// Global presentation state for standalone「新建卡片」sheet (pure card decks only, never mind map).
@@ -73,6 +83,9 @@ final class AppModel {
 
     init() {
         transfer.app = self
+        preferences.onSyncablePreferenceChanged = { [weak self] in
+            self?.persistSyncablePreferences()
+        }
     }
 
     func presentNewStandaloneCard(deckID: RowID? = nil, folderID: RowID? = nil) {
@@ -83,10 +96,8 @@ final class AppModel {
 
     var activeSyncSummaryLabel: String {
         var active: [String] = []
-        if lanSync.isEnabled { active.append("局域网") }
-        if webdav.isConfigured { active.append("WebDAV") }
+        if webdav.isConfigured { active.append("坚果云 WebDAV") }
         if folderSync.isConfigured || (CloudSyncController.isCapable && cloud.isEnabled) { active.append("iCloud") }
-        if baiduPan.isConnected { active.append("百度网盘") }
         return active.isEmpty ? "未开启" : active.joined(separator: " · ")
     }
 
@@ -124,10 +135,8 @@ final class AppModel {
             snapshots.createAutomaticDailySnapshotIfNeeded(database: db)
             SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
             cloud.start(database: db)
-            baiduPan.start(database: db)
             webdav.start(database: db)
             folderSync.start(database: db)
-            lanSync.start(database: db)
             updater.checkAutomaticallyIfDue()
         } catch {
             launchState = .failed(String(describing: error))
@@ -172,12 +181,66 @@ final class AppModel {
         studyDay = StudyDay(rolloverHour: settings.rolloverHour())
         homeTodos = settings.homeTodos()
         countdownGoal = settings.countdownGoal()
+        userProfile = settings.userProfile()
+        checkInState = settings.checkInState()
+        if let synced = try? settings.value(SyncedPreferencesPayload.self, for: .syncedPreferences),
+           synced.updatedAt > lastAppliedSyncedPrefsTimestamp {
+            lastAppliedSyncedPrefsTimestamp = synced.updatedAt
+            preferences.applySyncPayload(synced)
+        }
+    }
+
+    private func persistSyncablePreferences() {
+        guard database != nil else { return }
+        let payload = preferences.exportSyncPayload(now: .now)
+        lastAppliedSyncedPrefsTimestamp = payload.updatedAt
+        try? settings.set(payload, for: .syncedPreferences)
+        webdav.notifyLocalChange()
+    }
+
+    func saveUserProfile(_ profile: UserProfile) {
+        guard database != nil else { return }
+        var updated = profile
+        updated.updatedAt = Date.now.timeIntervalSince1970
+        userProfile = updated
+        do {
+            try settings.setUserProfile(updated)
+            webdav.notifyLocalChange()
+        } catch {
+            show(error)
+        }
+    }
+
+    @discardableResult
+    func performCheckIn(silent: Bool = false) -> Bool {
+        guard database != nil else { return false }
+        guard !checkInState.isCheckedIn(on: .now) else { return false }
+        guard checkInState.canCheckInToday(todayReviews: todayReviewCount, now: .now) else { return false }
+        var next = checkInState
+        let added = next.checkIn(on: .now)
+        guard added else { return false }
+        checkInState = next
+        do {
+            try settings.setCheckInState(next)
+            webdav.notifyLocalChange()
+            if !silent {
+                info("签到成功！当前 Lv.\(next.currentLevel.level) \(next.currentLevel.title) · 累计 \(next.totalDays) 天")
+            }
+            return true
+        } catch {
+            show(error)
+            return false
+        }
     }
 
     private struct ObservedAppPayload: Sendable, Equatable {
         var library: LibrarySnapshot
         var todos: [HomeTodoItem]
         var countdown: HomeCountdownGoal?
+        var profile: UserProfile
+        var checkIn: CheckInState
+        var todayReviews: Int
+        var syncedPrefs: SyncedPreferencesPayload?
     }
 
     private func startObserving(_ db: AppDatabase) {
@@ -185,16 +248,27 @@ final class AppModel {
         let day = studyDay
         observationTask = Task { [weak self] in
             let stream = db.observe { db in
-                ObservedAppPayload(
+                let startOfDay = day.start(of: .now).timeIntervalSince1970
+                let reviewedToday = (try? Int.fetchOne(
+                    db,
+                    sql: "SELECT COUNT(*) FROM review_logs WHERE reviewed_at >= ?",
+                    arguments: [startOfDay]
+                )) ?? 0
+                return ObservedAppPayload(
                     library: LibrarySnapshot(
                         folders: try OutlineRepository.allFolders(db),
                         documents: try OutlineRepository.allDocuments(db),
                         counts: try ReviewRepository.deckCounts(db, now: .now, studyDay: day)
                     ),
                     todos: try SettingsRepository.value(db, [HomeTodoItem].self, for: .homeTodoItems) ?? [],
-                    countdown: try SettingsRepository.value(db, HomeCountdownGoal.self, for: .homeCountdownGoal)
+                    countdown: try SettingsRepository.value(db, HomeCountdownGoal.self, for: .homeCountdownGoal),
+                    profile: try SettingsRepository.value(db, UserProfile.self, for: .userProfile) ?? UserProfile(),
+                    checkIn: try SettingsRepository.value(db, CheckInState.self, for: .userCheckIn) ?? CheckInState(),
+                    todayReviews: reviewedToday,
+                    syncedPrefs: try SettingsRepository.value(db, SyncedPreferencesPayload.self, for: .syncedPreferences)
                 )
             }
+            var hasReceivedInitial = false
             do {
                 for try await payload in stream {
                     guard let self else { return }
@@ -203,6 +277,22 @@ final class AppModel {
                     }
                     if payload.countdown != self.countdownGoal {
                         self.countdownGoal = payload.countdown
+                    }
+                    if payload.profile != self.userProfile {
+                        self.userProfile = payload.profile
+                    }
+                    if payload.checkIn != self.checkInState {
+                        self.checkInState = payload.checkIn
+                    }
+                    if payload.todayReviews != self.todayReviewCount {
+                        self.todayReviewCount = payload.todayReviews
+                        if self.checkInState.canCheckInToday(todayReviews: payload.todayReviews, now: .now) {
+                            self.performCheckIn(silent: false)
+                        }
+                    }
+                    if let synced = payload.syncedPrefs, synced.updatedAt > self.lastAppliedSyncedPrefsTimestamp {
+                        self.lastAppliedSyncedPrefsTimestamp = synced.updatedAt
+                        self.preferences.applySyncPayload(synced)
                     }
                     let snapshot = payload.library
                     if snapshot != self.library {
@@ -220,27 +310,45 @@ final class AppModel {
                         }
                         self.library = snapshot
                         self.reminders.reschedule(dueCount: self.totalDue)
-                        self.lanSync.notifyLocalChange()
+                        if hasReceivedInitial && !self.webdav.status.isBusy {
+                            self.webdav.notifyLocalChange()
+                        }
                         if docsChanged {
                             SpotlightIndexer.reindex(database: db, enabled: self.preferences.enableSpotlightIndexing)
                         }
                     }
+                    hasReceivedInitial = true
                 }
             } catch {
                 self?.show(error)
             }
         }
-        // Due counts change with time even without writes: refresh every minute.
+        // Refresh due counts & accumulate foreground usage time for the 10-minute daily check-in rule.
         clockTask?.cancel()
         clockTask = Task { [weak self] in
+            var tickCount = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                try? await Task.sleep(for: .seconds(30))
                 guard let self, let db = self.database else { return }
-                let day = self.studyDay
-                if let counts = try? await db.reader.read({ try ReviewRepository.deckCounts($0, now: .now, studyDay: day) }) {
-                    if self.library.counts != counts {
-                        self.library.counts = counts
-                        self.reminders.reschedule(dueCount: self.totalDue)
+                tickCount += 1
+                if self.isAppInForeground {
+                    var next = self.checkInState
+                    next.recordUsage(seconds: 30, now: .now)
+                    self.checkInState = next
+                    if tickCount % 2 == 0 || next.usageSeconds(on: .now) >= CheckInState.requiredDailySeconds {
+                        try? self.settings.setCheckInState(next)
+                    }
+                    if next.canCheckInToday(todayReviews: self.todayReviewCount, now: .now) {
+                        self.performCheckIn(silent: false)
+                    }
+                }
+                if tickCount % 2 == 0 {
+                    let day = self.studyDay
+                    if let counts = try? await db.reader.read({ try ReviewRepository.deckCounts($0, now: .now, studyDay: day) }) {
+                        if self.library.counts != counts {
+                            self.library.counts = counts
+                            self.reminders.reschedule(dueCount: self.totalDue)
+                        }
                     }
                 }
             }
@@ -260,38 +368,71 @@ final class AppModel {
         documentStores[documentID] != nil
     }
 
-    // MARK: Home Todo & Custom Countdown Actions
+    // MARK: Home Todo, Apple Reminders Bidirectional Sync & Custom Countdown Actions
+
+    func syncSystemReminders(requestPermission: Bool) async {
+        guard database != nil else { return }
+        if requestPermission {
+            let granted = await systemReminders.requestAccess()
+            if !granted {
+                info("请在系统设置中允许 Memtree 访问「提醒事项」以开启双向同步")
+                return
+            }
+        }
+        let merged = await systemReminders.syncBidirectionally(localTodos: homeTodos)
+        if merged != homeTodos {
+            homeTodos = merged
+            perform { try settings.setHomeTodos(merged) }
+            webdav.notifyLocalChange()
+        } else if requestPermission {
+            info("已与系统「提醒事项」完成同步")
+        }
+    }
 
     func addHomeTodo(_ rawTitle: String) {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, database != nil else { return }
+        let ekID = systemReminders.createSystemReminder(title: trimmed, completed: false)
         var next = homeTodos
-        next.insert(HomeTodoItem(title: trimmed), at: 0)
+        next.insert(HomeTodoItem(title: trimmed, ekReminderID: ekID), at: 0)
         homeTodos = next
         perform { try settings.setHomeTodos(next) }
+        webdav.notifyLocalChange()
     }
 
     func toggleHomeTodo(_ id: UUID) {
         guard database != nil, let idx = homeTodos.firstIndex(where: { $0.id == id }) else { return }
         var next = homeTodos
         next[idx].isCompleted.toggle()
+        next[idx].updatedAt = Date.now.timeIntervalSince1970
+        let item = next[idx]
         homeTodos = next
+        systemReminders.updateSystemReminder(ekReminderID: item.ekReminderID, isCompleted: item.isCompleted)
         perform { try settings.setHomeTodos(next) }
+        webdav.notifyLocalChange()
     }
 
     func deleteHomeTodo(_ id: UUID) {
         guard database != nil else { return }
+        if let existing = homeTodos.first(where: { $0.id == id }) {
+            systemReminders.deleteSystemReminder(ekReminderID: existing.ekReminderID)
+        }
         var next = homeTodos
         next.removeAll { $0.id == id }
         homeTodos = next
         perform { try settings.setHomeTodos(next) }
+        webdav.notifyLocalChange()
     }
 
     func clearCompletedHomeTodos() {
         guard database != nil else { return }
+        for item in homeTodos where item.isCompleted {
+            systemReminders.deleteSystemReminder(ekReminderID: item.ekReminderID)
+        }
         let next = homeTodos.filter { !$0.isCompleted }
         homeTodos = next
         perform { try settings.setHomeTodos(next) }
+        webdav.notifyLocalChange()
     }
 
     func saveCountdownGoal(_ goal: HomeCountdownGoal?) {
@@ -306,6 +447,7 @@ final class AppModel {
         }
         countdownGoal = cleaned
         perform { try settings.setCountdownGoal(cleaned) }
+        webdav.notifyLocalChange()
     }
 
     // MARK: Safe Folder & Document Deletion
@@ -504,27 +646,18 @@ final class AppModel {
     }
 
     /// Native Apple pull-to-refresh action for `文件`, `卡片`, and `统计`:
-    /// synchronizes across any enabled sync channels (LAN, WebDAV, iCloud Drive Folder, CloudKit, Baidu Netdisk).
+    /// synchronizes across enabled sync channels (WebDAV 坚果云 and iCloud).
     func pullToRefreshSync() async {
         guard let db = database else { return }
         var syncedChannels: [String] = []
         var firstError: String?
-
-        if lanSync.isEnabled && !lanSync.peers.isEmpty {
-            await lanSync.syncWithAllPeers()
-            if case let .failed(msg) = lanSync.status {
-                firstError = firstError ?? msg
-            } else {
-                syncedChannels.append("局域网")
-            }
-        }
 
         if webdav.isConfigured {
             await webdav.syncNow()
             if case let .failed(msg) = webdav.status {
                 firstError = firstError ?? msg
             } else {
-                syncedChannels.append("WebDAV")
+                syncedChannels.append("坚果云 WebDAV")
             }
         }
 
@@ -533,22 +666,15 @@ final class AppModel {
             if case let .failed(msg) = folderSync.status {
                 firstError = firstError ?? msg
             } else {
-                syncedChannels.append("iCloud 文件夹")
-            }
-        }
-
-        if baiduPan.isConnected {
-            await baiduPan.syncNow()
-            if case let .failed(msg) = baiduPan.status {
-                firstError = firstError ?? "百度网盘同步失败：\(msg)"
-            } else {
-                syncedChannels.append("百度网盘")
+                syncedChannels.append("iCloud")
             }
         }
 
         if cloud.isEnabled {
             await cloud.syncNow()
-            syncedChannels.append("iCloud")
+            if !syncedChannels.contains("iCloud") {
+                syncedChannels.append("iCloud")
+            }
         }
 
         reloadSettings()

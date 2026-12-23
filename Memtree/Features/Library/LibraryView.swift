@@ -524,6 +524,7 @@ struct LibraryView: View {
         #else
         .listStyle(.inset)
         #endif
+        .scrollDismissesKeyboard(.interactively)
         .refreshable {
             await app.pullToRefreshSync()
         }
@@ -686,6 +687,7 @@ struct TodayTodoDashboardCard: View {
     @State private var newTodoText = ""
     @State private var isEditingCountdown = false
     @State private var now = Date()
+    @FocusState private var isTodoInputFocused: Bool
 
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -723,6 +725,30 @@ struct TodayTodoDashboardCard: View {
 
                 Spacer(minLength: 4)
 
+                Button {
+                    isTodoInputFocused = false
+                    Task {
+                        await app.syncSystemReminders(requestPermission: true)
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: app.systemReminders.authState == .authorized ? "checkmark.circle.fill" : "checklist")
+                            .font(.caption2.weight(.semibold))
+                        Text(app.systemReminders.authState == .authorized ? "系统待办" : "联动系统待办")
+                            .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(app.systemReminders.authState == .authorized ? Color.green : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        (app.systemReminders.authState == .authorized ? Color.green.opacity(0.12) : Color.primary.opacity(0.06)),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("与系统「提醒事项」双向同步")
+
                 countdownButton
             }
 
@@ -736,6 +762,7 @@ struct TodayTodoDashboardCard: View {
                 TextField("添加今日待办…", text: $newTodoText)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
+                    .focused($isTodoInputFocused)
                     .onSubmit { submitTodo() }
 
                 if !newTodoText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -745,6 +772,13 @@ struct TodayTodoDashboardCard: View {
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                } else if isTodoInputFocused {
+                    Button("完成") {
+                        isTodoInputFocused = false
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                 }
             }
             .padding(.vertical, 2)
@@ -760,6 +794,7 @@ struct TodayTodoDashboardCard: View {
                     ForEach(app.homeTodos) { item in
                         HStack(spacing: 10) {
                             Button {
+                                isTodoInputFocused = false
                                 withAnimation(.snappy(duration: 0.2)) {
                                     app.toggleHomeTodo(item.id)
                                 }
@@ -776,8 +811,19 @@ struct TodayTodoDashboardCard: View {
                                 .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
                                 .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if isTodoInputFocused {
+                                        isTodoInputFocused = false
+                                    } else {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            app.toggleHomeTodo(item.id)
+                                        }
+                                    }
+                                }
 
                             Button {
+                                isTodoInputFocused = false
                                 withAnimation(.snappy(duration: 0.2)) {
                                     app.deleteHomeTodo(item.id)
                                 }
@@ -795,6 +841,7 @@ struct TodayTodoDashboardCard: View {
                         HStack {
                             Spacer()
                             Button("清除已完成（\(completedCount)）") {
+                                isTodoInputFocused = false
                                 withAnimation(.snappy(duration: 0.2)) {
                                     app.clearCompletedHomeTodos()
                                 }
@@ -808,7 +855,29 @@ struct TodayTodoDashboardCard: View {
                 }
             }
         }
-        .onAppear { now = Date() }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isTodoInputFocused {
+                isTodoInputFocused = false
+            }
+        }
+        #if os(iOS)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if isTodoInputFocused {
+                    Spacer()
+                    Button("完成") {
+                        isTodoInputFocused = false
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        #endif
+        .onAppear {
+            now = Date()
+            Task { await app.syncSystemReminders(requestPermission: false) }
+        }
         .sheet(isPresented: $isEditingCountdown) {
             CountdownEditorSheet(existing: app.countdownGoal) { updated in
                 app.saveCountdownGoal(updated)

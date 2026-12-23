@@ -100,6 +100,9 @@ final class WebDAVSyncController {
     private let defaults: UserDefaults
     private var database: AppDatabase?
     private var loopTask: Task<Void, Never>?
+    private var debouncePushTask: Task<Void, Never>?
+    private var hasPendingLocalChanges = false
+    private var lastRemoteETag: String?
 
     var preset: ProviderPreset {
         didSet {
@@ -168,8 +171,12 @@ final class WebDAVSyncController {
         } else {
             self.autoSyncOnLaunch = defaults.bool(forKey: Self.autoSyncLaunchKey)
         }
-        let savedInterval = defaults.integer(forKey: Self.intervalKey)
-        self.autoSyncInterval = AutoSyncInterval(rawValue: savedInterval) ?? .oneMinute
+        if defaults.object(forKey: Self.intervalKey) == nil {
+            self.autoSyncInterval = .fast15s
+        } else {
+            let savedInterval = defaults.integer(forKey: Self.intervalKey)
+            self.autoSyncInterval = AutoSyncInterval(rawValue: savedInterval) ?? .fast15s
+        }
         refreshIdleStatus()
     }
 
@@ -177,13 +184,31 @@ final class WebDAVSyncController {
         self.database = database
         restartPeriodicLoop()
         if isConfigured && autoSyncOnLaunch {
-            Task { await syncNow() }
+            Task { await syncNow(silentIfUnconfigured: true) }
+        }
+    }
+
+    /// Triggers an ultra-fast 2.5-second debounced push whenever local data changes.
+    func notifyLocalChange() {
+        guard isConfigured, database != nil else { return }
+        hasPendingLocalChanges = true
+        debouncePushTask?.cancel()
+        debouncePushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard !Task.isCancelled, let self else { return }
+            if self.isConfigured && !self.status.isBusy {
+                await self.syncNow(silentIfUnconfigured: true)
+            }
         }
     }
 
     func disconnect() {
         loopTask?.cancel()
         loopTask = nil
+        debouncePushTask?.cancel()
+        debouncePushTask = nil
+        hasPendingLocalChanges = false
+        lastRemoteETag = nil
         password = ""
         defaults.removeObject(forKey: Self.lastSyncKey)
         status = .unconfigured
@@ -209,10 +234,41 @@ final class WebDAVSyncController {
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled, let self else { break }
                 if self.isConfigured && !self.status.isBusy {
-                    await self.syncNow(silentIfUnconfigured: true)
+                    await self.checkRemoteAndSyncIfChanged()
                 }
             }
         }
+    }
+
+    /// Lightweight HEAD probe: skips full download/upload if remote ETag/Last-Modified is unchanged and no local edits exist.
+    func checkRemoteAndSyncIfChanged() async {
+        guard isConfigured, database != nil, !status.isBusy else { return }
+        if hasPendingLocalChanges {
+            await syncNow(silentIfUnconfigured: true)
+            return
+        }
+        guard let endpoints = Self.buildEndpointURLs(serverURL: serverURL, folder: remoteFolder) else { return }
+        let authHeader = Self.basicAuthorizationHeader(username: username, password: password)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        let session = URLSession(configuration: config)
+        var headReq = URLRequest(url: endpoints.fileURL)
+        headReq.httpMethod = "HEAD"
+        headReq.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        headReq.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+
+        if let (_, resp) = try? await session.data(for: headReq),
+           let http = resp as? HTTPURLResponse,
+           (200...299).contains(http.statusCode) {
+            let tag = http.value(forHTTPHeaderField: "ETag")
+                ?? http.value(forHTTPHeaderField: "Last-Modified")
+                ?? http.value(forHTTPHeaderField: "Content-Length")
+            if let tag, !tag.isEmpty, tag == lastRemoteETag {
+                return
+            }
+        }
+        await syncNow(silentIfUnconfigured: true)
     }
 
     // MARK: Pure Endpoint & Auth Helpers (Unit-Testable)
@@ -378,6 +434,21 @@ final class WebDAVSyncController {
             }
 
             let now = Date.now
+            hasPendingLocalChanges = false
+            if let etag = putHTTP.value(forHTTPHeaderField: "ETag")
+                ?? putHTTP.value(forHTTPHeaderField: "Last-Modified") {
+                lastRemoteETag = etag
+            } else {
+                var headReq = URLRequest(url: endpoints.fileURL)
+                headReq.httpMethod = "HEAD"
+                headReq.setValue(authHeader, forHTTPHeaderField: "Authorization")
+                if let (_, headResp) = try? await session.data(for: headReq),
+                   let headHTTP = headResp as? HTTPURLResponse {
+                    lastRemoteETag = headHTTP.value(forHTTPHeaderField: "ETag")
+                        ?? headHTTP.value(forHTTPHeaderField: "Last-Modified")
+                        ?? headHTTP.value(forHTTPHeaderField: "Content-Length")
+                }
+            }
             defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncKey)
             status = .idle(now)
         } catch {

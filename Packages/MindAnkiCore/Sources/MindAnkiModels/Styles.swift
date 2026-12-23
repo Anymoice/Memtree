@@ -89,14 +89,14 @@ public enum NodeNumbering: String, Codable, Sendable, CaseIterable, Hashable {
 
 /// XMind-style icon / color dot / priority / progress / sticker attached to a node (schema v5 / v8).
 public enum NodeMarker: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
-    // 7-colour hue dots matching reference palette (exclusive group: 7)
-    case dotRed, dotOrange, dotYellow, dotGreen, dotBlue, dotPurple, dotGray
-    // Priority 1–7 in matching 7-colour palette (exclusive group: 7)
-    case p1, p2, p3, p4, p5, p6, p7
-    // Task progress & status (exclusive group: 7)
-    case prog0, prog25, prog50, prog75, prog100, progPause, progCancel
-    // 7-colour flags & 20 rich study/logic symbols (combinable: 27)
-    case flagRed, flagOrange, flagYellow, flagGreen, flagBlue, flagPurple, flagGray
+    // 9-colour fresh hue dots (exclusive group: 9)
+    case dotRed, dotOrange, dotYellow, dotGreen, dotTeal, dotBlue, dotIndigo, dotPurple, dotGray
+    // Priority 1–9 in matching fresh 9-colour palette (exclusive group: 9)
+    case p1, p2, p3, p4, p5, p6, p7, p8, p9
+    // Task progress & status (exclusive group: 9)
+    case prog0, prog25, prog50, prog75, prog100, progPause, progReview, progBlocked, progCancel
+    // 9-colour flags & 20 rich study/logic symbols (combinable: 29)
+    case flagRed, flagOrange, flagYellow, flagGreen, flagTeal, flagBlue, flagIndigo, flagPurple, flagGray
     case star, fire, heart, idea, question, warning, pin, book
     case bolt, tag, bell, clock, target, crown, key, link, thumbsUp, brain, bookmark, formula
     // Illustrated colorful stickers (combinable: 16)
@@ -117,11 +117,11 @@ public enum NodeMarker: String, Codable, Sendable, CaseIterable, Hashable, Ident
 
     public var category: Category {
         switch self {
-        case .dotRed, .dotOrange, .dotYellow, .dotGreen, .dotBlue, .dotPurple, .dotGray:
+        case .dotRed, .dotOrange, .dotYellow, .dotGreen, .dotTeal, .dotBlue, .dotIndigo, .dotPurple, .dotGray:
             .colorDot
-        case .p1, .p2, .p3, .p4, .p5, .p6, .p7:
+        case .p1, .p2, .p3, .p4, .p5, .p6, .p7, .p8, .p9:
             .priority
-        case .prog0, .prog25, .prog50, .prog75, .prog100, .progPause, .progCancel:
+        case .prog0, .prog25, .prog50, .prog75, .prog100, .progPause, .progReview, .progBlocked, .progCancel:
             .progress
         case .stickerTrophy, .stickerRocket, .stickerTarget, .stickerBulb,
              .stickerMedal, .stickerFire, .stickerSparkles, .stickerBook,
@@ -604,116 +604,116 @@ public enum MapRainbowScheme: String, Codable, Sendable, CaseIterable, Hashable,
 
     public var title: String {
         switch self {
-        case .none: "主题原色"
-        case .sunnyRainbow: "晴虹"
-        case .frostSlate: "霜岩"
-        case .softCloud: "轻云"
-        case .mineralCinnabar: "丹青"
-        case .celadonGlaze: "青瓷"
-        case .mistyRain: "烟雨"
+        case .none: "单色主题"
+        case .sunnyRainbow: "极光"
+        case .frostSlate: "峡湾"
+        case .softCloud: "植境"
+        case .mineralCinnabar: "陶韵"
+        case .celadonGlaze: "珊瑚"
+        case .mistyRain: "暮绸"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .none: "跟随基础配色层级"
-        case .sunnyRainbow: "经典均衡 · 正统七彩"
-        case .frostSlate: "沉稳灰蓝 · 理性商务"
-        case .softCloud: "柔和粉彩 · 轻盈奶油"
-        case .mineralCinnabar: "东方岩彩 · 矿物重彩"
-        case .celadonGlaze: "温润淡釉 · 雅致留白"
-        case .mistyRain: "清冷雾蓝 · 莫兰迪调"
+        case .none: "跟随单色梯度层级"
+        case .sunnyRainbow: "明快棱镜 · 清晰区分"
+        case .frostSlate: "北欧矿石 · 沉静理性"
+        case .softCloud: "草木花园 · 自然柔和"
+        case .mineralCinnabar: "复古陶彩 · 温润质感"
+        case .celadonGlaze: "海岛碧波 · 清透活力"
+        case .mistyRain: "紫雾柔光 · 舒缓低饱和"
         }
     }
 
-    /// Suggested default canvas hex when applying this rainbow scheme onto a neutral white/light theme.
+    /// Suggested default canvas hex when applying this colour scheme.
     public var recommendedCanvasHex: UInt32 {
         switch self {
-        case .none, .sunnyRainbow: 0xFFFFFF
-        case .frostSlate: 0xF5F7FA
-        case .softCloud: 0xFDFBF8
-        case .mineralCinnabar: 0xF9F6EE
-        case .celadonGlaze: 0xF4F8F6
-        case .mistyRain: 0xF6F6F9
+        case .none, .sunnyRainbow: 0xFCFDFF
+        case .frostSlate: 0xF4F6F9
+        case .softCloud: 0xF7FAF7
+        case .mineralCinnabar: 0xFAF6F0
+        case .celadonGlaze: 0xF3FAFA
+        case .mistyRain: 0xF7F5FA
         }
     }
 
-    /// Central root topic fill & text hex when a rainbow palette overrides a standard theme.
+    /// Central root topic fill & text hex when a colour palette is active.
     public var centralRootHex: (bg: UInt32, text: UInt32) {
         switch self {
-        case .none, .sunnyRainbow: (0x262930, 0xFFFFFF)
-        case .frostSlate: (0x2D3A4B, 0xFFFFFF)
-        case .softCloud: (0x4A4458, 0xFFFFFF)
-        case .mineralCinnabar: (0x3D2E28, 0xFDF9F1)
-        case .celadonGlaze: (0x2B423D, 0xF5FAF8)
-        case .mistyRain: (0x383C4A, 0xF8F8FC)
+        case .none, .sunnyRainbow: (0x1E2430, 0xFFFFFF)
+        case .frostSlate: (0x243447, 0xFFFFFF)
+        case .softCloud: (0x264134, 0xF5FBF7)
+        case .mineralCinnabar: (0x442B22, 0xFDF8F2)
+        case .celadonGlaze: (0x17444F, 0xF2FAFA)
+        case .mistyRain: (0x362C4A, 0xF8F6FC)
         }
     }
 
-    /// Seven semantic branch tokens assigned cyclically to top-level branch `index % 7`.
+    /// Seven original semantic branch tokens assigned cyclically to top-level branch `index % 7`.
     public var branches: [RainbowBranchToken] {
         switch self {
         case .none:
             return []
-        case .sunnyRainbow:
+        case .sunnyRainbow: // 极光
             return [
-                RainbowBranchToken(solidBg: 0xF54A45, line: 0xE64B45, lightBg: 0xFFE6E3, lightBorder: 0xFEBAB2, lightText: 0x681B19),
-                RainbowBranchToken(solidBg: 0xFA7215, line: 0xE36817, lightBg: 0xFFE7DC, lightBorder: 0xFABEA1, lightText: 0x612600),
-                RainbowBranchToken(solidBg: 0xEBAC0A, line: 0xC38E00, lightBg: 0xFBEBCF, lightBorder: 0xE7C994, lightText: 0x4D3600),
-                RainbowBranchToken(solidBg: 0x1FBA63, line: 0x23AA5C, lightBg: 0xD8F6DF, lightBorder: 0xA7DDB4, lightText: 0x004721),
-                RainbowBranchToken(solidBg: 0x0BB4D4, line: 0x11A3C0, lightBg: 0xD6F3FB, lightBorder: 0xA1D8E7, lightText: 0x004250),
-                RainbowBranchToken(solidBg: 0x3A84F8, line: 0x3E81EB, lightBg: 0xE3EEFF, lightBorder: 0xB1CFFF, lightText: 0x123873),
-                RainbowBranchToken(solidBg: 0x915CF5, line: 0x8E60EB, lightBg: 0xEEE9FF, lightBorder: 0xD1C4FD, lightText: 0x402B6D),
+                RainbowBranchToken(solidBg: 0xE5485C, line: 0xD63B4F, lightBg: 0xFDE8EB, lightBorder: 0xF7B8C1, lightText: 0x6B1422),
+                RainbowBranchToken(solidBg: 0xED7B2F, line: 0xDA6B20, lightBg: 0xFEF0E5, lightBorder: 0xF8CCA8, lightText: 0x662C06),
+                RainbowBranchToken(solidBg: 0xD99B0E, line: 0xBC8406, lightBg: 0xFDF5DE, lightBorder: 0xEFD595, lightText: 0x543900),
+                RainbowBranchToken(solidBg: 0x1FA67A, line: 0x169168, lightBg: 0xE2F7F0, lightBorder: 0xA6E0CC, lightText: 0x074833),
+                RainbowBranchToken(solidBg: 0x1B98D6, line: 0x1384BD, lightBg: 0xE3F4FC, lightBorder: 0xA7D8F2, lightText: 0x073E5C),
+                RainbowBranchToken(solidBg: 0x4F6CF0, line: 0x3F5BD9, lightBg: 0xE9EDFE, lightBorder: 0xBCC7FA, lightText: 0x16256E),
+                RainbowBranchToken(solidBg: 0x9B54E8, line: 0x8743D4, lightBg: 0xF2EAFC, lightBorder: 0xD4B9F7, lightText: 0x3E166E),
             ]
-        case .frostSlate:
+        case .frostSlate: // 峡湾
             return [
-                RainbowBranchToken(solidBg: 0x4C6B8A, line: 0x456380, lightBg: 0xE5ECF3, lightBorder: 0xBCCCE0, lightText: 0x1E2F42),
-                RainbowBranchToken(solidBg: 0x3B8296, line: 0x357688, lightBg: 0xE1F0F4, lightBorder: 0xB0D5DF, lightText: 0x153944),
-                RainbowBranchToken(solidBg: 0x4D8B7C, line: 0x447D6F, lightBg: 0xE2F1ED, lightBorder: 0xB3D8CE, lightText: 0x183D34),
-                RainbowBranchToken(solidBg: 0x6C7A89, line: 0x606D7B, lightBg: 0xEAECEF, lightBorder: 0xC6CCD4, lightText: 0x272E36),
-                RainbowBranchToken(solidBg: 0x5B6E99, line: 0x51638A, lightBg: 0xE7EBF5, lightBorder: 0xBFC9E3, lightText: 0x202B47),
-                RainbowBranchToken(solidBg: 0x7A6A94, line: 0x6E5F86, lightBg: 0xEEEAF4, lightBorder: 0xCEC4DE, lightText: 0x312642),
-                RainbowBranchToken(solidBg: 0x966B68, line: 0x875F5C, lightBg: 0xF4E9E8, lightBorder: 0xDEC2BF, lightText: 0x452624),
+                RainbowBranchToken(solidBg: 0x375A7F, line: 0x2E4D6E, lightBg: 0xE4ECF4, lightBorder: 0xB5C9DE, lightText: 0x142A42),
+                RainbowBranchToken(solidBg: 0x2E7D87, line: 0x256B74, lightBg: 0xE2F1F3, lightBorder: 0xADD5DA, lightText: 0x0F3A40),
+                RainbowBranchToken(solidBg: 0x4B7F6E, line: 0x3E6D5E, lightBg: 0xE5F0EC, lightBorder: 0xB6D4CA, lightText: 0x18382E),
+                RainbowBranchToken(solidBg: 0x586A82, line: 0x4A5B70, lightBg: 0xE8ECF1, lightBorder: 0xC0CAD6, lightText: 0x1F2B3A),
+                RainbowBranchToken(solidBg: 0x625F96, line: 0x535082, lightBg: 0xEAEAF5, lightBorder: 0xC5C3E0, lightText: 0x25234A),
+                RainbowBranchToken(solidBg: 0x82637C, line: 0x70536B, lightBg: 0xF1EBF0, lightBorder: 0xD6C1D2, lightText: 0x3D2338),
+                RainbowBranchToken(solidBg: 0x8F6D58, line: 0x7D5D49, lightBg: 0xF3ECE8, lightBorder: 0xDBC6B8, lightText: 0x422B1D),
             ]
-        case .softCloud:
+        case .softCloud: // 植境
             return [
-                RainbowBranchToken(solidBg: 0xF28482, line: 0xE37270, lightBg: 0xFDECEC, lightBorder: 0xF9C6C5, lightText: 0x6B2726),
-                RainbowBranchToken(solidBg: 0xF5A26F, line: 0xE3905D, lightBg: 0xFEF0E6, lightBorder: 0xFAD1B6, lightText: 0x663414),
-                RainbowBranchToken(solidBg: 0xE8BD5B, line: 0xD1A645, lightBg: 0xFCF5E3, lightBorder: 0xF2DEA8, lightText: 0x59420B),
-                RainbowBranchToken(solidBg: 0x6BC497, line: 0x57B083, lightBg: 0xE7F7EF, lightBorder: 0xB8E6CE, lightText: 0x164D32),
-                RainbowBranchToken(solidBg: 0x64B8D9, line: 0x50A4C5, lightBg: 0xE6F4FA, lightBorder: 0xB4DDF0, lightText: 0x134459),
-                RainbowBranchToken(solidBg: 0x7C9CF5, line: 0x6988E0, lightBg: 0xEAF0FE, lightBorder: 0xC0D0FB, lightText: 0x1E336E),
-                RainbowBranchToken(solidBg: 0xB088F5, line: 0x9B73E0, lightBg: 0xF2ECFE, lightBorder: 0xD8C4FB, lightText: 0x3D236B),
+                RainbowBranchToken(solidBg: 0x4E9A6F, line: 0x40865E, lightBg: 0xE5F4EB, lightBorder: 0xB5DEC6, lightText: 0x144027),
+                RainbowBranchToken(solidBg: 0x6CA856, line: 0x5C9447, lightBg: 0xEAF5E6, lightBorder: 0xC2E0B6, lightText: 0x224514),
+                RainbowBranchToken(solidBg: 0x99A64C, line: 0x85913D, lightBg: 0xF2F5E3, lightBorder: 0xD6DEA8, lightText: 0x3A420E),
+                RainbowBranchToken(solidBg: 0xC99642, line: 0xB38334, lightBg: 0xF9F2E4, lightBorder: 0xE9D2A8, lightText: 0x4F360A),
+                RainbowBranchToken(solidBg: 0xD47A6A, line: 0xBF6858, lightBg: 0xFAECE9, lightBorder: 0xEDC2BA, lightText: 0x592218),
+                RainbowBranchToken(solidBg: 0x5299A3, line: 0x43858F, lightBg: 0xE5F3F5, lightBorder: 0xB5DBE0, lightText: 0x133E45),
+                RainbowBranchToken(solidBg: 0x6B82B8, line: 0x5B71A3, lightBg: 0xE9EEF7, lightBorder: 0xC1CDE6, lightText: 0x1D2C4F),
             ]
-        case .mineralCinnabar:
+        case .mineralCinnabar: // 陶韵
             return [
-                RainbowBranchToken(solidBg: 0xC84B31, line: 0xB84229, lightBg: 0xF8E6E1, lightBorder: 0xE6B8AC, lightText: 0x571B0E),
-                RainbowBranchToken(solidBg: 0xD47A2C, line: 0xC26D24, lightBg: 0xF9ECE0, lightBorder: 0xE8C6A5, lightText: 0x592E08),
-                RainbowBranchToken(solidBg: 0xC2972D, line: 0xAF8724, lightBg: 0xF7F0DC, lightBorder: 0xE2CFA0, lightText: 0x4F3B06),
-                RainbowBranchToken(solidBg: 0x437C5E, line: 0x3A6E53, lightBg: 0xE3EFE8, lightBorder: 0xB0D1BF, lightText: 0x133825),
-                RainbowBranchToken(solidBg: 0x367588, line: 0x2E6778, lightBg: 0xE1EEF2, lightBorder: 0xACCBD5, lightText: 0x0F3540),
-                RainbowBranchToken(solidBg: 0x3F598A, line: 0x364E7A, lightBg: 0xE3E8F2, lightBorder: 0xB3C1DC, lightText: 0x152545),
-                RainbowBranchToken(solidBg: 0x7E4E7C, line: 0x6F436D, lightBg: 0xF0E6F0, lightBorder: 0xD3B6D2, lightText: 0x3D1C3B),
+                RainbowBranchToken(solidBg: 0xC4563F, line: 0xB04832, lightBg: 0xF8E8E4, lightBorder: 0xE8BDB4, lightText: 0x571B0E),
+                RainbowBranchToken(solidBg: 0xCC7B3B, line: 0xB86A2D, lightBg: 0xF9EFE6, lightBorder: 0xEBCBB0, lightText: 0x592E0B),
+                RainbowBranchToken(solidBg: 0xB89335, line: 0xA38028, lightBg: 0xF7F1E2, lightBorder: 0xE3D1A3, lightText: 0x4D3908),
+                RainbowBranchToken(solidBg: 0x5D8259, line: 0x4E704A, lightBg: 0xE9F0E8, lightBorder: 0xBFD4BC, lightText: 0x1E361B),
+                RainbowBranchToken(solidBg: 0x467985, line: 0x3A6873, lightBg: 0xE5EFF2, lightBorder: 0xB6D0D6, lightText: 0x14333B),
+                RainbowBranchToken(solidBg: 0x52648C, line: 0x44557A, lightBg: 0xE8ECF4, lightBorder: 0xBDC7DC, lightText: 0x1B2742),
+                RainbowBranchToken(solidBg: 0x8F5A6E, line: 0x7D4C5E, lightBg: 0xF3E9ED, lightBorder: 0xDABDC8, lightText: 0x421E2C),
             ]
-        case .celadonGlaze:
+        case .celadonGlaze: // 珊瑚
             return [
-                RainbowBranchToken(solidBg: 0x4E8D7C, line: 0x437D6D, lightBg: 0xE4F1ED, lightBorder: 0xB6D8CF, lightText: 0x183D33),
-                RainbowBranchToken(solidBg: 0x5C969E, line: 0x4F858D, lightBg: 0xE5F1F3, lightBorder: 0xB7D8DD, lightText: 0x1A3D42),
-                RainbowBranchToken(solidBg: 0x709775, line: 0x628767, lightBg: 0xE8F1E9, lightBorder: 0xC0D8C3, lightText: 0x223D26),
-                RainbowBranchToken(solidBg: 0x8C9A6E, line: 0x7C895F, lightBg: 0xEEF1E7, lightBorder: 0xCED6BC, lightText: 0x343D20),
-                RainbowBranchToken(solidBg: 0xB08D57, line: 0x9E7D4B, lightBg: 0xF4EEE3, lightBorder: 0xDFCCA8, lightText: 0x4A3616),
-                RainbowBranchToken(solidBg: 0x627D98, line: 0x556E87, lightBg: 0xE6ECF2, lightBorder: 0xBCCBDA, lightText: 0x1F3245),
-                RainbowBranchToken(solidBg: 0x8A7696, line: 0x7A6785, lightBg: 0xEEEAF1, lightBorder: 0xCEC3D6, lightText: 0x36283F),
+                RainbowBranchToken(solidBg: 0xE66465, line: 0xD45354, lightBg: 0xFDEAEA, lightBorder: 0xF6BEBE, lightText: 0x631919),
+                RainbowBranchToken(solidBg: 0xEE8A5B, line: 0xDB784A, lightBg: 0xFEF0E9, lightBorder: 0xF7CDB9, lightText: 0x632A10),
+                RainbowBranchToken(solidBg: 0x2AB0A6, line: 0x209B92, lightBg: 0xE2F6F5, lightBorder: 0xA8E0DC, lightText: 0x0A4742),
+                RainbowBranchToken(solidBg: 0x2B95C9, line: 0x2182B3, lightBg: 0xE3F2FA, lightBorder: 0xABD6EC, lightText: 0x0B3B54),
+                RainbowBranchToken(solidBg: 0x4E7BD4, line: 0x3F6BC0, lightBg: 0xE8EFFB, lightBorder: 0xBACDF0, lightText: 0x162E61),
+                RainbowBranchToken(solidBg: 0x7E6BC4, line: 0x6D5AB0, lightBg: 0xEFEBF9, lightBorder: 0xCEC4EB, lightText: 0x2D2059),
+                RainbowBranchToken(solidBg: 0xD46B9A, line: 0xC05A88, lightBg: 0xFBEBF2, lightBorder: 0xEDC0D5, lightText: 0x591B38),
             ]
-        case .mistyRain:
+        case .mistyRain: // 暮绸
             return [
-                RainbowBranchToken(solidBg: 0x6E7F99, line: 0x607089, lightBg: 0xE9ECF2, lightBorder: 0xC4CDDC, lightText: 0x253042),
-                RainbowBranchToken(solidBg: 0x7A8B82, line: 0x6B7B73, lightBg: 0xEAEFED, lightBorder: 0xC5D1CB, lightText: 0x28362F),
-                RainbowBranchToken(solidBg: 0x9C857B, line: 0x8B756C, lightBg: 0xF1ECEA, lightBorder: 0xD8C9C3, lightText: 0x3F2F28),
-                RainbowBranchToken(solidBg: 0x8B7B9B, line: 0x7B6C8A, lightBg: 0xEEEBF2, lightBorder: 0xCFC5D9, lightText: 0x352942),
-                RainbowBranchToken(solidBg: 0x698B96, line: 0x5B7B86, lightBg: 0xE7EFF2, lightBorder: 0xBDD1D8, lightText: 0x1F3740),
-                RainbowBranchToken(solidBg: 0xA88488, line: 0x967377, lightBg: 0xF3EBEC, lightBorder: 0xDEC7CA, lightText: 0x45292C),
-                RainbowBranchToken(solidBg: 0x8E8D7A, line: 0x7E7D6B, lightBg: 0xEFEFE9, lightBorder: 0xD2D1C3, lightText: 0x383728),
+                RainbowBranchToken(solidBg: 0x7A6C9D, line: 0x6A5C8B, lightBg: 0xEFEBF5, lightBorder: 0xCFC6E0, lightText: 0x2D2345),
+                RainbowBranchToken(solidBg: 0x9C6E8C, line: 0x8A5E7A, lightBg: 0xF4EBF1, lightBorder: 0xDDC5D5, lightText: 0x452239),
+                RainbowBranchToken(solidBg: 0xA87C75, line: 0x946A63, lightBg: 0xF5EEEC, lightBorder: 0xE0C9C5, lightText: 0x4A2B26),
+                RainbowBranchToken(solidBg: 0x8F8A67, line: 0x7D7857, lightBg: 0xF2F1E9, lightBorder: 0xD6D4BE, lightText: 0x3B381F),
+                RainbowBranchToken(solidBg: 0x678C7E, line: 0x587A6D, lightBg: 0xEBF2EF, lightBorder: 0xC2D9D0, lightText: 0x1E3B30),
+                RainbowBranchToken(solidBg: 0x608299, line: 0x517187, lightBg: 0xE9F0F4, lightBorder: 0xBFCFDA, lightText: 0x1B3242),
+                RainbowBranchToken(solidBg: 0x727896, line: 0x626885, lightBg: 0xECEEF4, lightBorder: 0xC8CCDC, lightText: 0x252A40),
             ]
         }
     }
@@ -1374,17 +1374,37 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
     public var title: String
     public var isCompleted: Bool
     public var createdAt: Date
+    public var ekReminderID: String?
+    public var updatedAt: TimeInterval
 
     public init(
         id: UUID = UUID(),
         title: String,
         isCompleted: Bool = false,
-        createdAt: Date = .now
+        createdAt: Date = .now,
+        ekReminderID: String? = nil,
+        updatedAt: TimeInterval? = nil
     ) {
         self.id = id
         self.title = title
         self.isCompleted = isCompleted
         self.createdAt = createdAt
+        self.ekReminderID = ekReminderID
+        self.updatedAt = updatedAt ?? createdAt.timeIntervalSince1970
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, isCompleted, createdAt, ekReminderID, updatedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        isCompleted = try c.decode(Bool.self, forKey: .isCompleted)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        ekReminderID = try c.decodeIfPresent(String.self, forKey: .ekReminderID)
+        updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? createdAt.timeIntervalSince1970
     }
 }
 
