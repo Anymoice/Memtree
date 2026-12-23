@@ -1409,14 +1409,6 @@ struct MapAppearanceInspector: View {
                             isSelected: store.mapRainbowScheme == scheme
                         ) {
                             store.setMapRainbowScheme(store.mapRainbowScheme == scheme ? .none : scheme)
-                        } onHoverPreview: { hovering in
-                            #if os(macOS)
-                            if hovering && store.mapRainbowScheme != scheme {
-                                store.setPreviewStyle(rainbowScheme: scheme)
-                            } else if !hovering {
-                                store.clearPreviewStyle()
-                            }
-                            #endif
                         }
                     }
                 }
@@ -1438,14 +1430,6 @@ struct MapAppearanceInspector: View {
                             ) {
                                 store.setMapTheme(theme)
                                 app.preferences.defaultMapTheme = theme
-                            } onHoverPreview: { hovering in
-                                #if os(macOS)
-                                if hovering && store.mapTheme != theme {
-                                    store.setPreviewStyle(theme: theme)
-                                } else if !hovering {
-                                    store.clearPreviewStyle()
-                                }
-                                #endif
                             }
                         }
                     }

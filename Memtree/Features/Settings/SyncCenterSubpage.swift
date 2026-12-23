@@ -174,6 +174,8 @@ struct SyncCenterSubpage: View {
                     .disabled(isSyncingAll)
                 }
             }
+            // MARK: 4. Media Storage & Orphan Cleanup
+            MediaStorageCleanupSection()
         }
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
@@ -466,3 +468,89 @@ struct ICloudSyncSubpage: View {
         }
     }
 }
+
+// MARK: - Media Storage & Orphan Cleanup Section
+
+private struct MediaStorageCleanupSection: View {
+    @Environment(AppModel.self) private var app
+    @State private var report = MediaStorageReport()
+    @State private var isScanning = false
+    @State private var isCleaning = false
+
+    var body: some View {
+        Section {
+            HStack {
+                SettingsRowLabel(title: "本地媒体附件", systemImage: "photo.stack")
+                Spacer()
+                if isScanning {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("\(report.totalFileCount) 个 · \(formatBytes(report.totalBytes))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack {
+                SettingsRowLabel(title: "未引用的孤立媒体", systemImage: "trash.slash")
+                Spacer()
+                Text(report.orphanFilenames.isEmpty
+                     ? "无需清理"
+                     : "\(report.orphanFilenames.count) 个 · \(formatBytes(report.orphanBytes))")
+                    .font(.subheadline)
+                    .foregroundStyle(report.orphanFilenames.isEmpty ? .secondary : .primary)
+            }
+
+            if !report.orphanFilenames.isEmpty {
+                Button(role: .destructive) {
+                    cleanOrphans()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: "清理孤立媒体释放空间", systemImage: "sparkles")
+                        Spacer()
+                        if isCleaning {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }
+                .disabled(isCleaning)
+            }
+        } header: {
+            Text("媒体附件增量同步与存储")
+        } footer: {
+            Text("WebDAV、iCloud 文件夹与局域网同步均已支持图片与音频按 SHA-1 指纹增量传输。清理孤立媒体仅移除已彻底删除且无任何节点引用的残留文件。")
+        }
+        .task { await scan() }
+    }
+
+    @MainActor
+    private func scan() async {
+        guard let db = app.database, let mediaDir = try? AppPaths.mediaDirectory() else { return }
+        isScanning = true
+        let scanned = await Task.detached(priority: .utility) {
+            (try? SyncRepository(db).mediaStorageReport(mediaDirectory: mediaDir)) ?? MediaStorageReport()
+        }.value
+        report = scanned
+        isScanning = false
+    }
+
+    private func cleanOrphans() {
+        guard let db = app.database, let mediaDir = try? AppPaths.mediaDirectory(), !isCleaning else { return }
+        isCleaning = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                (try? SyncRepository(db).purgeOrphanMedia(mediaDirectory: mediaDir)) ?? (0, 0)
+            }.value
+            await scan()
+            isCleaning = false
+            if result.deletedCount > 0 {
+                app.info("已清理 \(result.deletedCount) 个孤立媒体，释放 \(formatBytes(result.freedBytes))")
+            }
+        }
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
+    }
+}
+

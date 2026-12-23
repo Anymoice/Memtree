@@ -925,20 +925,20 @@ struct MindMapCanvas: View {
             unionRect = unionRect.map { $0.union(r) } ?? r
         }
         guard var box = unionRect else { return nil }
-        let topExtra: CGFloat = (group.kind == .summary || group.title.isEmpty) ? 8 : 20
+        let topExtra: CGFloat = (group.kind == .summary || group.title.isEmpty) ? 10 : 28
         box = CGRect(
-            x: box.minX - 12,
+            x: box.minX - 14,
             y: box.minY - topExtra,
-            width: box.width + 24,
-            height: box.height + topExtra + 8
+            width: box.width + 28,
+            height: box.height + topExtra + 10
         )
         return box
     }
 
     static func groupBadgeCenter(_ group: MindMapGroup, box: CGRect, isLeft: Bool) -> CGPoint {
         let isSummary = group.kind == .summary
-        let posX: CGFloat = isSummary ? (isLeft ? (box.minX - 52) : (box.maxX + 52)) : (box.minX + 42)
-        let posY: CGFloat = isSummary ? box.midY : box.minY
+        let posX: CGFloat = isSummary ? (isLeft ? (box.minX - 54) : (box.maxX + 54)) : (box.minX + 48)
+        let posY: CGFloat = isSummary ? box.midY : (box.minY - 2)
         return CGPoint(x: posX, y: posY)
     }
 
@@ -2371,7 +2371,7 @@ struct MindMapView: View {
     @State private var marqueeAdditiveBase: Set<RowID> = []
     @State private var marqueeStartStage: CGPoint?
     @State private var marqueeCurrentStage: CGPoint?
-    @State private var editingGroup: MindMapGroup?
+    @State private var editingGroupID: String?
 
     // Live Drag-to-Reparent State
     @State private var draggedNodeID: RowID?
@@ -2397,7 +2397,7 @@ struct MindMapView: View {
     }
 
     private var isAnyInlineEditorActive: Bool {
-        editing != nil || isEditingRootTitle || noteEditing != nil || editingRelationLabelID != nil
+        editing != nil || isEditingRootTitle || noteEditing != nil || editingRelationLabelID != nil || editingGroupID != nil
     }
 
     private func syncSceneLayout() -> MindMapLayout.Result {
@@ -2869,11 +2869,12 @@ struct MindMapView: View {
                 allowsMultipleSelection: false,
                 onCompletion: handleImageImporterResult
             )
+            .background(resolvedPalette.canvas.ignoresSafeArea())
             .environment(\.colorScheme, isDarkCanvas ? .dark : .light)
             .focusable(store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap)
             .focused($focused)
             .focusEffectDisabled()
-            .onKeyPress(phases: .down) { press in
+            .onKeyPress(phases: [.down, .repeat]) { press in
                 guard store.viewMode != .outline else { return .ignored }
                 return handleKey(press, layout: layout)
             }
@@ -2891,16 +2892,6 @@ struct MindMapView: View {
                 if store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap {
                     focused = true
                 }
-            }
-            .sheet(item: $editingGroup) { grp in
-                GroupEditorSheet(
-                    group: grp,
-                    onSave: { store.upsertGroup($0) },
-                    onDelete: {
-                        if selectedGroupID == grp.id { selectedGroupID = nil }
-                        store.deleteGroup(id: grp.id)
-                    }
-                )
             }
             .fileExporter(
                 isPresented: $isExporting,
@@ -3067,6 +3058,9 @@ struct MindMapView: View {
             },
             onArrowHoverScreen: { curScreen in
                 arrowHoverStagePoint = camera.screenToStage(curScreen)
+            },
+            onDeleteKeyPressed: {
+                handleDeleteSelection()
             }
         )
         #else
@@ -3326,7 +3320,7 @@ struct MindMapView: View {
         safeBottom: CGFloat,
         isDarkCanvas: Bool
     ) -> some View {
-        let canShowPopover = !isAnyInlineEditorActive
+        let canShowPopover = (!isAnyInlineEditorActive || editingGroupID != nil)
             && !camera.isPopoverSuppressedByGesture
             && !isBoxSelecting
             && !isDirectMarqueeDragging
@@ -3335,7 +3329,7 @@ struct MindMapView: View {
             && !store.isRecallMode
 
         if canShowPopover {
-            // 1. Summary Brace / Boundary Floating Toolbar
+            // 1. Summary Brace / Boundary Inline Floating Toolbar & In-Place Editor
             if let gid = selectedGroupID,
                let grp = store.mapGroups.first(where: { $0.id == gid }),
                let stageBox = MindMapCanvas.groupBoundingRect(grp, tree: store.tree, result: layout, margin: .zero) {
@@ -3346,19 +3340,23 @@ struct MindMapView: View {
                 if triggerRect.intersects(CGRect(origin: .zero, size: viewportSize).insetBy(dx: -40, dy: -40)) {
                     MindMapSummaryFloatingToolbar(
                         group: grp,
+                        isEditingInline: editingGroupID == grp.id,
                         triggerScreenRect: triggerRect,
                         viewportSize: viewportSize,
                         safeBottom: safeBottom,
                         isDarkCanvas: isDarkCanvas,
-                        onEdit: { editingGroup = grp },
-                        onChangeColor: { newColor in
-                            var updated = grp
-                            updated.color = newColor
+                        onToggleInlineEdit: { active in
+                            editingGroupID = active ? grp.id : nil
+                            focused = !active
+                        },
+                        onUpdateGroup: { updated in
                             store.upsertGroup(updated)
                         },
                         onDelete: {
                             selectedGroupID = nil
+                            editingGroupID = nil
                             store.deleteGroup(id: grp.id)
+                            focused = true
                         }
                     )
                 }
@@ -4247,6 +4245,7 @@ struct MindMapView: View {
         selectedRelationID = nil
         editingRelationLabelID = nil
         selectedGroupID = nil
+        editingGroupID = nil
         multiSelected.removeAll()
         selectNodeInstant(nil)
     }
@@ -4901,8 +4900,12 @@ struct MindMapView: View {
         )
         store.upsertGroup(group)
         multiSelected.removeAll()
+        selected = nil
+        isRootSelected = false
+        selectedRelationID = nil
         selectedGroupID = group.id
-        editingGroup = group
+        editingGroupID = group.id
+        camera.armPopoverFilter()
     }
 
     private func createBranchGroup(for id: RowID) {
@@ -4914,8 +4917,12 @@ struct MindMapView: View {
             kind: .boundary
         )
         store.upsertGroup(group)
+        selected = nil
+        isRootSelected = false
+        selectedRelationID = nil
         selectedGroupID = group.id
-        editingGroup = group
+        editingGroupID = group.id
+        camera.armPopoverFilter()
     }
 
     private func createSummaryBrace(for id: RowID) {
@@ -4928,8 +4935,38 @@ struct MindMapView: View {
             kind: .summary
         )
         store.upsertGroup(group)
+        selected = nil
+        isRootSelected = false
+        selectedRelationID = nil
         selectedGroupID = group.id
-        editingGroup = group
+        editingGroupID = group.id
+        camera.armPopoverFilter()
+    }
+
+    private func handleDeleteSelection() {
+        guard !isAnyInlineEditorActive, !store.isSearchingMap else { return }
+        if let gid = selectedGroupID {
+            selectedGroupID = nil
+            editingGroupID = nil
+            store.deleteGroup(id: gid)
+            return
+        }
+        if let relID = selectedRelationID {
+            selectedRelationID = nil
+            editingRelationLabelID = nil
+            store.deleteRelation(id: relID)
+            return
+        }
+        if multiSelected.count > 1 {
+            store.deleteMany(Array(multiSelected))
+            multiSelected.removeAll()
+            selected = nil
+            store.focusedNodeID = nil
+            return
+        }
+        if let t = selected {
+            deleteNodeBranch(t)
+        }
     }
 
     // MARK: - Export (PNG / Vector PDF) & Native Share
@@ -5073,6 +5110,7 @@ struct MindMapView: View {
                 isEditingRootTitle = false
                 noteEditing = nil
                 editingRelationLabelID = nil
+                editingGroupID = nil
                 focused = true
                 return .handled
             }
@@ -5083,6 +5121,7 @@ struct MindMapView: View {
             cancelTransientModes(clearMultiSelect: true)
             selectedRelationID = nil
             selectedGroupID = nil
+            editingGroupID = nil
             isRootSelected = false
             if store.isSearchingMap { store.isSearchingMap = false }
             else if store.isRecallMode { store.isRecallMode = false }
@@ -5093,13 +5132,13 @@ struct MindMapView: View {
             switch press.key {
             case .delete, .deleteForward:
                 selectedGroupID = nil
+                editingGroupID = nil
                 store.deleteGroup(id: gid)
                 return .handled
             case .return, .space:
-                if let grp = store.mapGroups.first(where: { $0.id == gid }) {
-                    editingGroup = grp
-                    return .handled
-                }
+                editingGroupID = gid
+                focused = false
+                return .handled
             default:
                 break
             }
@@ -5341,80 +5380,6 @@ private struct MindMapMinimapView: View {
             overDarkCanvas: palette.isDark
         )
         .help("鸟瞰小地图（点击或拖拽快速定位导图分支）")
-    }
-}
-
-// MARK: - Group Boundary / Summary Brace Editor Sheet
-
-private struct GroupEditorSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var group: MindMapGroup
-    let onSave: (MindMapGroup) -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("标注样式") {
-                    Picker("样式", selection: $group.kind) {
-                        ForEach(MindMapGroup.Kind.allCases, id: \.self) { kind in
-                            Text(kind == .summary ? "大括号概要" : "虚线外框").tag(kind)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Section(group.kind == .summary ? "概要总结标题" : "外框分组标题") {
-                    TextField(group.kind == .summary ? "例如：三大定律总结、核心结论…" : "例如：核心考点、第一阶段…", text: $group.title)
-                }
-                Section("标注颜色") {
-                    HStack(spacing: 10) {
-                        ForEach(NodeColor.allCases, id: \.self) { c in
-                            Button {
-                                group.color = c
-                            } label: {
-                                Circle()
-                                    .fill(c.color)
-                                    .frame(width: 26, height: 26)
-                                    .overlay {
-                                        if group.color == c {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                Section {
-                    Toggle("包含所选节点的全部下属子分支", isOn: $group.includeSubtrees)
-                }
-                Section {
-                    Button(group.kind == .summary ? "删除此大括号概要" : "删除此外框标注", role: .destructive) {
-                        onDelete()
-                        dismiss()
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(group.kind == .summary ? "编辑大括号概要" : "编辑外框打组")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("存储") {
-                        onSave(group)
-                        dismiss()
-                    }
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 330)
-        #endif
     }
 }
 

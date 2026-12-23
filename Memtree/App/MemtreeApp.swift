@@ -104,6 +104,9 @@ struct MemtreeCommands: Commands {
             .disabled(model.selectedDocumentID == nil)
         }
         CommandMenu("导航") {
+            Button("全局搜索…") { model.showGlobalSearch = true }
+                .keyboardShortcut("k", modifiers: .command)
+            Divider()
             ForEach(AppSection.allCases) { section in
                 Button(section.labelText) { model.tab = section }
                     .keyboardShortcut(section.shortcutKey, modifiers: .command)

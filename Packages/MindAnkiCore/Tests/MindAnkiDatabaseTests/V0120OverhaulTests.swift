@@ -223,6 +223,6 @@ struct V0120OverhaulTests {
         let peerDeckID = try #require(peerDeck.id)
         let peerTree = try peerOutline.tree(for: peerDeckID)
         let kinds = Set(peerTree.nodes.values.compactMap { $0.standaloneCardPayload?.kind })
-        #expect(kinds == Set(StandaloneCardKind.allCases))
+        #expect(kinds == Set([.qa, .cloze, .multipleChoice, .singleSided, .vocabulary]))
     }
 }

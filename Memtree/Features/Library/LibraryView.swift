@@ -72,6 +72,17 @@ struct NewAndImportMenu: View {
             } label: {
                 Label("导入 Anki 牌组", systemImage: "square.and.arrow.down")
             }
+            Divider()
+            Button {
+                app.showGlobalSearch = true
+            } label: {
+                Label("全局搜索", systemImage: "magnifyingglass")
+            }
+            Button {
+                app.showTrashSheet = true
+            } label: {
+                Label("最近删除", systemImage: "trash")
+            }
         } label: {
             Label("新建与导入", systemImage: "plus")
         }

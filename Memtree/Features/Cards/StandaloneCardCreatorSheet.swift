@@ -30,6 +30,7 @@ struct StandaloneCardCreatorSheet: View {
     @State private var tagsInput = ""
     @State private var nextClozeNumber = 1
     @State private var savedCountInSession = 0
+    @State private var occlusionPayload = ImageOcclusionPayload()
 
     init(
         initialDeckID: RowID? = nil,
@@ -69,6 +70,8 @@ struct StandaloneCardCreatorSheet: View {
             return !p.isEmpty || !a.isEmpty
         case .vocabulary:
             return !p.isEmpty && !a.isEmpty
+        case .imageOcclusion:
+            return occlusionPayload.isValid
         }
     }
 
@@ -203,6 +206,23 @@ struct StandaloneCardCreatorSheet: View {
             singleSidedFields
         case .vocabulary:
             vocabularyFields
+        case .imageOcclusion:
+            imageOcclusionFields
+        }
+    }
+
+    private var imageOcclusionFields: some View {
+        Group {
+            Section("卡片标题（选填）") {
+                TextField("例如：心脏主要血管解剖图", text: $prompt)
+            }
+            Section("图片与遮挡框") {
+                ImageOcclusionEditorView(payload: $occlusionPayload)
+            }
+            Section("补充解析（选填）") {
+                TextField("翻面后显示的文字说明或助记…", text: $explanation, axis: .vertical)
+                    .lineLimit(2...6)
+            }
         }
     }
 
@@ -437,6 +457,7 @@ struct StandaloneCardCreatorSheet: View {
             exampleSentence = payload.exampleSentence
             exampleTranslation = payload.exampleTranslation
             tagsInput = payload.tags.joined(separator: " ")
+            occlusionPayload = payload.occlusion ?? ImageOcclusionPayload()
             let maxCloze = ClozeParser.indices(in: payload.prompt).max() ?? 0
             nextClozeNumber = maxCloze + 1
             return
@@ -502,7 +523,8 @@ struct StandaloneCardCreatorSheet: View {
             phonetic: kind == .vocabulary ? phonetic.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             exampleSentence: kind == .vocabulary ? exampleSentence.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             exampleTranslation: kind == .vocabulary ? exampleTranslation.trimmingCharacters(in: .whitespacesAndNewlines) : "",
-            tags: parsedTags()
+            tags: parsedTags(),
+            occlusion: kind == .imageOcclusion ? occlusionPayload : nil
         )
     }
 
@@ -548,6 +570,7 @@ struct StandaloneCardCreatorSheet: View {
         phonetic = ""
         exampleSentence = ""
         exampleTranslation = ""
+        occlusionPayload = ImageOcclusionPayload()
         nextClozeNumber = 1
     }
 }

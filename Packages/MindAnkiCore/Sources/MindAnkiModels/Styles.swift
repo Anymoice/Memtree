@@ -1408,6 +1408,79 @@ public struct HomeCountdownGoal: Sendable, Hashable, Codable {
     }
 }
 
+// MARK: - Image Occlusion Card Payload
+
+/// A single normalized rectangular mask (`0...1` relative to image bounds) for an image occlusion card.
+public struct OcclusionRect: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    /// Normalized left edge (`0...1`).
+    public var x: Double
+    /// Normalized top edge (`0...1`).
+    public var y: Double
+    /// Normalized width (`0...1`).
+    public var width: Double
+    /// Normalized height (`0...1`).
+    public var height: Double
+    /// Optional human-readable hint/label for the masked region.
+    public var label: String
+    /// 1-based cloze group index (masks sharing the same group are revealed together as one flashcard).
+    public var groupIndex: Int
+
+    public init(
+        id: String = UUID().uuidString,
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        label: String = "",
+        groupIndex: Int = 1
+    ) {
+        self.id = id
+        self.x = min(max(x, 0), 1)
+        self.y = min(max(y, 0), 1)
+        self.width = min(max(width, 0.01), 1 - min(max(x, 0), 0.99))
+        self.height = min(max(height, 0.01), 1 - min(max(y, 0), 0.99))
+        self.label = label
+        self.groupIndex = max(1, groupIndex)
+    }
+}
+
+public enum ImageOcclusionMode: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    /// Hide every mask; highlight and test one group at a time.
+    case hideAllGuessOne
+    /// Show the rest of the image; hide only the tested group.
+    case hideOneGuessOne
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .hideAllGuessOne: "遮全猜一"
+        case .hideOneGuessOne: "遮一猜一"
+        }
+    }
+}
+
+public struct ImageOcclusionPayload: Codable, Sendable, Hashable {
+    public var imageFilename: String
+    public var masks: [OcclusionRect]
+    public var mode: ImageOcclusionMode
+
+    public init(
+        imageFilename: String = "",
+        masks: [OcclusionRect] = [],
+        mode: ImageOcclusionMode = .hideAllGuessOne
+    ) {
+        self.imageFilename = imageFilename
+        self.masks = masks
+        self.mode = mode
+    }
+
+    public var isValid: Bool {
+        !imageFilename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !masks.isEmpty
+    }
+}
+
 // MARK: - Standalone Preset Flashcard Templates (No Mind Map Coupling)
 
 /// Built-in preset card types available in「新建卡片」(stored strictly in standalone `isCardDeck == true` card decks).
@@ -1417,6 +1490,7 @@ public enum StandaloneCardKind: String, Codable, Sendable, CaseIterable, Hashabl
     case multipleChoice
     case singleSided
     case vocabulary
+    case imageOcclusion
 
     public var id: String { rawValue }
 
@@ -1427,6 +1501,7 @@ public enum StandaloneCardKind: String, Codable, Sendable, CaseIterable, Hashabl
         case .multipleChoice: "选择题"
         case .singleSided: "单面卡"
         case .vocabulary: "单词卡"
+        case .imageOcclusion: "图片遮挡"
         }
     }
 
@@ -1437,6 +1512,7 @@ public enum StandaloneCardKind: String, Codable, Sendable, CaseIterable, Hashabl
         case .multipleChoice: "支持单选与多选，复习时直接点选判分"
         case .singleSided: "知识要点速记，正面直读无需翻面"
         case .vocabulary: "单词、音标发音、词性释义、例句与助记"
+        case .imageOcclusion: "在图片上框选遮挡区域，自动逐个生成复习卡"
         }
     }
 
@@ -1447,6 +1523,7 @@ public enum StandaloneCardKind: String, Codable, Sendable, CaseIterable, Hashabl
         case .multipleChoice: "checklist"
         case .singleSided: "doc.richtext"
         case .vocabulary: "character.book.closed"
+        case .imageOcclusion: "photo.badge.checkmark"
         }
     }
 }
@@ -1466,7 +1543,7 @@ public struct StandaloneChoiceOption: Codable, Sendable, Hashable, Identifiable 
 /// Structured payload stored in `outline_nodes.card_template_json` for standalone preset flashcards.
 public struct StandaloneCardPayload: Codable, Sendable, Hashable {
     public var kind: StandaloneCardKind
-    // 1. QA / MultipleChoice / Cloze / SingleSided primary prompt
+    // 1. QA / MultipleChoice / Cloze / SingleSided / ImageOcclusion primary prompt
     public var prompt: String
     // 2. QA answer / SingleSided body / Vocabulary meaning
     public var answer: String
@@ -1481,6 +1558,8 @@ public struct StandaloneCardPayload: Codable, Sendable, Hashable {
     public var exampleTranslation: String
     // 6. Optional `#tag` list (without leading `#`)
     public var tags: [String]
+    // 7. Image occlusion payload (used when `kind == .imageOcclusion`)
+    public var occlusion: ImageOcclusionPayload?
 
     public init(
         kind: StandaloneCardKind,
@@ -1492,7 +1571,8 @@ public struct StandaloneCardPayload: Codable, Sendable, Hashable {
         phonetic: String = "",
         exampleSentence: String = "",
         exampleTranslation: String = "",
-        tags: [String] = []
+        tags: [String] = [],
+        occlusion: ImageOcclusionPayload? = nil
     ) {
         self.kind = kind
         self.prompt = prompt
@@ -1504,6 +1584,7 @@ public struct StandaloneCardPayload: Codable, Sendable, Hashable {
         self.exampleSentence = exampleSentence
         self.exampleTranslation = exampleTranslation
         self.tags = tags
+        self.occlusion = occlusion
     }
 
     public static func defaultOptions() -> [StandaloneChoiceOption] {
@@ -1535,6 +1616,8 @@ public struct StandaloneCardPayload: Codable, Sendable, Hashable {
             return !p.isEmpty || !a.isEmpty
         case .vocabulary:
             return !p.isEmpty && !a.isEmpty
+        case .imageOcclusion:
+            return occlusion?.isValid ?? false
         }
     }
 
@@ -1609,6 +1692,20 @@ public struct StandaloneCardPayload: Codable, Sendable, Hashable {
                 backLines.append("助记：\(exp)")
             }
             return (frontWord + tagSuffix, backLines.joined(separator: "\n\n"), .note)
+
+        case .imageOcclusion:
+            let occ = occlusion ?? ImageOcclusionPayload()
+            let title = p.isEmpty ? "图片遮挡卡" : p
+            let groupIndices = Array(Set(occ.masks.map(\.groupIndex))).sorted()
+            let clozes = (groupIndices.isEmpty ? [1] : groupIndices).map { idx -> String in
+                let label = occ.masks.first(where: { $0.groupIndex == idx })?.label.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let display = label.isEmpty ? "遮挡 \(idx)" : label
+                return "{{c\(idx)::\(display)}}"
+            }.joined(separator: " ")
+            let imgToken = occ.imageFilename.isEmpty ? "" : "\n![](\(occ.imageFilename))"
+            let content = "\(title) \(clozes)\(tagSuffix)\(imgToken)"
+            let noteText = exp.isEmpty ? nil : exp
+            return (content, noteText, .none)
         }
     }
 

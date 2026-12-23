@@ -168,6 +168,7 @@ struct SchemaTests {
             "v8_map_templates_and_layout_options",
             "v9_structures_palettes_and_card_templates",
             "v10_mindmap_cascade_and_layout_engine",
+            "v11_trash_and_occlusion",
         ])
         let mode = try reopened.reader.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
         #expect(mode == "wal")

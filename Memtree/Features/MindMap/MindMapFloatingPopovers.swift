@@ -218,6 +218,7 @@ struct MindMapAnchoredFloatingCallout<Content: View>: View {
     var safeBottom: CGFloat = 116
     var preferredPlacement: MindMapPopoverPlacement = .top
     var isDarkCanvas: Bool
+    var cornerRadius: CGFloat? = nil
     @ViewBuilder let content: () -> Content
 
     @State private var measuredSize = CGSize(width: 228, height: 38)
@@ -244,16 +245,24 @@ struct MindMapAnchoredFloatingCallout<Content: View>: View {
             }
 
             content()
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(surfaceBg)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(borderTint, lineWidth: 0.8)
-                )
+                .padding(.horizontal, cornerRadius == nil ? 8 : 11)
+                .padding(.vertical, cornerRadius == nil ? 5 : 9)
+                .background {
+                    if let cr = cornerRadius {
+                        RoundedRectangle(cornerRadius: cr, style: .continuous).fill(surfaceBg)
+                    } else {
+                        Capsule(style: .continuous).fill(surfaceBg)
+                    }
+                }
+                .overlay {
+                    if let cr = cornerRadius {
+                        RoundedRectangle(cornerRadius: cr, style: .continuous)
+                            .strokeBorder(borderTint, lineWidth: 0.85)
+                    } else {
+                        Capsule(style: .continuous)
+                            .strokeBorder(borderTint, lineWidth: 0.8)
+                    }
+                }
 
             if resolved.arrowPointsDown {
                 MindMapPopoverPointerTriangle(pointsDown: true)
@@ -497,17 +506,21 @@ struct MindMapTopicFloatingToolbar: View {
     }
 }
 
-// MARK: - 2. Summary Brace / Boundary Floating Toolbar (`编辑 / 配色 / 删除`)
+// MARK: - 2. Summary Brace / Boundary Inline Floating Toolbar & In-Place Editor (Zero Modal Jump!)
 
 struct MindMapSummaryFloatingToolbar: View {
     let group: MindMapGroup
+    let isEditingInline: Bool
     let triggerScreenRect: CGRect
     let viewportSize: CGSize
     let safeBottom: CGFloat
     let isDarkCanvas: Bool
-    let onEdit: () -> Void
-    let onChangeColor: (NodeColor) -> Void
+    let onToggleInlineEdit: (Bool) -> Void
+    let onUpdateGroup: (MindMapGroup) -> Void
     let onDelete: () -> Void
+
+    @State private var draftTitle: String = ""
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         MindMapAnchoredFloatingCallout(
@@ -515,63 +528,212 @@ struct MindMapSummaryFloatingToolbar: View {
             viewportSize: viewportSize,
             safeBottom: safeBottom,
             preferredPlacement: .top,
-            isDarkCanvas: isDarkCanvas
+            isDarkCanvas: isDarkCanvas,
+            cornerRadius: isEditingInline ? 16 : nil
         ) {
-            HStack(spacing: 3) {
-                Button(action: onEdit) {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "character.cursor.ibeam")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("编辑")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+            if isEditingInline {
+                inlineEditorContent
+            } else {
+                compactBarContent
+            }
+        }
+        .onAppear {
+            draftTitle = group.title
+            if isEditingInline {
+                DispatchQueue.main.async { titleFocused = true }
+            }
+        }
+        .onChange(of: group.id) { _, _ in
+            draftTitle = group.title
+        }
+        .onChange(of: isEditingInline) { _, editing in
+            draftTitle = group.title
+            if editing {
+                DispatchQueue.main.async { titleFocused = true }
+            } else {
+                titleFocused = false
+            }
+        }
+    }
+
+    private var compactBarContent: some View {
+        HStack(spacing: 3) {
+            Button {
+                onToggleInlineEdit(true)
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "character.cursor.ibeam")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("编辑")
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
 
-                divider
+            divider
 
-                Menu {
-                    ForEach(NodeColor.allCases, id: \.self) { c in
-                        Button {
-                            onChangeColor(c)
-                        } label: {
-                            Label(group.color == c ? "✓ \(c.title)" : c.title, systemImage: "circle.fill")
-                        }
+            Menu {
+                ForEach(NodeColor.allCases, id: \.self) { c in
+                    Button {
+                        var updated = group
+                        updated.color = c
+                        onUpdateGroup(updated)
+                    } label: {
+                        Label(group.color == c ? "✓ \(c.title)" : c.title, systemImage: "circle.fill")
                     }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(group.color.color)
+                        .frame(width: 11, height: 11)
+                    Text("颜色")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+
+            divider
+
+            Button(role: .destructive, action: onDelete) {
+                HStack(spacing: 3) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("删除")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(Color(hex: 0xFF7B78))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var inlineEditorContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            // Row 1: Title TextField + Commit button
+            HStack(spacing: 6) {
+                Image(systemName: group.kind == .summary ? "curlybraces" : "rectangle.dashed")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(group.color.color)
+                TextField(
+                    group.kind == .summary ? "输入概要总结…" : "输入外框分组名称…",
+                    text: $draftTitle
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color.white)
+                .focused($titleFocused)
+                .onSubmit {
+                    commitTitleAndClose()
+                }
+                .frame(minWidth: 136, maxWidth: 196)
+
+                Button {
+                    commitTitleAndClose()
                 } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(group.color.color)
-                            .frame(width: 11, height: 11)
-                        Text("颜色")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-
-                divider
-
-                Button(role: .destructive, action: onDelete) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("删除")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(Color(hex: 0xFF7B78))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    Text("完成")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x1F2229))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(Color.white))
                 }
                 .buttonStyle(.plain)
             }
+
+            // Row 2: Kind switcher (`虚线外框` / `大括号概要`) + `包含子分支` toggle + Delete
+            HStack(spacing: 6) {
+                ForEach(MindMapGroup.Kind.allCases, id: \.self) { kind in
+                    let active = group.kind == kind
+                    Button {
+                        var updated = group
+                        updated.title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        updated.kind = kind
+                        onUpdateGroup(updated)
+                    } label: {
+                        Text(kind == .summary ? "大括号" : "虚线框")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(active ? Color(hex: 0x1F2229) : Color.white.opacity(0.85))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule().fill(active ? Color.white : Color.white.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    var updated = group
+                    updated.title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    updated.includeSubtrees.toggle()
+                    onUpdateGroup(updated)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: group.includeSubtrees ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 10.5))
+                        Text("含子级")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 2)
+
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xFF7B78))
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help("删除此标注")
+            }
+
+            // Row 3: 8 inline color dots
+            HStack(spacing: 7) {
+                ForEach(NodeColor.allCases, id: \.self) { c in
+                    let selected = group.color == c
+                    Button {
+                        var updated = group
+                        updated.title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        updated.color = c
+                        onUpdateGroup(updated)
+                    } label: {
+                        Circle()
+                            .fill(c.color)
+                            .frame(width: 16, height: 16)
+                            .overlay {
+                                if selected {
+                                    Circle().strokeBorder(Color.white, lineWidth: 2)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
+        .frame(width: 248, alignment: .leading)
+    }
+
+    private func commitTitleAndClose() {
+        var updated = group
+        updated.title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        onUpdateGroup(updated)
+        onToggleInlineEdit(false)
     }
 
     private var divider: some View {

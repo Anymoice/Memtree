@@ -33,9 +33,16 @@ struct RootView: View {
                         description: Text(message)
                     )
                 case .ready:
+                    @Bindable var bindableApp = app
                     platformShell
                         .modifier(SessionPresenter())
                         .modifier(TransferPresenter())
+                        .sheet(isPresented: $bindableApp.showGlobalSearch) {
+                            GlobalSearchSheet()
+                        }
+                        .sheet(isPresented: $bindableApp.showTrashSheet) {
+                            TrashSheet()
+                        }
                 }
             }
             .overlay(alignment: .top) { BannerOverlay() }
@@ -622,24 +629,40 @@ struct BannerOverlay: View {
 
     var body: some View {
         if let banner = app.banner {
-            HStack(spacing: 10) {
+            HStack(spacing: 7) {
                 Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(banner.isError ? .orange : .green)
                 Text(banner.message)
+                    #if os(iOS)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(2)
+                    #else
                     .font(.callout)
-                    .lineLimit(4)
+                    .lineLimit(3)
+                    #endif
                 Button {
                     app.banner = nil
                 } label: {
-                    Image(systemName: "xmark").font(.caption.weight(.bold))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
             }
+            #if os(iOS)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 320)
+            .appleGlassBar(cornerRadius: 18)
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .appleGlassBar(cornerRadius: 24)
+            .padding(.top, 52)
+            #else
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .appleGlassBar(cornerRadius: 22)
             .padding(.top, 10)
+            #endif
             .transition(.move(edge: .top).combined(with: .opacity))
             .task(id: banner.id) {
                 try? await Task.sleep(for: .seconds(banner.isError ? 6 : 3))

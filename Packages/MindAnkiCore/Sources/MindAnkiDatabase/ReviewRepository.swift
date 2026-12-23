@@ -150,6 +150,7 @@ public struct ReviewRepository: Sendable {
               (SELECT COUNT(DISTINCT l.card_id) FROM review_logs l JOIN flashcards c ON c.id = l.card_id
                     WHERE c.document_id = d.id AND l.state_before = 'new' AND l.reviewed_at >= ?) AS introduced
             FROM documents d
+            WHERE d.deleted_at IS NULL
             """, arguments: [now.timeIntervalSince1970 + learnAhead, dayEnd, dayStart])
         var result: [RowID: DeckCounts] = [:]
         for row in rows {
@@ -212,20 +213,21 @@ public struct ReviewRepository: Sendable {
             let clean = tag.hasPrefix("#") ? String(tag.dropFirst()) : tag
             return try Flashcard.fetchAll(db, sql: """
                 SELECT c.* FROM flashcards c JOIN node_tags t ON t.node_id = c.node_id
-                WHERE (t.tag = ? OR t.tag LIKE ? ESCAPE '\\') AND c.is_suspended = 0 AND c.is_familiar = 0
+                JOIN documents d ON d.id = c.document_id
+                WHERE d.deleted_at IS NULL AND (t.tag = ? OR t.tag LIKE ? ESCAPE '\\') AND c.is_suspended = 0 AND c.is_familiar = 0
                 GROUP BY c.id ORDER BY c.due_at, c.id
                 """, arguments: [clean, Self.likeEscape(clean) + "/%"])
         case .mistakes:
-            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE lapses >= 2 AND is_suspended = 0 AND is_familiar = 0 ORDER BY lapses DESC, due_at")
+            return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c JOIN documents d ON d.id = c.document_id WHERE d.deleted_at IS NULL AND c.lapses >= 2 AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.lapses DESC, c.due_at")
         case .starred:
-            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE is_starred = 1 AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id")
+            return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c JOIN documents d ON d.id = c.document_id WHERE d.deleted_at IS NULL AND c.is_starred = 1 AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.due_at, c.id")
         case .flagged(let specific):
             if let specific, specific != .none {
-                return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE flag = ? AND is_suspended = 0 AND is_familiar = 0 ORDER BY due_at, id", arguments: [specific.rawValue])
+                return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c JOIN documents d ON d.id = c.document_id WHERE d.deleted_at IS NULL AND c.flag = ? AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.due_at, c.id", arguments: [specific.rawValue])
             }
-            return try Flashcard.fetchAll(db, sql: "SELECT * FROM flashcards WHERE flag > 0 AND is_suspended = 0 AND is_familiar = 0 ORDER BY flag, due_at, id")
+            return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c JOIN documents d ON d.id = c.document_id WHERE d.deleted_at IS NULL AND c.flag > 0 AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.flag, c.due_at, c.id")
         case .grade(let grade):
-            return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c WHERE \(Self.gradePredicate(for: grade)) AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.due_at, c.id")
+            return try Flashcard.fetchAll(db, sql: "SELECT c.* FROM flashcards c JOIN documents d ON d.id = c.document_id WHERE d.deleted_at IS NULL AND \(Self.gradePredicate(for: grade)) AND c.is_suspended = 0 AND c.is_familiar = 0 ORDER BY c.due_at, c.id")
         case .custom(let ids):
             guard !ids.isEmpty else { return [] }
             let fetched = try Flashcard.filter(ids.contains(Column("id"))).fetchAll(db)
@@ -242,7 +244,7 @@ public struct ReviewRepository: Sendable {
             let list = documentIDs.map(String.init).joined(separator: ",")
             docFilter = "AND document_id IN (\(list))"
         } else {
-            docFilter = ""
+            docFilter = "AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)"
         }
         let learning = try Flashcard.fetchAll(db, sql: """
             SELECT * FROM flashcards WHERE is_suspended = 0 AND is_familiar = 0 AND state IN ('learning','relearning')

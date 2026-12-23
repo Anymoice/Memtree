@@ -66,6 +66,10 @@ final class AppModel {
     var isPresentingNewStandaloneCard = false
     var newStandaloneCardDeckID: RowID?
     var newStandaloneCardFolderID: RowID?
+    /// Global cross-document search palette (`⌘K`).
+    var showGlobalSearch = false
+    /// 30-day Trash (`最近删除`) sheet.
+    var showTrashSheet = false
 
     init() {
         transfer.app = self
@@ -115,6 +119,7 @@ final class AppModel {
         do {
             let db = try AppDatabase.openShared()
             try SampleLibrary.installIfNeeded(db)
+            _ = try? OutlineRepository(db).purgeExpiredTrash(olderThanDays: 30)
             attach(db)
             snapshots.createAutomaticDailySnapshotIfNeeded(database: db)
             SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
@@ -377,10 +382,11 @@ final class AppModel {
             }
         }
 
-        try outline.deleteFolder(folderID)
+        try outline.softDeleteFolder(folderID)
+        info("已移入最近删除（30 天内可恢复）")
     }
 
-    /// Evicts active store, clears selection/reveal references, and deletes a document from SQLite.
+    /// Evicts active store, clears selection/reveal references, and soft-deletes a document into 30-day Trash.
     func deleteDocumentNow(_ documentID: RowID) throws {
         documentStores[documentID]?.stop()
         documentStores.removeValue(forKey: documentID)
@@ -398,7 +404,8 @@ final class AppModel {
             library.counts.removeValue(forKey: documentID)
         }
 
-        try outline.deleteDocument(documentID)
+        try outline.softDeleteDocument(documentID)
+        info("已移入最近删除（30 天内可恢复）")
     }
 
     /// UI-safe folder deletion invoked from confirmation dialogs / swipe actions:

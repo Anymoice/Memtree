@@ -1040,6 +1040,7 @@ struct MacDirectCanvasGestureSurface: NSViewRepresentable {
     var onNodeDragChangedScreen: (RowID, CGPoint) -> Void
     var onNodeDragEndedScreen: (RowID, CGPoint) -> Void
     var onArrowHoverScreen: (CGPoint) -> Void
+    var onDeleteKeyPressed: () -> Void
 
     func makeNSView(context: Context) -> MacDirectCanvasNSView {
         let view = MacDirectCanvasNSView()
@@ -1072,6 +1073,7 @@ struct MacDirectCanvasGestureSurface: NSViewRepresentable {
         view.onNodeDragChangedScreen = onNodeDragChangedScreen
         view.onNodeDragEndedScreen = onNodeDragEndedScreen
         view.onArrowHoverScreen = onArrowHoverScreen
+        view.onDeleteKeyPressed = onDeleteKeyPressed
     }
 }
 
@@ -1093,6 +1095,7 @@ final class MacDirectCanvasNSView: NSView {
     var onNodeDragChangedScreen: ((RowID, CGPoint) -> Void)?
     var onNodeDragEndedScreen: ((RowID, CGPoint) -> Void)?
     var onArrowHoverScreen: ((CGPoint) -> Void)?
+    var onDeleteKeyPressed: (() -> Void)?
 
     override var isFlipped: Bool { true }
 
@@ -1117,7 +1120,7 @@ final class MacDirectCanvasNSView: NSView {
         guard window != nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
-            return self.handleSpaceKeyEvent(event)
+            return self.handleKeyMonitorEvent(event)
         }
     }
 
@@ -1158,19 +1161,23 @@ final class MacDirectCanvasNSView: NSView {
         }
     }
 
-    private func handleSpaceKeyEvent(_ event: NSEvent) -> NSEvent? {
+    private func handleKeyMonitorEvent(_ event: NSEvent) -> NSEvent? {
         guard isActive,
               !isHiddenOrHasHiddenAncestor,
               let win = window,
               event.window === win else {
             return event
         }
+        let responderIsText = (win.firstResponder is NSTextView) || (win.firstResponder is NSText)
         if event.type == .keyDown {
-            if !isEditingText,
-               !(win.firstResponder is NSTextView),
-               event.keyCode == 49,
-               event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
-                isSpaceHeld = true
+            if !isEditingText && !responderIsText {
+                let noCmdMods = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                if event.keyCode == 49 && noCmdMods {
+                    isSpaceHeld = true
+                } else if (event.keyCode == 51 || event.keyCode == 117) && noCmdMods {
+                    onDeleteKeyPressed?()
+                    return nil
+                }
             }
         } else if event.type == .keyUp, event.keyCode == 49 {
             isSpaceHeld = false

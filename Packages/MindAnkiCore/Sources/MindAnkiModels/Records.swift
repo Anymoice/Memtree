@@ -13,6 +13,8 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
     public var createdAt: Date
     /// Optional user-selected folder tint colour (schema v6; `nil` = default system blue).
     public var color: NodeColor?
+    /// Soft-delete timestamp for 30-day Trash (schema v11; `nil` = active).
+    public var deletedAt: Date?
 
     public init(
         id: RowID? = nil,
@@ -20,7 +22,8 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
         name: String,
         sortOrder: Double = 0,
         createdAt: Date = .now,
-        color: NodeColor? = nil
+        color: NodeColor? = nil,
+        deletedAt: Date? = nil
     ) {
         self.id = id
         self.parentID = parentID
@@ -28,6 +31,7 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
         self.sortOrder = sortOrder
         self.createdAt = createdAt
         self.color = color
+        self.deletedAt = deletedAt
     }
 }
 
@@ -69,6 +73,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var mapLayoutMode: MapLayoutMode
     /// Connector endpoint marker style (`none`, `arrow`, `triangle`, schema v10).
     public var mapLineFinish: MapLineFinishStyle
+    /// Soft-delete timestamp for 30-day Trash (schema v11; `nil` = active).
+    public var deletedAt: Date?
 
     public init(
         id: RowID? = nil,
@@ -92,7 +98,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         mapRainbowScheme: MapRainbowScheme = .none,
         mapBranchColorMode: MapBranchColorMode = .tinted,
         mapLayoutMode: MapLayoutMode = .tidy,
-        mapLineFinish: MapLineFinishStyle = .none
+        mapLineFinish: MapLineFinishStyle = .none,
+        deletedAt: Date? = nil
     ) {
         self.id = id
         self.folderID = folderID
@@ -116,6 +123,7 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.mapBranchColorMode = mapBranchColorMode
         self.mapLayoutMode = mapLayoutMode
         self.mapLineFinish = mapLineFinish
+        self.deletedAt = deletedAt
     }
 
     public var mapRelations: [MindMapRelation] {

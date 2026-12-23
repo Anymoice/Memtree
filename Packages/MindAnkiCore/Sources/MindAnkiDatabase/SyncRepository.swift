@@ -202,26 +202,43 @@ public struct SyncTombstone: Sendable, Hashable, Codable {
     public var recordID: SyncRecordID { SyncRecordID(entity: entity, syncID: syncID) }
 }
 
-/// Portable, conflict-merging database snapshot used by file-based cloud sync (Baidu Netdisk).
+/// Digest entry for one local media file (image/audio) enabling incremental delta sync across devices.
+public struct MediaAssetDigest: Sendable, Hashable, Codable {
+    public var filename: String
+    public var sha1: String
+    public var byteSize: Int64
+
+    public init(filename: String, sha1: String, byteSize: Int64) {
+        self.filename = filename
+        self.sha1 = sha1
+        self.byteSize = byteSize
+    }
+}
+
+/// Portable, conflict-merging database snapshot used by multi-channel sync (WebDAV, iCloud Drive, Baidu Pan, LAN).
 public struct SyncSnapshot: Sendable, Hashable, Codable {
     public var formatVersion: Int
     public var exportedAt: Date
     public var records: [SyncRecord]
     public var tombstones: [SyncTombstone]
     public var appSettings: [String: String]?
+    /// Optional SHA-1 manifest of local media files for incremental multi-channel media sync (v0.14.0+).
+    public var mediaManifest: [MediaAssetDigest]?
 
     public init(
         formatVersion: Int = 1,
         exportedAt: Date = .now,
         records: [SyncRecord],
         tombstones: [SyncTombstone] = [],
-        appSettings: [String: String]? = nil
+        appSettings: [String: String]? = nil,
+        mediaManifest: [MediaAssetDigest]? = nil
     ) {
         self.formatVersion = formatVersion
         self.exportedAt = exportedAt
         self.records = records
         self.tombstones = tombstones
         self.appSettings = appSettings
+        self.mediaManifest = mediaManifest
     }
 }
 
@@ -497,7 +514,7 @@ public struct SyncRepository: Sendable {
                 LEFT JOIN folders p ON p.id = f.parent_id WHERE f.sync_id = ?
                 """
             text = ["name", "parent_sync_id", "color"]; ints = []; doubles = ["sort_order"]
-            dates = ["created_at", "updated_at"]
+            dates = ["created_at", "updated_at", "deleted_at"]
         case .document:
             sql = """
                 SELECT d.*, f.sync_id AS folder_sync_id FROM documents d
@@ -508,7 +525,7 @@ public struct SyncRepository: Sendable {
                     "map_rainbow_scheme", "map_branch_color_mode", "map_layout_mode", "map_line_finish",
                     "map_relations_json", "map_groups_json"]
             ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact", "map_show_notes"]; doubles = ["sort_order"]
-            dates = ["created_at", "updated_at"]
+            dates = ["created_at", "updated_at", "deleted_at"]
         case .node:
             sql = """
                 SELECT n.*, d.sync_id AS document_sync_id, p.sync_id AS parent_sync_id FROM outline_nodes n
@@ -699,6 +716,7 @@ public struct SyncRepository: Sendable {
         let sortOrder = r["sort_order"].doubleValue ?? 0
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
+        let deletedAt = r["deleted_at"].doubleValue
         let color = r["color"].textValue.flatMap(NodeColor.init(rawValue:))?.rawValue
 
         if let local = try Row.fetchOne(db, sql: "SELECT id, parent_id, updated_at FROM folders WHERE sync_id = ?", arguments: [r.syncID]) {
@@ -710,12 +728,12 @@ public struct SyncRepository: Sendable {
             var parentID = parent.rowID
             if let p = parentID, try wouldCycle(db, table: "folders", id: id, newParent: p) { parentID = local["parent_id"] }
             try db.execute(sql: """
-                UPDATE folders SET parent_id = ?, name = ?, color = ?, sort_order = ?, created_at = ?, updated_at = ? WHERE id = ?
-                """, arguments: [parentID, name, color, sortOrder, createdAt, updatedAt, id])
+                UPDATE folders SET parent_id = ?, name = ?, color = ?, sort_order = ?, created_at = ?, updated_at = ?, deleted_at = ? WHERE id = ?
+                """, arguments: [parentID, name, color, sortOrder, createdAt, updatedAt, deletedAt, id])
         } else {
             try db.execute(sql: """
-                INSERT INTO folders (parent_id, name, color, sort_order, created_at, updated_at, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [parent.rowID, name, color, sortOrder, createdAt, updatedAt, r.syncID])
+                INSERT INTO folders (parent_id, name, color, sort_order, created_at, updated_at, deleted_at, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [parent.rowID, name, color, sortOrder, createdAt, updatedAt, deletedAt, r.syncID])
         }
         return .applied
     }
@@ -744,6 +762,7 @@ public struct SyncRepository: Sendable {
         let isCardDeck = (r["is_card_deck"].intValue ?? 0) != 0
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
+        let deletedAt = r["deleted_at"].doubleValue
 
         if let local = try Row.fetchOne(db, sql: "SELECT id, updated_at FROM documents WHERE sync_id = ?", arguments: [r.syncID]) {
             guard remoteWins(remote: updatedAt, local: local["updated_at"]) else {
@@ -752,12 +771,12 @@ public struct SyncRepository: Sendable {
             }
             try db.execute(sql: """
                 UPDATE documents SET folder_id = ?, title = ?, sort_order = ?, daily_new_limit = ?,
-                       created_at = ?, updated_at = ?, map_structure = ?, map_theme = ?, map_edge = ?,
+                       created_at = ?, updated_at = ?, deleted_at = ?, map_structure = ?, map_theme = ?, map_edge = ?,
                        map_node_shape = ?, map_background_hex = ?, map_show_notes = ?,
                        map_rainbow_scheme = ?, map_branch_color_mode = ?, map_layout_mode = ?, map_line_finish = ?,
                        map_uniform_width = ?, map_compact = ?,
                        map_relations_json = ?, map_groups_json = ?, is_card_deck = ? WHERE id = ?
-                """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt,
+                """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, deletedAt,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
                                  nodeShape.rawValue, backgroundHex, showNotes,
                                  rainbowScheme.rawValue, branchColorMode.rawValue, layoutMode.rawValue, lineFinish.rawValue,
@@ -765,14 +784,14 @@ public struct SyncRepository: Sendable {
                                  relationsJson, groupsJson, isCardDeck, local["id"] as RowID])
         } else {
             try db.execute(sql: """
-                INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, sync_id,
+                INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, deleted_at, sync_id,
                                        map_structure, map_theme, map_edge,
                                        map_node_shape, map_background_hex, map_show_notes,
                                        map_rainbow_scheme, map_branch_color_mode, map_layout_mode, map_line_finish,
                                        map_uniform_width, map_compact,
                                        map_relations_json, map_groups_json, is_card_deck)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, r.syncID,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, deletedAt, r.syncID,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
                                  nodeShape.rawValue, backgroundHex, showNotes,
                                  rainbowScheme.rawValue, branchColorMode.rawValue, layoutMode.rawValue, lineFinish.rawValue,
@@ -1017,5 +1036,255 @@ extension SyncRecord {
     func requiredTime(_ key: String) throws -> Double {
         guard let value = self[key].doubleValue else { throw SyncError.missingField(entity, key) }
         return value
+    }
+}
+
+// MARK: - Incremental Media Sync & Orphan Cleanup
+
+public struct MediaStorageReport: Sendable, Hashable {
+    public var totalFileCount: Int
+    public var totalBytes: Int64
+    public var orphanFilenames: [String]
+    public var orphanBytes: Int64
+
+    public init(totalFileCount: Int = 0, totalBytes: Int64 = 0, orphanFilenames: [String] = [], orphanBytes: Int64 = 0) {
+        self.totalFileCount = totalFileCount
+        self.totalBytes = totalBytes
+        self.orphanFilenames = orphanFilenames
+        self.orphanBytes = orphanBytes
+    }
+}
+
+extension SyncRepository {
+    /// Builds a sorted SHA-1 manifest of every regular media file in `mediaDirectory`.
+    public static func buildMediaManifest(mediaDirectory: URL, fileManager: FileManager = .default) throws -> [MediaAssetDigest] {
+        guard fileManager.fileExists(atPath: mediaDirectory.path) else { return [] }
+        let urls = try fileManager.contentsOfDirectory(
+            at: mediaDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        )
+        var result: [MediaAssetDigest] = []
+        result.reserveCapacity(urls.count)
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true else { continue }
+            let name = url.lastPathComponent
+            guard !name.isEmpty, !name.contains("/"), !name.contains("..") else { continue }
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
+            result.append(MediaAssetDigest(
+                filename: name,
+                sha1: sha1Hex(data),
+                byteSize: Int64(data.count)
+            ))
+        }
+        return result.sorted { $0.filename < $1.filename }
+    }
+
+    /// Computes delta sets between local and remote media manifests by `(filename, sha1)`.
+    public static func diffMediaManifests(
+        local: [MediaAssetDigest],
+        remote: [MediaAssetDigest]
+    ) -> (toUpload: [MediaAssetDigest], toDownload: [MediaAssetDigest]) {
+        let localMap = Dictionary(uniqueKeysWithValues: local.map { ($0.filename, $0.sha1) })
+        let remoteMap = Dictionary(uniqueKeysWithValues: remote.map { ($0.filename, $0.sha1) })
+        let toUpload = local.filter { remoteMap[$0.filename] != $0.sha1 }
+        let toDownload = remote.filter { localMap[$0.filename] != $0.sha1 }
+        return (toUpload, toDownload)
+    }
+
+    /// Scans all nodes (including trashed documents so items in 30-day Trash keep their images intact)
+    /// and collects every referenced local media filename.
+    public func referencedMediaFilenames() throws -> Set<String> {
+        try database.reader.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT content, note, rich_front_html, rich_back_html, card_template_json FROM outline_nodes
+                """)
+            var refs = Set<String>()
+            for row in rows {
+                if let content: String = row["content"], !content.isEmpty {
+                    Self.collectMediaReferences(in: content, into: &refs)
+                }
+                if let note: String = row["note"], !note.isEmpty {
+                    Self.collectMediaReferences(in: note, into: &refs)
+                }
+                if let front: String = row["rich_front_html"], !front.isEmpty {
+                    Self.collectMediaReferences(in: front, into: &refs)
+                }
+                if let back: String = row["rich_back_html"], !back.isEmpty {
+                    Self.collectMediaReferences(in: back, into: &refs)
+                }
+                if let tpl: String = row["card_template_json"], !tpl.isEmpty {
+                    Self.collectMediaReferences(in: tpl, into: &refs)
+                }
+            }
+            return refs
+        }
+    }
+
+    /// Returns media storage stats and list of orphan files not referenced by any node in the database.
+    public func mediaStorageReport(mediaDirectory: URL, fileManager: FileManager = .default) throws -> MediaStorageReport {
+        guard fileManager.fileExists(atPath: mediaDirectory.path) else { return MediaStorageReport() }
+        let referenced = try referencedMediaFilenames()
+        let urls = try fileManager.contentsOfDirectory(
+            at: mediaDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        )
+        var totalCount = 0
+        var totalBytes: Int64 = 0
+        var orphans: [String] = []
+        var orphanBytes: Int64 = 0
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true else { continue }
+            let size = Int64(values?.fileSize ?? 0)
+            let name = url.lastPathComponent
+            totalCount += 1
+            totalBytes += size
+            if !referenced.contains(name) {
+                orphans.append(name)
+                orphanBytes += size
+            }
+        }
+        return MediaStorageReport(
+            totalFileCount: totalCount,
+            totalBytes: totalBytes,
+            orphanFilenames: orphans.sorted(),
+            orphanBytes: orphanBytes
+        )
+    }
+
+    /// Removes unreferenced orphan media files from `mediaDirectory` and returns `(deletedCount, freedBytes)`.
+    @discardableResult
+    public func purgeOrphanMedia(mediaDirectory: URL, fileManager: FileManager = .default) throws -> (deletedCount: Int, freedBytes: Int64) {
+        let report = try mediaStorageReport(mediaDirectory: mediaDirectory, fileManager: fileManager)
+        var deleted = 0
+        var freed: Int64 = 0
+        for name in report.orphanFilenames {
+            let url = mediaDirectory.appendingPathComponent(name)
+            let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            if (try? fileManager.removeItem(at: url)) != nil {
+                deleted += 1
+                freed += size
+            }
+        }
+        return (deleted, freed)
+    }
+
+    private static func collectMediaReferences(in text: String, into refs: inout Set<String>) {
+        // 1. Markdown images ![alt](filename)
+        for name in MathAndMediaFormatter.extractImageFilenames(text) {
+            refs.insert(name)
+        }
+        // 2. Anki audio [sound:filename]
+        var searchRange = text.startIndex..<text.endIndex
+        while let start = text.range(of: "[sound:", range: searchRange) {
+            if let end = text[start.upperBound...].firstIndex(of: "]") {
+                let raw = String(text[start.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty, !raw.contains("/"), !raw.contains("..") {
+                    refs.insert(raw)
+                }
+                searchRange = text.index(after: end)..<text.endIndex
+            } else {
+                break
+            }
+        }
+        // 3. HTML src="..." / src='...'
+        for marker in ["src=\"", "src='"] {
+            let quote = marker.last!
+            var range = text.startIndex..<text.endIndex
+            while let start = text.range(of: marker, options: .caseInsensitive, range: range) {
+                if let end = text[start.upperBound...].firstIndex(of: quote) {
+                    let raw = String(text[start.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let base = URL(string: raw)?.lastPathComponent ?? raw
+                    if !base.isEmpty, !base.contains("/"), !base.contains(".."), !raw.lowercased().hasPrefix("http") {
+                        refs.insert(base)
+                    }
+                    range = text.index(after: end)..<text.endIndex
+                } else {
+                    break
+                }
+            }
+        }
+        // 4. JSON "imageFilename":"..." (used by ImageOcclusionPayload)
+        var jsonRange = text.startIndex..<text.endIndex
+        while let start = text.range(of: "\"imageFilename\":\"", range: jsonRange) {
+            if let end = text[start.upperBound...].firstIndex(of: "\"") {
+                let raw = String(text[start.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty, !raw.contains("/"), !raw.contains("..") {
+                    refs.insert(raw)
+                }
+                jsonRange = text.index(after: end)..<text.endIndex
+            } else {
+                break
+            }
+        }
+    }
+
+    /// Pure-Swift SHA-1 hex digest (FIPS 180-4) — works identically on iOS, macOS, and Linux with zero extra deps.
+    public static func sha1Hex(_ data: Data) -> String {
+        var h0: UInt32 = 0x67452301
+        var h1: UInt32 = 0xEFCDAB89
+        var h2: UInt32 = 0x98BADCFE
+        var h3: UInt32 = 0x10325476
+        var h4: UInt32 = 0xC3D2E1F0
+
+        var bytes = [UInt8](data)
+        let bitLen = UInt64(bytes.count) &* 8
+        bytes.append(0x80)
+        while (bytes.count % 64) != 56 { bytes.append(0x00) }
+        for shift in stride(from: 56, through: 0, by: -8) {
+            bytes.append(UInt8((bitLen >> shift) & 0xFF))
+        }
+
+        var w = [UInt32](repeating: 0, count: 80)
+        var offset = 0
+        while offset < bytes.count {
+            for i in 0..<16 {
+                let j = offset + i * 4
+                w[i] = (UInt32(bytes[j]) << 24)
+                    | (UInt32(bytes[j + 1]) << 16)
+                    | (UInt32(bytes[j + 2]) << 8)
+                    | UInt32(bytes[j + 3])
+            }
+            for i in 16..<80 {
+                let v = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]
+                w[i] = (v << 1) | (v >> 31)
+            }
+            var a = h0, b = h1, c = h2, d = h3, e = h4
+            for i in 0..<80 {
+                let f: UInt32
+                let k: UInt32
+                switch i {
+                case 0..<20:
+                    f = (b & c) | ((~b) & d)
+                    k = 0x5A827999
+                case 20..<40:
+                    f = b ^ c ^ d
+                    k = 0x6ED9EBA1
+                case 40..<60:
+                    f = (b & c) | (b & d) | (c & d)
+                    k = 0x8F1BBCDC
+                default:
+                    f = b ^ c ^ d
+                    k = 0xCA62C1D6
+                }
+                let temp = ((a << 5) | (a >> 27)) &+ f &+ e &+ k &+ w[i]
+                e = d
+                d = c
+                c = (b << 30) | (b >> 2)
+                b = a
+                a = temp
+            }
+            h0 = h0 &+ a
+            h1 = h1 &+ b
+            h2 = h2 &+ c
+            h3 = h3 &+ d
+            h4 = h4 &+ e
+            offset += 64
+        }
+
+        return [h0, h1, h2, h3, h4].map { String(format: "%08x", $0) }.joined()
     }
 }

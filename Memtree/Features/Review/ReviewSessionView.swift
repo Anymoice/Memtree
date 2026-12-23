@@ -25,6 +25,7 @@ struct ReviewSessionView: View {
     @State private var prevEditNote = ""
     @State private var editTypedChars = 0
     @State private var swipeOffset: CGSize = .zero
+    @State private var showScratchpad = false
     @FocusState private var isScratchpadFocused: Bool
 
     private var speech: SpeechManager { SpeechManager.shared }
@@ -177,6 +178,16 @@ struct ReviewSessionView: View {
                 .onTapGesture(count: 2) {
                     handleDoubleTapReveal()
                 }
+                if showScratchpad {
+                    ReviewScratchpadOverlay(
+                        cardIdentity: session.card?.id,
+                        onClose: { showScratchpad = false }
+                    )
+                    .frame(height: 210)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if session.showContext {
                     contextDrawer
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -277,6 +288,20 @@ struct ReviewSessionView: View {
 
                 if let card = session.card, !session.finished {
                     HStack(spacing: 2) {
+                        // 0. 手写草稿纸 (PencilKit / macOS Canvas)
+                        Button {
+                            withAnimation(.spring(duration: 0.24)) {
+                                showScratchpad.toggle()
+                            }
+                        } label: {
+                            Image(systemName: showScratchpad ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(showScratchpad ? .orange : .primary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .bareReviewShortcut("d", enabled: shortcutsActive)
+                        .help(showScratchpad ? "收起草稿纸 (D)" : "打开草稿纸 (D)")
+
                         // 1. 离线语音朗读
                         Button {
                             speech.toggleSpeak(session.speechText)
@@ -1074,10 +1099,33 @@ private struct StandalonePresetCardFace: View {
                 singleSidedContent
             case .vocabulary:
                 vocabularyContent
+            case .imageOcclusion:
+                imageOcclusionContent
             }
         }
         .onChange(of: payload) { _, _ in
             selectedOptionIDs.removeAll()
+        }
+    }
+
+    private var imageOcclusionContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !payload.prompt.isEmpty {
+                RichLine(text: payload.prompt, font: .title3.weight(.semibold))
+            }
+            if let occ = payload.occlusion {
+                ImageOcclusionReviewCanvas(
+                    occlusion: occ,
+                    activeGroupIndex: max(1, clozeIndex),
+                    revealed: revealed,
+                    onRequestReveal: onRequestReveal
+                )
+            }
+            if revealed && !payload.explanation.isEmpty {
+                Divider()
+                NoteCalloutBox(note: payload.explanation)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 

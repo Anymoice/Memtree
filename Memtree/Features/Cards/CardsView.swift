@@ -196,6 +196,26 @@ struct CardsView: View {
                     }
                 }
 
+                if let quota = CountdownStudyQuota.compute(
+                    goal: app.countdownGoal,
+                    unlearnedCards: max(0, t.total - summary.familiar),
+                    dueToday: t.dueTotal
+                ) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "flag.checkered")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text(quota.bannerText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
                 Button {
                     startDailyReviewForActiveGroup()
                 } label: {

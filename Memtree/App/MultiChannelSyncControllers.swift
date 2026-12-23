@@ -308,17 +308,59 @@ final class WebDAVSyncController {
                 throw WebDAVError.httpStatus(getHTTP.statusCode)
             }
 
-            // 3. Merge locally with LWW conflict resolution.
+            // 3. Merge locally with LWW conflict resolution + attach local media manifest.
             status = .syncing("正在合并多端数据…")
-            let merged = try await Task.detached(priority: .userInitiated) {
+            let mediaDir = try AppPaths.mediaDirectory()
+            let (merged, localManifest) = try await Task.detached(priority: .userInitiated) {
                 let repo = SyncRepository(db)
-                let (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
+                var (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
+                let manifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
+                unified.mediaManifest = manifest
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .secondsSince1970
-                return try encoder.encode(unified)
+                return (try encoder.encode(unified), manifest)
             }.value
 
-            // 4. Upload unified snapshot via PUT.
+            // 4. Incremental media delta sync (only missing/changed files by SHA-1).
+            let remoteManifest = remoteSnapshot?.mediaManifest ?? []
+            let (toUpload, toDownload) = SyncRepository.diffMediaManifests(local: localManifest, remote: remoteManifest)
+            if !toUpload.isEmpty || !toDownload.isEmpty {
+                let mediaFolderURL = endpoints.folderURL.appendingPathComponent("media", isDirectory: true)
+                if !toUpload.isEmpty {
+                    status = .syncing("正在增量上传 \(toUpload.count) 个媒体文件…")
+                    var mkMedia = URLRequest(url: mediaFolderURL)
+                    mkMedia.httpMethod = "MKCOL"
+                    mkMedia.setValue(authHeader, forHTTPHeaderField: "Authorization")
+                    _ = try? await session.data(for: mkMedia)
+                    for item in toUpload {
+                        let localFile = mediaDir.appendingPathComponent(item.filename)
+                        guard let data = try? Data(contentsOf: localFile) else { continue }
+                        var putMedia = URLRequest(url: mediaFolderURL.appendingPathComponent(item.filename))
+                        putMedia.httpMethod = "PUT"
+                        putMedia.setValue(authHeader, forHTTPHeaderField: "Authorization")
+                        putMedia.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                        _ = try? await session.upload(for: putMedia, from: data)
+                    }
+                }
+                if !toDownload.isEmpty {
+                    status = .syncing("正在增量下载 \(toDownload.count) 个媒体文件…")
+                    for item in toDownload {
+                        var getMedia = URLRequest(url: mediaFolderURL.appendingPathComponent(item.filename))
+                        getMedia.httpMethod = "GET"
+                        getMedia.setValue(authHeader, forHTTPHeaderField: "Authorization")
+                        if let (data, resp) = try? await session.data(for: getMedia),
+                           let http = resp as? HTTPURLResponse,
+                           (200...299).contains(http.statusCode),
+                           !data.isEmpty {
+                            let dest = mediaDir.appendingPathComponent(item.filename)
+                            try? data.write(to: dest, options: .atomic)
+                            MediaImageCache.shared.invalidate(filename: item.filename)
+                        }
+                    }
+                }
+            }
+
+            // 5. Upload unified snapshot via PUT.
             status = .syncing("正在上传同步快照…")
             var putReq = URLRequest(url: endpoints.fileURL)
             putReq.httpMethod = "PUT"
@@ -523,9 +565,38 @@ final class FolderSyncController {
                 remoteSnapshot = nil
             }
 
+            let mediaDir = try AppPaths.mediaDirectory()
+            let remoteMediaDir = folderURL.appendingPathComponent("media", isDirectory: true)
             let mergedData = try await Task.detached(priority: .userInitiated) {
                 let repo = SyncRepository(db)
-                let (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
+                var (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
+                let localManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
+                let remoteManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: remoteMediaDir)) ?? []
+                let (toUpload, toDownload) = SyncRepository.diffMediaManifests(local: localManifest, remote: remoteManifest)
+                let fm = FileManager.default
+                if !toUpload.isEmpty {
+                    try? fm.createDirectory(at: remoteMediaDir, withIntermediateDirectories: true)
+                    for item in toUpload {
+                        let src = mediaDir.appendingPathComponent(item.filename)
+                        let dst = remoteMediaDir.appendingPathComponent(item.filename)
+                        if let data = try? Data(contentsOf: src) {
+                            try? data.write(to: dst, options: .atomic)
+                        }
+                    }
+                }
+                if !toDownload.isEmpty {
+                    for item in toDownload {
+                        let src = remoteMediaDir.appendingPathComponent(item.filename)
+                        #if os(macOS) || os(iOS)
+                        try? fm.startDownloadingUbiquitousItem(at: src)
+                        #endif
+                        let dst = mediaDir.appendingPathComponent(item.filename)
+                        if let data = try? Data(contentsOf: src), !data.isEmpty {
+                            try? data.write(to: dst, options: .atomic)
+                        }
+                    }
+                }
+                unified.mediaManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? localManifest
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .secondsSince1970
                 return try encoder.encode(unified)
@@ -544,11 +615,13 @@ final class FolderSyncController {
 // MARK: - 3. Real-Time LAN Peer-to-Peer Sync Controller (Bonjour + Network.framework)
 
 struct LanSyncEnvelope: Codable, Sendable {
-    var protocolVersion: Int = 1
+    var protocolVersion: Int = 2
     var senderID: String
     var senderName: String
     var passcodeDigest: String?
     var snapshot: SyncSnapshot
+    /// Incremental media payload containing only files missing on the peer (capped per sync batch).
+    var mediaBlobs: [String: Data]? = nil
 }
 
 @MainActor
@@ -764,8 +837,10 @@ final class LanPeerSyncController {
         let myName = localDeviceName
 
         do {
+            let mediaDir = try AppPaths.mediaDirectory()
             let outgoingPayload = try await Task.detached(priority: .userInitiated) {
-                let snap = try SyncRepository(db).exportSnapshot()
+                var snap = try SyncRepository(db).exportSnapshot()
+                snap.mediaManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
                 let env = LanSyncEnvelope(
                     senderID: myID,
                     senderName: myName,
@@ -786,7 +861,7 @@ final class LanPeerSyncController {
             try await Self.sendAll(conn, data: outgoingPayload)
             let replyData = try await Self.receiveFrame(conn)
 
-            try await Task.detached(priority: .userInitiated) {
+            let arrivedMedia = try await Task.detached(priority: .userInitiated) {
                 let decoder = JSONDecoder()
                 decoder.dateDecodingStrategy = .secondsSince1970
                 let reply = try decoder.decode(LanSyncEnvelope.self, from: replyData)
@@ -794,7 +869,20 @@ final class LanPeerSyncController {
                     throw LanSyncError.passcodeMismatch
                 }
                 _ = try SyncRepository(db).mergeSnapshot(reply.snapshot)
+                var written: [String] = []
+                if let blobs = reply.mediaBlobs {
+                    for (name, data) in blobs where !name.isEmpty && !name.contains("/") && !name.contains("..") {
+                        let dest = mediaDir.appendingPathComponent(name)
+                        if (try? data.write(to: dest, options: .atomic)) != nil {
+                            written.append(name)
+                        }
+                    }
+                }
+                return written
             }.value
+            for name in arrivedMedia {
+                MediaImageCache.shared.invalidate(filename: name)
+            }
 
             let now = Date.now
             defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncKey)
@@ -817,25 +905,53 @@ final class LanPeerSyncController {
         Task { @MainActor [weak self] in
             defer { connection.cancel() }
             do {
+                let mediaDir = try AppPaths.mediaDirectory()
                 let incomingData = try await Self.receiveFrame(connection)
-                let responseFrame = try await Task.detached(priority: .userInitiated) {
+                let (responseFrame, arrivedMedia) = try await Task.detached(priority: .userInitiated) {
                     let decoder = JSONDecoder()
                     decoder.dateDecodingStrategy = .secondsSince1970
                     let incoming = try decoder.decode(LanSyncEnvelope.self, from: incomingData)
                     if expectedDigest != incoming.passcodeDigest {
                         throw LanSyncError.passcodeMismatch
                     }
-                    let (unified, _) = try SyncRepository(db).mergeSnapshot(incoming.snapshot)
+                    var written: [String] = []
+                    if let blobs = incoming.mediaBlobs {
+                        for (name, data) in blobs where !name.isEmpty && !name.contains("/") && !name.contains("..") {
+                            let dest = mediaDir.appendingPathComponent(name)
+                            if (try? data.write(to: dest, options: .atomic)) != nil {
+                                written.append(name)
+                            }
+                        }
+                    }
+                    var (unified, _) = try SyncRepository(db).mergeSnapshot(incoming.snapshot)
+                    let localManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
+                    unified.mediaManifest = localManifest
+                    let peerManifest = incoming.snapshot.mediaManifest ?? []
+                    let (peerMissing, _) = SyncRepository.diffMediaManifests(local: localManifest, remote: peerManifest)
+                    var outgoingBlobs: [String: Data] = [:]
+                    var budgetBytes = 16 * 1024 * 1024
+                    for item in peerMissing {
+                        guard item.byteSize <= Int64(budgetBytes) else { continue }
+                        let src = mediaDir.appendingPathComponent(item.filename)
+                        if let data = try? Data(contentsOf: src), data.count <= budgetBytes {
+                            outgoingBlobs[item.filename] = data
+                            budgetBytes -= data.count
+                        }
+                    }
                     let reply = LanSyncEnvelope(
                         senderID: myID,
                         senderName: myName,
                         passcodeDigest: expectedDigest,
-                        snapshot: unified
+                        snapshot: unified,
+                        mediaBlobs: outgoingBlobs.isEmpty ? nil : outgoingBlobs
                     )
                     let encoder = JSONEncoder()
                     encoder.dateEncodingStrategy = .secondsSince1970
-                    return Self.encodeLengthPrefixedFrame(try encoder.encode(reply))
+                    return (Self.encodeLengthPrefixedFrame(try encoder.encode(reply)), written)
                 }.value
+                for name in arrivedMedia {
+                    MediaImageCache.shared.invalidate(filename: name)
+                }
 
                 try await Self.sendAll(connection, data: responseFrame)
                 let now = Date.now

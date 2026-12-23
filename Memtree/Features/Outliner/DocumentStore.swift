@@ -931,6 +931,14 @@ final class DocumentStore {
         try repo.exportOPML(documentID: documentID, rootNodeID: hoisted)
     }
 
+    func exportFreeMindText() throws -> String {
+        try MindMapExporter(database: database).exportFreeMindText(documentID: documentID, rootNodeID: hoisted)
+    }
+
+    func exportXMindData() throws -> Data {
+        try MindMapExporter(database: database).exportXMindData(documentID: documentID, rootNodeID: hoisted)
+    }
+
     func reportError(_ error: Error) {
         app.show(error)
     }

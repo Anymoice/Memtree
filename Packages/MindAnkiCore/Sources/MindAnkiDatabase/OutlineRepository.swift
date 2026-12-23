@@ -149,10 +149,10 @@ public struct OutlineRepository: Sendable {
                 )
                 try fresh.insert(db)
                 targetDeck = fresh
-            } else if let deckID, let existing = try Document.fetchOne(db, key: deckID), existing.isCardDeck {
+            } else if let deckID, let existing = try Document.fetchOne(db, key: deckID), existing.isCardDeck, existing.deletedAt == nil {
                 targetDeck = existing
             } else if let existingDeck = try Document
-                .filter(Column("is_card_deck") == true)
+                .filter(Column("is_card_deck") == true && Column("deleted_at") == nil)
                 .order(Column("updated_at").desc, Column("id").desc)
                 .fetchOne(db) {
                 targetDeck = existingDeck
@@ -247,6 +247,187 @@ public struct OutlineRepository: Sendable {
         try writer.write { db in _ = try Document.deleteOne(db, key: id) }
     }
 
+    // MARK: - 30-Day Trash (Soft Delete / Restore / Purge)
+
+    /// Moves a single document to Trash (`最近删除`) instead of destroying it immediately.
+    public func softDeleteDocument(_ id: RowID, now: Date = .now) throws {
+        try writer.write { db in
+            let ts = now.timeIntervalSince1970
+            try db.execute(
+                sql: "UPDATE documents SET deleted_at = ?, updated_at = ? WHERE id = ?",
+                arguments: [ts, ts, id]
+            )
+        }
+    }
+
+    /// Moves a folder, all nested sub-folders, and all documents inside them to Trash.
+    public func softDeleteFolder(_ id: RowID, now: Date = .now) throws {
+        try writer.write { db in
+            let ts = now.timeIntervalSince1970
+            let folderIDs = try RowID.fetchAll(db, sql: """
+                WITH RECURSIVE sub(id) AS (
+                    SELECT ? UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+                ) SELECT id FROM sub
+                """, arguments: [id])
+            guard !folderIDs.isEmpty else { return }
+            let placeholders = Array(repeating: "?", count: folderIDs.count).joined(separator: ",")
+            try db.execute(
+                sql: "UPDATE folders SET deleted_at = ?, updated_at = ? WHERE id IN (\(placeholders))",
+                arguments: StatementArguments([ts, ts] + folderIDs.map { $0 as any DatabaseValueConvertible })
+            )
+            try db.execute(
+                sql: "UPDATE documents SET deleted_at = ?, updated_at = ? WHERE folder_id IN (\(placeholders)) AND deleted_at IS NULL",
+                arguments: StatementArguments([ts, ts] + folderIDs.map { $0 as any DatabaseValueConvertible })
+            )
+        }
+    }
+
+    /// Restores a trashed document back to the active library. If its original folder is trashed or missing, moves it to root.
+    public func restoreDocument(_ id: RowID, now: Date = .now) throws {
+        try writer.write { db in
+            guard let doc = try Document.fetchOne(db, key: id) else { return }
+            var targetFolderID = doc.folderID
+            if let fid = targetFolderID {
+                let folderActive = try Bool.fetchOne(
+                    db,
+                    sql: "SELECT EXISTS(SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL)",
+                    arguments: [fid]
+                ) ?? false
+                if !folderActive { targetFolderID = nil }
+            }
+            try db.execute(
+                sql: "UPDATE documents SET deleted_at = NULL, folder_id = ?, updated_at = ? WHERE id = ?",
+                arguments: [targetFolderID, now.timeIntervalSince1970, id]
+            )
+        }
+    }
+
+    /// Restores a trashed folder together with its nested sub-folders and documents.
+    public func restoreFolder(_ id: RowID, now: Date = .now) throws {
+        try writer.write { db in
+            guard let folder = try Folder.fetchOne(db, key: id) else { return }
+            let ts = now.timeIntervalSince1970
+            var targetParentID = folder.parentID
+            if let pid = targetParentID {
+                let parentActive = try Bool.fetchOne(
+                    db,
+                    sql: "SELECT EXISTS(SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL)",
+                    arguments: [pid]
+                ) ?? false
+                if !parentActive { targetParentID = nil }
+            }
+            let folderIDs = try RowID.fetchAll(db, sql: """
+                WITH RECURSIVE sub(id) AS (
+                    SELECT ? UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+                ) SELECT id FROM sub
+                """, arguments: [id])
+            let placeholders = Array(repeating: "?", count: folderIDs.count).joined(separator: ",")
+            try db.execute(
+                sql: "UPDATE folders SET deleted_at = NULL, updated_at = ? WHERE id IN (\(placeholders))",
+                arguments: StatementArguments([ts] + folderIDs.map { $0 as any DatabaseValueConvertible })
+            )
+            try db.execute(
+                sql: "UPDATE folders SET parent_id = ? WHERE id = ?",
+                arguments: [targetParentID, id]
+            )
+            try db.execute(
+                sql: "UPDATE documents SET deleted_at = NULL, updated_at = ? WHERE folder_id IN (\(placeholders))",
+                arguments: StatementArguments([ts] + folderIDs.map { $0 as any DatabaseValueConvertible })
+            )
+        }
+    }
+
+    public func permanentlyDeleteDocument(_ id: RowID) throws {
+        try deleteDocument(id)
+    }
+
+    public func permanentlyDeleteFolder(_ id: RowID) throws {
+        try writer.write { db in
+            let folderIDs = try RowID.fetchAll(db, sql: """
+                WITH RECURSIVE sub(id) AS (
+                    SELECT ? UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+                ) SELECT id FROM sub
+                """, arguments: [id])
+            if !folderIDs.isEmpty {
+                let placeholders = Array(repeating: "?", count: folderIDs.count).joined(separator: ",")
+                try db.execute(
+                    sql: "DELETE FROM documents WHERE folder_id IN (\(placeholders))",
+                    arguments: StatementArguments(folderIDs)
+                )
+            }
+            _ = try Folder.deleteOne(db, key: id)
+        }
+    }
+
+    /// Permanently deletes every trashed folder and document whose `deleted_at` is older than `olderThanDays` (default 30 days).
+    @discardableResult
+    public func purgeExpiredTrash(olderThanDays days: Int = 30, now: Date = .now) throws -> Int {
+        let cutoff = now.timeIntervalSince1970 - Double(max(0, days)) * 86_400
+        return try writer.write { db in
+            let expiredDocs = try RowID.fetchAll(
+                db,
+                sql: "SELECT id FROM documents WHERE deleted_at IS NOT NULL AND deleted_at <= ?",
+                arguments: [cutoff]
+            )
+            let expiredFolders = try RowID.fetchAll(
+                db,
+                sql: "SELECT id FROM folders WHERE deleted_at IS NOT NULL AND deleted_at <= ?",
+                arguments: [cutoff]
+            )
+            if !expiredDocs.isEmpty {
+                try db.execute(
+                    sql: "DELETE FROM documents WHERE deleted_at IS NOT NULL AND deleted_at <= ?",
+                    arguments: [cutoff]
+                )
+            }
+            if !expiredFolders.isEmpty {
+                try db.execute(
+                    sql: "DELETE FROM folders WHERE deleted_at IS NOT NULL AND deleted_at <= ?",
+                    arguments: [cutoff]
+                )
+            }
+            return expiredDocs.count + expiredFolders.count
+        }
+    }
+
+    /// Empties all items currently in Trash immediately.
+    @discardableResult
+    public func emptyTrash() throws -> Int {
+        try writer.write { db in
+            let docCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM documents WHERE deleted_at IS NOT NULL") ?? 0
+            let folderCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM folders WHERE deleted_at IS NOT NULL") ?? 0
+            try db.execute(sql: "DELETE FROM documents WHERE deleted_at IS NOT NULL")
+            try db.execute(sql: "DELETE FROM folders WHERE deleted_at IS NOT NULL")
+            return docCount + folderCount
+        }
+    }
+
+    public func trashedFolders() throws -> [Folder] {
+        try database.reader.read { db in
+            try Folder
+                .filter(Column("deleted_at") != nil)
+                .order(Column("deleted_at").desc, Column("id").desc)
+                .fetchAll(db)
+        }
+    }
+
+    public func trashedDocuments() throws -> [Document] {
+        try database.reader.read { db in
+            try Document
+                .filter(Column("deleted_at") != nil)
+                .order(Column("deleted_at").desc, Column("id").desc)
+                .fetchAll(db)
+        }
+    }
+
+    public func trashCount() throws -> Int {
+        try database.reader.read { db in
+            let d = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM documents WHERE deleted_at IS NOT NULL") ?? 0
+            let f = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM folders WHERE deleted_at IS NOT NULL") ?? 0
+            return d + f
+        }
+    }
+
     // MARK: - Reads
 
     public func folders() throws -> [Folder] {
@@ -258,11 +439,17 @@ public struct OutlineRepository: Sendable {
     }
 
     public static func allFolders(_ db: Database) throws -> [Folder] {
-        try Folder.order(Column("sort_order"), Column("id")).fetchAll(db)
+        try Folder
+            .filter(Column("deleted_at") == nil)
+            .order(Column("sort_order"), Column("id"))
+            .fetchAll(db)
     }
 
     public static func allDocuments(_ db: Database) throws -> [Document] {
-        try Document.order(Column("sort_order"), Column("id")).fetchAll(db)
+        try Document
+            .filter(Column("deleted_at") == nil)
+            .order(Column("sort_order"), Column("id"))
+            .fetchAll(db)
     }
 
     public static func document(_ db: Database, id: RowID) throws -> Document? {
@@ -311,15 +498,15 @@ public struct OutlineRepository: Sendable {
         return rows
     }
 
-    /// All document IDs inside `folderID` and any nested sub-folders (recursive CTE).
+    /// All active document IDs inside `folderID` and any nested active sub-folders (recursive CTE).
     public static func recursiveDocumentIDs(_ db: Database, inFolder folderID: RowID) throws -> [RowID] {
         try RowID.fetchAll(db, sql: """
             WITH RECURSIVE sub_folders(id) AS (
                 SELECT ?
                 UNION ALL
-                SELECT f.id FROM folders f JOIN sub_folders sf ON f.parent_id = sf.id
+                SELECT f.id FROM folders f JOIN sub_folders sf ON f.parent_id = sf.id WHERE f.deleted_at IS NULL
             )
-            SELECT id FROM documents WHERE folder_id IN (SELECT id FROM sub_folders) ORDER BY sort_order, id
+            SELECT id FROM documents WHERE deleted_at IS NULL AND folder_id IN (SELECT id FROM sub_folders) ORDER BY sort_order, id
             """, arguments: [folderID])
     }
 

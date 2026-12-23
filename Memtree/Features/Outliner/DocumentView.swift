@@ -40,11 +40,12 @@ struct DocumentView: View {
     private enum TextExportKind {
         case markdown
         case opml
+        case freemind
 
         var contentType: UTType {
             switch self {
             case .markdown: .plainText
-            case .opml: .xml
+            case .opml, .freemind: .xml
             }
         }
 
@@ -52,6 +53,7 @@ struct DocumentView: View {
             switch self {
             case .markdown: "md"
             case .opml: "opml"
+            case .freemind: "mm"
             }
         }
     }
@@ -59,6 +61,8 @@ struct DocumentView: View {
     @State private var isExportingText = false
     @State private var textExportDocument = TextExportDocument()
     @State private var textExportKind: TextExportKind = .markdown
+    @State private var isExportingXMind = false
+    @State private var xmindExportDocument = BinaryExportDocument(data: Data())
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -111,6 +115,14 @@ struct DocumentView: View {
         TransferController.sanitize(store.title.isEmpty ? "未命名导图" : store.title)
     }
 
+    private var resolvedMindMapCanvasColor: Color {
+        store.mapTheme.palette.resolved(
+            customBackgroundHex: store.mapBackgroundHex,
+            rainbowScheme: store.mapRainbowScheme,
+            branchColorMode: store.mapBranchColorMode
+        ).canvas
+    }
+
     var body: some View {
         Group {
             if store.document == nil && store.isLoaded {
@@ -130,10 +142,20 @@ struct DocumentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .background {
+            if !isCardDeck && effectiveMode == .mindMap {
+                resolvedMindMapCanvasColor
+                    .ignoresSafeArea()
+            }
+        }
         .environment(\.colorScheme, activeWorkspaceScheme)
         .navigationTitle(store.title.isEmpty ? "未命名导图" : store.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(
+            (!isCardDeck && effectiveMode == .mindMap) ? .hidden : .automatic,
+            for: .navigationBar
+        )
         .toolbarColorScheme(canvasMatchedScheme, for: .navigationBar)
         .preferredColorScheme(app.preferences.appearance == .system ? canvasMatchedScheme : app.preferences.appearance.colorScheme)
         #endif
@@ -167,6 +189,14 @@ struct DocumentView: View {
             document: textExportDocument,
             contentType: textExportKind.contentType,
             defaultFilename: "\(exportBaseFilename).\(textExportKind.fileExtension)"
+        ) { result in
+            if case .failure(let error) = result { store.reportError(error) }
+        }
+        .fileExporter(
+            isPresented: $isExportingXMind,
+            document: xmindExportDocument,
+            contentType: .zip,
+            defaultFilename: "\(exportBaseFilename).xmind"
         ) { result in
             if case .failure(let error) = result { store.reportError(error) }
         }
@@ -220,10 +250,21 @@ struct DocumentView: View {
             let content = switch kind {
             case .markdown: try store.exportMarkdownText()
             case .opml: try store.exportOPMLText()
+            case .freemind: try store.exportFreeMindText()
             }
             textExportKind = kind
             textExportDocument = TextExportDocument(text: content)
             isExportingText = true
+        } catch {
+            store.reportError(error)
+        }
+    }
+
+    private func beginXMindExport() {
+        do {
+            let data = try store.exportXMindData()
+            xmindExportDocument = BinaryExportDocument(data: data)
+            isExportingXMind = true
         } catch {
             store.reportError(error)
         }
@@ -522,6 +563,18 @@ struct DocumentView: View {
                 } label: {
                     Label("生成并系统分享图片…", systemImage: "square.and.arrow.up.on.square")
                 }
+            }
+
+            Button {
+                beginXMindExport()
+            } label: {
+                Label("导出 XMind 导图 (.xmind)…", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+
+            Button {
+                beginTextExport(.freemind)
+            } label: {
+                Label("导出 FreeMind 导图 (.mm)…", systemImage: "chevron.left.forwardslash.chevron.right")
             }
 
             Button {

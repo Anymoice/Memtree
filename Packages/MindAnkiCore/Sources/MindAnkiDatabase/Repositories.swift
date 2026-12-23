@@ -86,6 +86,42 @@ public struct TagCount: Sendable, Hashable, Identifiable {
     public var count: Int
 }
 
+/// Unified cross-document search result for the global command palette (`⌘K`).
+public struct GlobalSearchResult: Sendable, Hashable, Identifiable {
+    public enum Kind: String, Sendable, Hashable {
+        case document
+        case node
+        case card
+    }
+
+    public var id: String { "\(kind.rawValue)-\(documentID)-\(nodeID ?? 0)-\(cardID ?? 0)" }
+    public var kind: Kind
+    public var documentID: RowID
+    public var nodeID: RowID?
+    public var cardID: RowID?
+    public var title: String
+    public var subtitle: String
+    public var isCardDeck: Bool
+
+    public init(
+        kind: Kind,
+        documentID: RowID,
+        nodeID: RowID? = nil,
+        cardID: RowID? = nil,
+        title: String,
+        subtitle: String = "",
+        isCardDeck: Bool = false
+    ) {
+        self.kind = kind
+        self.documentID = documentID
+        self.nodeID = nodeID
+        self.cardID = cardID
+        self.title = title
+        self.subtitle = subtitle
+        self.isCardDeck = isCardDeck
+    }
+}
+
 /// Full-text search over node content/notes (FTS5 trigram, CJK friendly) and `#tags`.
 public struct SearchRepository: Sendable {
     public let database: AppDatabase
@@ -101,21 +137,21 @@ public struct SearchRepository: Sendable {
                 rows = try Row.fetchAll(db, sql: """
                     SELECT n.id, n.document_id, d.title, n.content, n.note FROM node_tags t
                     JOIN outline_nodes n ON n.id = t.node_id JOIN documents d ON d.id = n.document_id
-                    WHERE t.tag LIKE ? ESCAPE '\\' GROUP BY n.id ORDER BY d.title, n.sort_order LIMIT ?
+                    WHERE d.deleted_at IS NULL AND t.tag LIKE ? ESCAPE '\\' GROUP BY n.id ORDER BY d.title, n.sort_order LIMIT ?
                     """, arguments: [ReviewRepository.likeEscape(tag) + "%", limit])
             } else if q.count >= 3 {
                 let phrase = "\"" + q.replacingOccurrences(of: "\"", with: "\"\"") + "\""
                 rows = try Row.fetchAll(db, sql: """
                     SELECT n.id, n.document_id, d.title, n.content, n.note FROM outline_nodes_fts f
                     JOIN outline_nodes n ON n.id = f.rowid JOIN documents d ON d.id = n.document_id
-                    WHERE outline_nodes_fts MATCH ? ORDER BY rank LIMIT ?
+                    WHERE d.deleted_at IS NULL AND outline_nodes_fts MATCH ? ORDER BY rank LIMIT ?
                     """, arguments: [phrase, limit])
             } else {
                 let like = "%" + ReviewRepository.likeEscape(q) + "%"
                 rows = try Row.fetchAll(db, sql: """
                     SELECT n.id, n.document_id, d.title, n.content, n.note FROM outline_nodes n
                     JOIN documents d ON d.id = n.document_id
-                    WHERE n.content LIKE ? ESCAPE '\\' OR n.note LIKE ? ESCAPE '\\'
+                    WHERE d.deleted_at IS NULL AND (n.content LIKE ? ESCAPE '\\' OR n.note LIKE ? ESCAPE '\\')
                     ORDER BY d.title, n.sort_order LIMIT ?
                     """, arguments: [like, like, limit])
             }
@@ -125,10 +161,102 @@ public struct SearchRepository: Sendable {
         }
     }
 
-    /// All tags with usage counts.
+    /// Global cross-document search returning matching active documents, outline/mind-map nodes, and flashcards.
+    public func globalSearch(_ query: String, limit: Int = 60) throws -> [GlobalSearchResult] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let like = "%" + ReviewRepository.likeEscape(q) + "%"
+        return try database.reader.read { db in
+            var results: [GlobalSearchResult] = []
+            // 1. Matching active document / deck titles
+            let docRows = try Row.fetchAll(db, sql: """
+                SELECT id, title, is_card_deck FROM documents
+                WHERE deleted_at IS NULL AND title LIKE ? ESCAPE '\\'
+                ORDER BY updated_at DESC, id DESC LIMIT ?
+                """, arguments: [like, max(5, limit / 3)])
+            for r in docRows {
+                let isDeck = (r["is_card_deck"] as Int64? ?? 0) != 0
+                results.append(GlobalSearchResult(
+                    kind: .document,
+                    documentID: r["id"],
+                    title: r["title"] ?? "未命名文档",
+                    subtitle: isDeck ? "卡片牌组" : "思维导图文档",
+                    isCardDeck: isDeck
+                ))
+            }
+
+            // 2. Matching outline nodes (uses FTS5 when >= 3 chars)
+            let nodeLimit = max(10, limit / 2)
+            let nodeRows: [Row]
+            if q.hasPrefix("#") {
+                let tag = String(q.dropFirst())
+                nodeRows = try Row.fetchAll(db, sql: """
+                    SELECT n.id, n.document_id, d.title, d.is_card_deck, n.content, n.note,
+                           (SELECT c.id FROM flashcards c WHERE c.node_id = n.id LIMIT 1) AS card_id
+                    FROM node_tags t
+                    JOIN outline_nodes n ON n.id = t.node_id
+                    JOIN documents d ON d.id = n.document_id
+                    WHERE d.deleted_at IS NULL AND t.tag LIKE ? ESCAPE '\\'
+                    GROUP BY n.id ORDER BY d.updated_at DESC, n.sort_order LIMIT ?
+                    """, arguments: [ReviewRepository.likeEscape(tag) + "%", nodeLimit])
+            } else if q.count >= 3 {
+                let phrase = "\"" + q.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                nodeRows = try Row.fetchAll(db, sql: """
+                    SELECT n.id, n.document_id, d.title, d.is_card_deck, n.content, n.note,
+                           (SELECT c.id FROM flashcards c WHERE c.node_id = n.id LIMIT 1) AS card_id
+                    FROM outline_nodes_fts f
+                    JOIN outline_nodes n ON n.id = f.rowid
+                    JOIN documents d ON d.id = n.document_id
+                    WHERE d.deleted_at IS NULL AND outline_nodes_fts MATCH ?
+                    ORDER BY rank LIMIT ?
+                    """, arguments: [phrase, nodeLimit])
+            } else {
+                nodeRows = try Row.fetchAll(db, sql: """
+                    SELECT n.id, n.document_id, d.title, d.is_card_deck, n.content, n.note,
+                           (SELECT c.id FROM flashcards c WHERE c.node_id = n.id LIMIT 1) AS card_id
+                    FROM outline_nodes n
+                    JOIN documents d ON d.id = n.document_id
+                    WHERE d.deleted_at IS NULL AND (n.content LIKE ? ESCAPE '\\' OR n.note LIKE ? ESCAPE '\\')
+                    ORDER BY d.updated_at DESC, n.sort_order LIMIT ?
+                    """, arguments: [like, like, nodeLimit])
+            }
+
+            for r in nodeRows {
+                let docID: RowID = r["document_id"]
+                let nodeID: RowID = r["id"]
+                let docTitle: String = r["title"] ?? ""
+                let isDeck = (r["is_card_deck"] as Int64? ?? 0) != 0
+                let content: String = r["content"] ?? ""
+                let note: String? = r["note"]
+                let cardID: RowID? = r["card_id"]
+                let cleaned = String(ClozeRenderer.plainText(MathAndMediaFormatter.stripImageMarkdown(content)).prefix(110))
+                let noteCleaned = String(ClozeRenderer.plainText(MathAndMediaFormatter.stripImageMarkdown(note ?? "")).prefix(110))
+                let title = cleaned.isEmpty ? noteCleaned : cleaned
+                let kind: GlobalSearchResult.Kind = (cardID != nil && isDeck) ? .card : .node
+                results.append(GlobalSearchResult(
+                    kind: kind,
+                    documentID: docID,
+                    nodeID: nodeID,
+                    cardID: cardID,
+                    title: title.isEmpty ? "(空节点)" : title,
+                    subtitle: docTitle,
+                    isCardDeck: isDeck
+                ))
+            }
+            return Array(results.prefix(limit))
+        }
+    }
+
+    /// All tags with usage counts (active documents only).
     public func allTags() throws -> [TagCount] {
         try database.reader.read { db in
-            try Row.fetchAll(db, sql: "SELECT tag, COUNT(*) AS n FROM node_tags GROUP BY tag COLLATE NOCASE ORDER BY n DESC, tag")
+            try Row.fetchAll(db, sql: """
+                SELECT t.tag, COUNT(*) AS n FROM node_tags t
+                JOIN outline_nodes n ON n.id = t.node_id
+                JOIN documents d ON d.id = n.document_id
+                WHERE d.deleted_at IS NULL
+                GROUP BY t.tag COLLATE NOCASE ORDER BY n DESC, t.tag
+                """)
                 .map { TagCount(tag: $0["tag"], count: $0["n"]) }
         }
     }
@@ -322,6 +450,7 @@ public struct BrowserRepository: Sendable {
                 args.append(like); args.append(like)
             }
         }
+        clauses.append("d.deleted_at IS NULL")
         args.append(limit)
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let rows = try Row.fetchAll(db, sql: """
@@ -351,7 +480,10 @@ public struct BrowserRepository: Sendable {
         } else if let documentID {
             cards = try Flashcard.filter(Column("document_id") == documentID).fetchAll(db)
         } else {
-            cards = try Flashcard.fetchAll(db)
+            cards = try Flashcard.fetchAll(
+                db,
+                sql: "SELECT c.* FROM flashcards c JOIN documents d ON d.id = c.document_id WHERE d.deleted_at IS NULL"
+            )
         }
         s.total = cards.count
         for c in cards {

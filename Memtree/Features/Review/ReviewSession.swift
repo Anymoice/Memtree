@@ -108,7 +108,7 @@ final class ReviewSession: Identifiable {
                     .filter(\.element.isCorrect)
                     .map { "\(StandaloneCardPayload.optionLetter($0.offset)). \($0.element.text)" }
                     .joined(separator: " ")
-            case .cloze:
+            case .cloze, .imageOcclusion:
                 break
             }
         }
@@ -164,7 +164,7 @@ final class ReviewSession: Identifiable {
                 return payload.prompt
             case .qa:
                 return revealed ? "\(payload.prompt)。\(payload.answer)" : payload.prompt
-            case .cloze:
+            case .cloze, .imageOcclusion:
                 break
             }
         }

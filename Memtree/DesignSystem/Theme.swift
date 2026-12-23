@@ -610,6 +610,13 @@ final class MediaImageCache {
         missingFilenames.remove(filename)
         return filename
     }
+
+    /// Invalidates cached image/missing markers when a media file arrives via sync.
+    func invalidate(filename: String) {
+        cache.removeValue(forKey: filename)
+        thumbnails.removeValue(forKey: filename)
+        missingFilenames.remove(filename)
+    }
 }
 
 /// Thumbnail gallery for `![](filename)` attachments on outline nodes & flashcards, with tap-to-zoom preview.
