@@ -2460,6 +2460,10 @@ struct MindMapView: View {
     }
 
     var body: some View {
+        makeBodyContent()
+    }
+
+    private func makeBodyContent() -> some View {
         let layout = syncSceneLayout()
         let activePalette = resolvedPalette
         let isDarkCanvas = activePalette.isDark
@@ -2474,7 +2478,7 @@ struct MindMapView: View {
         } else {
             store.mapRelations
         }
-        let hoveredArrowTargetID = arrowSourceID != nil
+        let hoveredTargetID = arrowSourceID != nil
             ? hitNodeAtStage(arrowHoverStagePoint, in: layout, excluding: arrowSourceID)
             : nil
 
@@ -2523,7 +2527,7 @@ struct MindMapView: View {
             editingRelationLabelID: editingRelationLabelID,
             arrowSourceID: arrowSourceID,
             arrowHoverPoint: arrowHoverStagePoint,
-            hoveredArrowTargetID: hoveredArrowTargetID,
+            hoveredArrowTargetID: hoveredTargetID,
             dropTargetNodeID: dropTargetNodeID,
             isInteractingWithCamera: camera.isGestureActive,
             precomputedLayout: layout,
@@ -2534,191 +2538,250 @@ struct MindMapView: View {
             }
         )
 
-        let visualStamp: Int = {
-            var visualHasher = Hasher()
-            visualHasher.combine(sceneGraph.layoutGeneration)
-            visualHasher.combine(sceneGraph.paintGeneration)
-            visualHasher.combine(asyncImageRevision)
-            visualHasher.combine(selected)
-            visualHasher.combine(isRootSelected)
-            visualHasher.combine(highlightedSet)
-            visualHasher.combine(editing)
-            visualHasher.combine(isEditingRootTitle)
-            visualHasher.combine(noteEditing)
-            visualHasher.combine(selectedRelationID)
-            visualHasher.combine(liveRelationOverride)
-            visualHasher.combine(arrowSourceID)
-            visualHasher.combine(arrowHoverStagePoint.map { Int($0.x.rounded()) })
-            visualHasher.combine(arrowHoverStagePoint.map { Int($0.y.rounded()) })
-            visualHasher.combine(hoveredArrowTargetID)
-            visualHasher.combine(dropTargetNodeID)
-            visualHasher.combine(store.heatmap)
-            visualHasher.combine(store.mastery.count)
-            visualHasher.combine(app.preferences.showCanvasGrid)
-            visualHasher.combine(store.isSearchingMap)
-            visualHasher.combine(searchQueryTrimmed)
-            visualHasher.combine(store.currentSearchMatchID)
-            visualHasher.combine(store.isRecallMode)
-            visualHasher.combine(store.revealedRecallNodes)
-            visualHasher.combine(store.mapRelations)
-            visualHasher.combine(store.mapGroups)
-            return visualHasher.finalize()
-        }()
+        let visualStamp = computeVisualStamp(
+            highlightedSet: highlightedSet,
+            hoveredTargetID: hoveredTargetID,
+            searchQueryTrimmed: searchQueryTrimmed
+        )
 
-        GeometryReader { geo in
+        let baseViewport = GeometryReader { geo in
             let vpSize = CGSize(width: max(1, geo.size.width), height: max(1, geo.size.height))
-            let activeSnapshot: GestureFrameSnapshot = {
-                if let snap = camera.snapshot,
-                   snap.NumericMatches(
-                       camera: camera,
-                       viewportSize: vpSize,
-                       layoutGeneration: sceneGraph.layoutGeneration,
-                       paintGeneration: sceneGraph.paintGeneration
-                   ) {
-                    return snap
-                }
-                return GestureFrameSnapshot(
-                    scale: camera.scale,
-                    tx: camera.tx,
-                    ty: camera.ty,
-                    viewportSize: CGSize(width: round(vpSize.width), height: round(vpSize.height)),
-                    overscan: PinchPanCamera.computeOverscan(for: vpSize, isGestureActive: camera.isGestureActive),
-                    layoutGeneration: sceneGraph.layoutGeneration,
-                    paintGeneration: sceneGraph.paintGeneration
-                )
-            }()
-            let gpuDelta = camera.deltaTransform(for: activeSnapshot)
-            let visibleStage = camera.visibleStageRect(viewportSize: vpSize)
+            viewportWithHUDAndObservers(
+                layout: layout,
+                stageCanvas: stageCanvas,
+                effectiveRelations: effectiveRelations,
+                activePalette: activePalette,
+                isMarqueeActive: isMarqueeActive,
+                visualStamp: visualStamp,
+                searchMatchesList: searchMatchesList,
+                showEditingBar: showEditingBar,
+                safeBottomForPopovers: safeBottomForPopovers,
+                vpSize: vpSize
+            )
+        }
 
-            ZStack(alignment: .topLeading) {
-                // 0. Canvas Background
-                activePalette.canvas
-                    .ignoresSafeArea()
+        return applyOuterDocumentModifiers(to: baseViewport, layout: layout, isDarkCanvas: isDarkCanvas)
+    }
 
-                // 1. Zero-Redraw GPU Snapshot Layer (`30%` overscan + `.equatable().drawingGroup().transformEffect(...)`)
-                EquatableMindMapSnapshotSurface(
-                    snapshot: activeSnapshot,
-                    renderVisualStamp: visualStamp,
-                    stageCanvas: stageCanvas,
-                    layout: layout
-                )
-                .equatable()
-                .drawingGroup()
-                .transformEffect(gpuDelta)
-                .allowsHitTesting(false)
+    private func computeVisualStamp(
+        highlightedSet: Set<RowID>,
+        hoveredTargetID: RowID?,
+        searchQueryTrimmed: String
+    ) -> Int {
+        var visualHasher = Hasher()
+        visualHasher.combine(sceneGraph.layoutGeneration)
+        visualHasher.combine(sceneGraph.paintGeneration)
+        visualHasher.combine(asyncImageRevision)
+        visualHasher.combine(selected)
+        visualHasher.combine(isRootSelected)
+        visualHasher.combine(highlightedSet)
+        visualHasher.combine(editing)
+        visualHasher.combine(isEditingRootTitle)
+        visualHasher.combine(noteEditing)
+        visualHasher.combine(selectedRelationID)
+        visualHasher.combine(liveRelationOverride)
+        visualHasher.combine(arrowSourceID)
+        visualHasher.combine(arrowHoverStagePoint.map { Int($0.x.rounded()) })
+        visualHasher.combine(arrowHoverStagePoint.map { Int($0.y.rounded()) })
+        visualHasher.combine(hoveredTargetID)
+        visualHasher.combine(dropTargetNodeID)
+        visualHasher.combine(store.heatmap)
+        visualHasher.combine(store.mastery.count)
+        visualHasher.combine(app.preferences.showCanvasGrid)
+        visualHasher.combine(store.isSearchingMap)
+        visualHasher.combine(searchQueryTrimmed)
+        visualHasher.combine(store.currentSearchMatchID)
+        visualHasher.combine(store.isRecallMode)
+        visualHasher.combine(store.revealedRecallNodes)
+        visualHasher.combine(store.mapRelations)
+        visualHasher.combine(store.mapGroups)
+        return visualHasher.finalize()
+    }
 
-                // 2. Direct Native 1:1 Gesture Surface (macOS AppKit & iOS/iPadOS UIKit)
-                directGestureSurface(
-                    layout: layout,
-                    relations: effectiveRelations,
-                    viewportSize: vpSize
-                )
-                .frame(width: vpSize.width, height: vpSize.height)
+    private func resolveActiveSnapshot(for vpSize: CGSize) -> GestureFrameSnapshot {
+        if let snap = camera.snapshot,
+           snap.NumericMatches(
+               camera: camera,
+               viewportSize: vpSize,
+               layoutGeneration: sceneGraph.layoutGeneration,
+               paintGeneration: sceneGraph.paintGeneration
+           ) {
+            return snap
+        }
+        return GestureFrameSnapshot(
+            scale: camera.scale,
+            tx: camera.tx,
+            ty: camera.ty,
+            viewportSize: CGSize(width: round(vpSize.width), height: round(vpSize.height)),
+            overscan: PinchPanCamera.computeOverscan(for: vpSize, isGestureActive: camera.isGestureActive),
+            layoutGeneration: sceneGraph.layoutGeneration,
+            paintGeneration: sceneGraph.paintGeneration
+        )
+    }
 
-                // 3. Screen-Space Interactive Overlays (Groups, Cubic Relation P1/P2 Handles, Quick `+`, Width Grip, Active Editor)
-                screenSpaceCanvasAttachments(
-                    layout: layout,
-                    stageCanvas: stageCanvas,
-                    relations: effectiveRelations,
-                    visibleStage: visibleStage,
-                    activePalette: activePalette
-                )
+    private func viewportStageStack(
+        layout: MindMapLayout.Result,
+        stageCanvas: MindMapCanvas,
+        effectiveRelations: [MindMapRelation],
+        activePalette: MapPalette,
+        isMarqueeActive: Bool,
+        visualStamp: Int,
+        safeBottomForPopovers: CGFloat,
+        vpSize: CGSize,
+        activeSnapshot: GestureFrameSnapshot,
+        visibleStage: CGRect
+    ) -> some View {
+        let gpuDelta = camera.deltaTransform(for: activeSnapshot)
+        let isDarkCanvas = activePalette.isDark
 
-                // 4. Crisp Sky-Blue Marquee Selection Box in Screen Space
-                if isMarqueeActive, let stageRect = marqueeStageRect {
-                    let screenRect = camera.stageToScreen(stageRect)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(MindMapCanvas.selectionSkyBlue.opacity(0.11))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(MindMapCanvas.selectionSkyBlue, lineWidth: 1.5)
-                        )
-                        .frame(width: max(1, screenRect.width), height: max(1, screenRect.height))
-                        .position(x: screenRect.midX, y: screenRect.midY)
-                        .allowsHitTesting(false)
-                }
+        return ZStack(alignment: .topLeading) {
+            activePalette.canvas
+                .ignoresSafeArea()
 
-                // 5. Live Drag-to-Reparent Floating Ghost Pill
-                if let dragID = draggedNodeID, let cursorPt = dragCursorScreenPoint {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(MindMapCanvas.nodeLabel(dragID, in: store.tree))
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(MindMapCanvas.selectionSkyBlue))
-                    .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
-                    .position(x: cursorPt.x, y: cursorPt.y - 22)
+            EquatableMindMapSnapshotSurface(
+                snapshot: activeSnapshot,
+                renderVisualStamp: visualStamp,
+                stageCanvas: stageCanvas,
+                layout: layout
+            )
+            .equatable()
+            .drawingGroup()
+            .transformEffect(gpuDelta)
+            .allowsHitTesting(false)
+
+            directGestureSurface(
+                layout: layout,
+                relations: effectiveRelations,
+                viewportSize: vpSize
+            )
+            .frame(width: vpSize.width, height: vpSize.height)
+
+            screenSpaceCanvasAttachments(
+                layout: layout,
+                stageCanvas: stageCanvas,
+                relations: effectiveRelations,
+                visibleStage: visibleStage,
+                activePalette: activePalette
+            )
+
+            marqueeAndDragGhostLayer(isMarqueeActive: isMarqueeActive)
+
+            if camera.isGestureActive {
+                hudScrollIndicators(layoutBounds: layout.bounds, visibleStage: visibleStage, viewportSize: vpSize, isDark: isDarkCanvas)
                     .allowsHitTesting(false)
-                }
+            }
 
-                // 6. Lightweight HUD Scrollbars (Zero reflow during gestures)
-                if camera.isGestureActive {
-                    hudScrollIndicators(layoutBounds: layout.bounds, visibleStage: visibleStage, viewportSize: vpSize, isDark: isDarkCanvas)
-                        .allowsHitTesting(false)
-                }
+            contextualFloatingPopovers(
+                layout: layout,
+                relations: effectiveRelations,
+                viewportSize: vpSize,
+                safeBottom: safeBottomForPopovers,
+                isDarkCanvas: isDarkCanvas
+            )
+        }
+        .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
+        .clipped()
+        .coordinateSpace(name: "mindMapViewportSpace")
+    }
 
-                // 7. Three 12-Direction Collision-Flipping Contextual Floating Toolbars (`skip(6)` jitter-filtered)
-                contextualFloatingPopovers(
-                    layout: layout,
-                    relations: effectiveRelations,
-                    viewportSize: vpSize,
-                    safeBottom: safeBottomForPopovers,
-                    isDarkCanvas: isDarkCanvas
+    @ViewBuilder
+    private func marqueeAndDragGhostLayer(isMarqueeActive: Bool) -> some View {
+        if isMarqueeActive, let stageRect = marqueeStageRect {
+            let screenRect = camera.stageToScreen(stageRect)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(MindMapCanvas.selectionSkyBlue.opacity(0.11))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(MindMapCanvas.selectionSkyBlue, lineWidth: 1.5)
                 )
+                .frame(width: max(1, screenRect.width), height: max(1, screenRect.height))
+                .position(x: screenRect.midX, y: screenRect.midY)
+                .allowsHitTesting(false)
+        }
+
+        if let dragID = draggedNodeID, let cursorPt = dragCursorScreenPoint {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(.system(size: 11, weight: .bold))
+                Text(MindMapCanvas.nodeLabel(dragID, in: store.tree))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
             }
-            .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
-            .clipped()
-            .coordinateSpace(name: "mindMapViewportSpace")
-            .overlay(alignment: .top) {
-                topModeBannerOverlay(searchMatchesList: searchMatchesList, isDarkCanvas: isDarkCanvas)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                bottomTrailingControlOverlay(
-                    layout: layout,
-                    visibleStage: visibleStage,
-                    viewportSize: vpSize,
-                    isDarkCanvas: isDarkCanvas,
-                    showEditingBar: showEditingBar
-                )
-            }
-            .overlay(alignment: .bottom) {
-                bottomDockOverlay(isDarkCanvas: isDarkCanvas, showEditingBar: showEditingBar)
-            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(MindMapCanvas.selectionSkyBlue))
+            .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
+            .position(x: cursorPt.x, y: cursorPt.y - 22)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func viewportWithHUDAndObservers(
+        layout: MindMapLayout.Result,
+        stageCanvas: MindMapCanvas,
+        effectiveRelations: [MindMapRelation],
+        activePalette: MapPalette,
+        isMarqueeActive: Bool,
+        visualStamp: Int,
+        searchMatchesList: [RowID],
+        showEditingBar: Bool,
+        safeBottomForPopovers: CGFloat,
+        vpSize: CGSize
+    ) -> some View {
+        let activeSnapshot = resolveActiveSnapshot(for: vpSize)
+        let visibleStage = camera.visibleStageRect(viewportSize: vpSize)
+        let isDarkCanvas = activePalette.isDark
+
+        let withHUD = viewportStageStack(
+            layout: layout,
+            stageCanvas: stageCanvas,
+            effectiveRelations: effectiveRelations,
+            activePalette: activePalette,
+            isMarqueeActive: isMarqueeActive,
+            visualStamp: visualStamp,
+            safeBottomForPopovers: safeBottomForPopovers,
+            vpSize: vpSize,
+            activeSnapshot: activeSnapshot,
+            visibleStage: visibleStage
+        )
+        .overlay(alignment: .top) {
+            topModeBannerOverlay(searchMatchesList: searchMatchesList, isDarkCanvas: isDarkCanvas)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            bottomTrailingControlOverlay(
+                layout: layout,
+                visibleStage: visibleStage,
+                viewportSize: vpSize,
+                isDarkCanvas: isDarkCanvas,
+                showEditingBar: showEditingBar
+            )
+        }
+        .overlay(alignment: .bottom) {
+            bottomDockOverlay(isDarkCanvas: isDarkCanvas, showEditingBar: showEditingBar)
+        }
+
+        let withFocusObservers = applyViewportAndFocusObservers(
+            to: withHUD,
+            layout: layout,
+            visualStamp: visualStamp,
+            vpSize: vpSize
+        )
+        return applyViewportCommandObservers(to: withFocusObservers, layout: layout, vpSize: vpSize)
+    }
+
+    private func applyViewportAndFocusObservers<Content: View>(
+        to content: Content,
+        layout: MindMapLayout.Result,
+        visualStamp: Int,
+        vpSize: CGSize
+    ) -> some View {
+        content
             .onAppear {
-                lastKnownViewportSize = vpSize
-                let savedScale = PinchPanCamera.clampScale(store.mapZoomScale)
-                camera.scale = savedScale
-                if !didInitialFrame && vpSize.width > 40 && vpSize.height > 40 {
-                    didInitialFrame = true
-                    frameInitialViewport(layout: layout, viewportSize: vpSize)
-                } else {
-                    _ = camera.ensureValidSnapshot(
-                        viewportSize: vpSize,
-                        layoutGeneration: sceneGraph.layoutGeneration,
-                        paintGeneration: sceneGraph.paintGeneration
-                    )
-                }
+                handleViewportAppear(layout: layout, vpSize: vpSize)
             }
             .onChange(of: vpSize) { oldVP, newVP in
-                guard newVP.width > 40, newVP.height > 40 else { return }
-                lastKnownViewportSize = newVP
-                if !didInitialFrame {
-                    didInitialFrame = true
-                    frameInitialViewport(layout: layout, viewportSize: newVP)
-                } else {
-                    camera.tx += (newVP.width - oldVP.width) * 0.5
-                    camera.ty += (newVP.height - oldVP.height) * 0.5
-                    camera.performCrispSettle(
-                        viewportSize: newVP,
-                        layoutGeneration: sceneGraph.layoutGeneration,
-                        paintGeneration: sceneGraph.paintGeneration
-                    )
-                }
+                handleViewportResize(oldVP: oldVP, newVP: newVP, layout: layout)
             }
             .onChange(of: visualStamp) { _, _ in
                 _ = camera.ensureValidSnapshot(
@@ -2728,23 +2791,7 @@ struct MindMapView: View {
                 )
             }
             .onChange(of: store.focusRequest) { _, req in
-                guard let req else { return }
-                isRootSelected = false
-                isEditingRootTitle = false
-                selectedRelationID = nil
-                editingRelationLabelID = nil
-                selectedGroupID = nil
-                multiSelected.removeAll()
-                selected = req.nodeID
-                camera.armPopoverFilter()
-                if store.viewMode == .mindMap {
-                    if req.editNote {
-                        beginInlineNoteEditing(req.nodeID)
-                    } else {
-                        beginEditing(req.nodeID)
-                    }
-                }
-                scrollNodeIntoComfortZone(req.nodeID, in: layout, viewportSize: vpSize, centerAlways: true)
+                handleFocusRequest(req, layout: layout, vpSize: vpSize)
             }
             .onChange(of: store.focusedNodeID) { _, id in
                 guard store.viewMode == .split, let id, id != selected else { return }
@@ -2764,6 +2811,14 @@ struct MindMapView: View {
                 camera.armPopoverFilter()
                 scrollNodeIntoComfortZone(id, in: layout, viewportSize: vpSize, centerAlways: true)
             }
+    }
+
+    private func applyViewportCommandObservers<Content: View>(
+        to content: Content,
+        layout: MindMapLayout.Result,
+        vpSize: CGSize
+    ) -> some View {
+        content
             .onChange(of: store.isSearchingMap) { _, active in
                 if active {
                     focused = false
@@ -2800,67 +2855,130 @@ struct MindMapView: View {
             .onChange(of: store.sharePNGToken) { _, _ in
                 sharePNG(layout: layout)
             }
+    }
+
+    private func applyOuterDocumentModifiers<Content: View>(
+        to content: Content,
+        layout: MindMapLayout.Result,
+        isDarkCanvas: Bool
+    ) -> some View {
+        content
             .fileImporter(
                 isPresented: $isPickingImage,
                 allowedContentTypes: [.image],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first, let targetID = imageTargetNodeID ?? selected else { return }
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    do {
-                        let data = try Data(contentsOf: url)
-                        store.attachImageData(data, preferredExtension: url.pathExtension, to: targetID)
-                    } catch {
-                        store.reportError(error)
+                allowsMultipleSelection: false,
+                onCompletion: handleImageImporterResult
+            )
+            .environment(\.colorScheme, isDarkCanvas ? .dark : .light)
+            .focusable(store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap)
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(phases: .down) { press in
+                guard store.viewMode != .outline else { return .ignored }
+                return handleKey(press, layout: layout)
+            }
+            .onChange(of: store.viewMode) { _, mode in
+                if mode == .outline {
+                    focused = false
+                } else if !isAnyInlineEditorActive && !store.isSearchingMap {
+                    if let fid = store.focusedNodeID, store.tree[fid] != nil {
+                        selected = fid
                     }
-                case .failure(let error):
-                    store.reportError(error)
+                    focused = true
                 }
             }
-        }
-        .environment(\.colorScheme, isDarkCanvas ? .dark : .light)
-        .focusable(store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap)
-        .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(phases: .down) { press in
-            guard store.viewMode != .outline else { return .ignored }
-            return handleKey(press, layout: layout)
-        }
-        .onChange(of: store.viewMode) { _, mode in
-            if mode == .outline {
-                focused = false
-            } else if !isAnyInlineEditorActive && !store.isSearchingMap {
-                if let fid = store.focusedNodeID, store.tree[fid] != nil {
-                    selected = fid
+            .onAppear {
+                if store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap {
+                    focused = true
                 }
-                focused = true
             }
-        }
-        .onAppear {
-            if store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap {
-                focused = true
+            .sheet(item: $editingGroup) { grp in
+                GroupEditorSheet(
+                    group: grp,
+                    onSave: { store.upsertGroup($0) },
+                    onDelete: {
+                        if selectedGroupID == grp.id { selectedGroupID = nil }
+                        store.deleteGroup(id: grp.id)
+                    }
+                )
             }
-        }
-        .sheet(item: $editingGroup) { grp in
-            GroupEditorSheet(
-                group: grp,
-                onSave: { store.upsertGroup($0) },
-                onDelete: {
-                    if selectedGroupID == grp.id { selectedGroupID = nil }
-                    store.deleteGroup(id: grp.id)
-                }
+            .fileExporter(
+                isPresented: $isExporting,
+                document: exportDocument,
+                contentType: exportContentType,
+                defaultFilename: exportFilename
+            ) { result in
+                if case .failure(let error) = result { store.reportError(error) }
+            }
+    }
+
+    private func handleViewportAppear(layout: MindMapLayout.Result, vpSize: CGSize) {
+        lastKnownViewportSize = vpSize
+        let savedScale = PinchPanCamera.clampScale(store.mapZoomScale)
+        camera.scale = savedScale
+        if !didInitialFrame && vpSize.width > 40 && vpSize.height > 40 {
+            didInitialFrame = true
+            frameInitialViewport(layout: layout, viewportSize: vpSize)
+        } else {
+            _ = camera.ensureValidSnapshot(
+                viewportSize: vpSize,
+                layoutGeneration: sceneGraph.layoutGeneration,
+                paintGeneration: sceneGraph.paintGeneration
             )
         }
-        .fileExporter(
-            isPresented: $isExporting,
-            document: exportDocument,
-            contentType: exportContentType,
-            defaultFilename: exportFilename
-        ) { result in
-            if case .failure(let error) = result { store.reportError(error) }
+    }
+
+    private func handleViewportResize(oldVP: CGSize, newVP: CGSize, layout: MindMapLayout.Result) {
+        guard newVP.width > 40, newVP.height > 40 else { return }
+        lastKnownViewportSize = newVP
+        if !didInitialFrame {
+            didInitialFrame = true
+            frameInitialViewport(layout: layout, viewportSize: newVP)
+        } else {
+            camera.tx += (newVP.width - oldVP.width) * 0.5
+            camera.ty += (newVP.height - oldVP.height) * 0.5
+            camera.performCrispSettle(
+                viewportSize: newVP,
+                layoutGeneration: sceneGraph.layoutGeneration,
+                paintGeneration: sceneGraph.paintGeneration
+            )
+        }
+    }
+
+    private func handleFocusRequest(_ req: FocusRequest?, layout: MindMapLayout.Result, vpSize: CGSize) {
+        guard let req else { return }
+        isRootSelected = false
+        isEditingRootTitle = false
+        selectedRelationID = nil
+        editingRelationLabelID = nil
+        selectedGroupID = nil
+        multiSelected.removeAll()
+        selected = req.nodeID
+        camera.armPopoverFilter()
+        if store.viewMode == .mindMap {
+            if req.editNote {
+                beginInlineNoteEditing(req.nodeID)
+            } else {
+                beginEditing(req.nodeID)
+            }
+        }
+        scrollNodeIntoComfortZone(req.nodeID, in: layout, viewportSize: vpSize, centerAlways: true)
+    }
+
+    private func handleImageImporterResult(_ result: Result<[URL], any Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first, let targetID = imageTargetNodeID ?? selected else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                store.attachImageData(data, preferredExtension: url.pathExtension, to: targetID)
+            } catch {
+                store.reportError(error)
+            }
+        case .failure(let error):
+            store.reportError(error)
         }
     }
 
