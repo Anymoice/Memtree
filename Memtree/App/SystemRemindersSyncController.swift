@@ -15,6 +15,14 @@ final class SystemRemindersSyncController {
         case denied
     }
 
+    private struct ReminderSnapshot: Sendable {
+        let id: String
+        let title: String
+        let isCompleted: Bool
+        let creationDate: Date?
+        let lastModifiedDate: Date?
+    }
+
     private let store = EKEventStore()
     private(set) var authState: AuthState = .notDetermined
     private(set) var isSyncing = false
@@ -60,10 +68,10 @@ final class SystemRemindersSyncController {
         isSyncing = true
         defer { isSyncing = false }
 
-        let systemReminders = await fetchReminders()
-        var byEKID: [String: EKReminder] = [:]
+        let systemReminders = await fetchReminderSnapshots()
+        var byEKID: [String: ReminderSnapshot] = [:]
         for rem in systemReminders {
-            byEKID[rem.calendarItemIdentifier] = rem
+            byEKID[rem.id] = rem
         }
 
         var merged = localTodos
@@ -72,30 +80,33 @@ final class SystemRemindersSyncController {
         // 1. Reconcile existing local items with Apple Reminders (or push newly created ones to Reminders).
         for idx in merged.indices {
             var item = merged[idx]
-            if let ekID = item.ekReminderID, let rem = byEKID[ekID] {
+            if let ekID = item.ekReminderID, let snap = byEKID[ekID] {
                 claimedEKIDs.insert(ekID)
-                let remMod = rem.lastModifiedDate?.timeIntervalSince1970 ?? 0
+                let remMod = snap.lastModifiedDate?.timeIntervalSince1970 ?? 0
                 if remMod > item.updatedAt + 1 {
-                    item.title = rem.title ?? item.title
-                    item.isCompleted = rem.isCompleted
+                    item.title = snap.title.isEmpty ? item.title : snap.title
+                    item.isCompleted = snap.isCompleted
                     item.updatedAt = remMod
-                } else if rem.isCompleted != item.isCompleted || rem.title != item.title {
-                    rem.title = item.title
-                    rem.isCompleted = item.isCompleted
-                    try? store.save(rem, commit: true)
+                } else if snap.isCompleted != item.isCompleted || snap.title != item.title {
+                    if let live = store.calendarItem(withIdentifier: ekID) as? EKReminder {
+                        live.title = item.title
+                        live.isCompleted = item.isCompleted
+                        try? store.save(live, commit: true)
+                    }
                 }
                 merged[idx] = item
             } else if item.ekReminderID == nil {
                 // Match by exact title to avoid duplicates if user already added the same task in Reminders
                 if let match = systemReminders.first(where: {
-                    !claimedEKIDs.contains($0.calendarItemIdentifier)
-                        && ($0.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == item.title
+                    !claimedEKIDs.contains($0.id)
+                        && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == item.title
                 }) {
-                    claimedEKIDs.insert(match.calendarItemIdentifier)
-                    item.ekReminderID = match.calendarItemIdentifier
-                    if match.isCompleted != item.isCompleted {
-                        match.isCompleted = item.isCompleted
-                        try? store.save(match, commit: true)
+                    claimedEKIDs.insert(match.id)
+                    item.ekReminderID = match.id
+                    if match.isCompleted != item.isCompleted,
+                       let live = store.calendarItem(withIdentifier: match.id) as? EKReminder {
+                        live.isCompleted = item.isCompleted
+                        try? store.save(live, commit: true)
                     }
                     merged[idx] = item
                 } else if !item.isCompleted, let createdID = createSystemReminder(title: item.title, completed: item.isCompleted) {
@@ -107,18 +118,18 @@ final class SystemRemindersSyncController {
         }
 
         // 2. Import unclaimed incomplete Apple Reminders into Memtree Home Todos.
-        for rem in systemReminders where !claimedEKIDs.contains(rem.calendarItemIdentifier) {
-            guard !rem.isCompleted else { continue }
-            let cleanTitle = (rem.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for snap in systemReminders where !claimedEKIDs.contains(snap.id) {
+            guard !snap.isCompleted else { continue }
+            let cleanTitle = snap.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanTitle.isEmpty else { continue }
-            let created = rem.creationDate ?? .now
-            let updated = rem.lastModifiedDate?.timeIntervalSince1970 ?? created.timeIntervalSince1970
+            let created = snap.creationDate ?? .now
+            let updated = snap.lastModifiedDate?.timeIntervalSince1970 ?? created.timeIntervalSince1970
             merged.append(
                 HomeTodoItem(
                     title: cleanTitle,
-                    isCompleted: rem.isCompleted,
+                    isCompleted: snap.isCompleted,
                     createdAt: created,
-                    ekReminderID: rem.calendarItemIdentifier,
+                    ekReminderID: snap.id,
                     updatedAt: updated
                 )
             )
@@ -165,12 +176,21 @@ final class SystemRemindersSyncController {
         try? store.remove(rem, commit: true)
     }
 
-    private func fetchReminders() async -> [EKReminder] {
+    private func fetchReminderSnapshots() async -> [ReminderSnapshot] {
         guard let defaultCal = store.defaultCalendarForNewReminders() else { return [] }
         let predicate = store.predicateForReminders(in: [defaultCal])
         return await withCheckedContinuation { continuation in
             store.fetchReminders(matching: predicate) { reminders in
-                continuation.resume(returning: reminders ?? [])
+                let snapshots = (reminders ?? []).map { rem in
+                    ReminderSnapshot(
+                        id: rem.calendarItemIdentifier,
+                        title: rem.title ?? "",
+                        isCompleted: rem.isCompleted,
+                        creationDate: rem.creationDate,
+                        lastModifiedDate: rem.lastModifiedDate
+                    )
+                }
+                continuation.resume(returning: snapshots)
             }
         }
     }
