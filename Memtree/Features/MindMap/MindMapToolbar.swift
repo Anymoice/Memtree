@@ -743,7 +743,7 @@ struct MindMapBottomBar: View {
 
                 Menu {
                     Button {
-                        try? store.outline.batchMoveNodes(nodeIDs: multiSelected, toParentID: nil)
+                        store.batchMoveNodes(multiSelected, toParentID: nil)
                         onCancelModes()
                     } label: {
                         Label("移至中心主题下", systemImage: "house")
@@ -755,7 +755,7 @@ struct MindMapBottomBar: View {
                     }.prefix(25), id: \.id) { target in
                         if let tid = target.id {
                             Button {
-                                try? store.outline.batchMoveNodes(nodeIDs: multiSelected, toParentID: tid)
+                                store.batchMoveNodes(multiSelected, toParentID: tid)
                                 onCancelModes()
                             } label: {
                                 Text(String(InlineRichText.plainDisplayText(target.content).prefix(26)))

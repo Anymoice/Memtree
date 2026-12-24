@@ -189,7 +189,7 @@ struct WikiLinkPickerSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(Theme.secondaryBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(12)
 
                 Divider()
@@ -287,7 +287,7 @@ struct NodeBacklinksPopover: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(8)
-                                .background(Theme.secondaryBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
@@ -361,7 +361,7 @@ struct NodeImageInspectorSheet: View {
                                 .padding(16)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Theme.secondaryBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .padding(.horizontal, 16)
                     } else {
                         ContentUnavailableView("无法加载图片", systemImage: "photo")

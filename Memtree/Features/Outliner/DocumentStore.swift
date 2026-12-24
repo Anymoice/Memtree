@@ -402,6 +402,12 @@ final class DocumentStore {
         app.perform { try repo.updateNode(id, note: .some(text.isEmpty ? nil : text)) }
     }
 
+    func batchMoveNodes(_ ids: [RowID], toParentID targetParentID: RowID?) {
+        guard !ids.isEmpty else { return }
+        recordUndoCheckpoint()
+        app.perform { try repo.batchMoveNodes(nodeIDs: ids, toParentID: targetParentID) }
+    }
+
     func attachImageData(_ data: Data, preferredExtension ext: String = "png", to id: RowID) {
         guard let node = tree[id] else { return }
         do {

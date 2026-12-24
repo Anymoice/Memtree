@@ -1854,7 +1854,8 @@ struct MindMapCanvas: View {
             let effectiveTextColor = style.isDone ? baseTextColor.opacity(0.55) : baseTextColor
             var titleText: Text
             if InlineRichText.containsInlineMarkup(rawNodeContent) {
-                let colorTag = (node?.textColor?.rawValue.hashValue ?? (isRoot ? 1 : (rainbowResolved != nil ? frame.branchIndex + 100 : 0))) ^ (style.isDone ? 0x55AA : 0)
+                let baseTag: Int = node?.textColor?.rawValue.hashValue ?? (isRoot ? 1 : (rainbowResolved != nil ? frame.branchIndex + 100 : 0))
+                let colorTag = baseTag ^ (style.isDone ? 0x55AA : 0)
                 let attr = MindMapAttributedTextCache.shared.attributedString(
                     for: rawNodeContent,
                     fontSize: style.fontSize,
@@ -3285,9 +3286,7 @@ struct MindMapView: View {
                     onCreateOcclusionCard: { occPayload in
                         let cardPayload = StandaloneCardPayload(
                             kind: .imageOcclusion,
-                            front: target.title.isEmpty ? "导图图片遮挡" : target.title,
-                            back: "",
-                            extra: "",
+                            prompt: target.title.isEmpty ? "导图图片遮挡" : target.title,
                             occlusion: occPayload
                         )
                         do {
@@ -4060,7 +4059,7 @@ struct MindMapView: View {
 
                         // Outgoing [[wiki-links]] jump chips & incoming backlinks indicator
                         let selNode = store.tree[selID]
-                        let outLinks = selNode.map { InlineRichText.extractWikiLinks($0.content + "\n" + $0.note) } ?? []
+                        let outLinks = selNode.map { InlineRichText.extractWikiLinks($0.content + "\n" + ($0.note ?? "")) } ?? []
                         let backlinks = (try? app.outline.backlinks(toNodeID: selID)) ?? []
                         if !outLinks.isEmpty || !backlinks.isEmpty {
                             HStack(spacing: 6) {
@@ -5694,9 +5693,9 @@ struct MindMapView: View {
             mastery: store.mastery,
             heatmap: store.heatmap,
             showGrid: false,
-            drawsBackground: !transparentBackground,
             precomputedLayout: layout,
             visibleCanvasRect: nil,
+            drawsBackground: !transparentBackground,
             canvasMargin: MindMapCanvas.compactMargin
         )
     }
@@ -5783,10 +5782,10 @@ struct MindMapView: View {
                     rainbowScheme: store.mapRainbowScheme,
                     branchColorMode: store.mapBranchColorMode,
                     layoutMode: store.mapLayoutMode,
+                    groups: store.mapGroups,
                     showNotes: store.mapShowNotes,
                     uniformWidth: store.mapUniformWidth,
-                    compact: store.mapCompact,
-                    groups: store.mapGroups
+                    compact: store.mapCompact
                 )
             }
             return fullLayout
