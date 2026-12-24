@@ -363,6 +363,7 @@ final class DocumentStore {
     private var repo: OutlineRepository { app.outline }
 
     func setContent(_ id: RowID, _ text: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
+        guard !isLocked else { return }
         let old = tree[id]?.content ?? ""
         guard old != text else { return }
         recordUndoCheckpoint(coalesceTypingFor: id)
@@ -371,7 +372,18 @@ final class DocumentStore {
         } else {
             app.recordTypedDelta(from: old, to: text, documentID: documentID, isExplicitPaste: isPaste, hadMarkedIME: hadIME)
         }
+        let wasTodo = tree[id]?.isTodo == true
+        let wasDone = tree[id]?.isDone == true
         app.perform { try repo.updateNode(id, content: text) }
+        if wasTodo {
+            app.syncMindMapTodoNode(
+                documentID: documentID,
+                nodeID: id,
+                title: ClozeRenderer.plainText(text),
+                isTodo: true,
+                isDone: wasDone
+            )
+        }
     }
 
     func setNote(_ id: RowID, _ text: String, isPaste: Bool = false, hadIME: Bool = false, precountedTypedChars: Int? = nil) {
@@ -682,10 +694,72 @@ final class DocumentStore {
     }
 
     func clearMarkers(ids: [RowID]? = nil) {
+        guard !isLocked else { return }
         let ids = ids ?? formatTargets
         guard !ids.isEmpty else { return }
         recordUndoCheckpoint()
         app.perform { try repo.clearMarkers(ids) }
+    }
+
+    // MARK: Read-Only Lock, Node Todo, Link & Inline Table
+
+    var isLocked: Bool { document?.isLocked ?? false }
+
+    func setLocked(_ locked: Bool) {
+        app.perform { try repo.setDocumentLocked(documentID, locked: locked) }
+        app.info(locked ? "已开启只读锁定" : "已解除只读锁定")
+    }
+
+    func toggleLocked() {
+        setLocked(!isLocked)
+    }
+
+    /// Toggles whether a node is a synced todo item (also syncs with Home Todo list).
+    func toggleNodeTodo(_ id: RowID) {
+        guard !isLocked, let node = tree[id] else { return }
+        let nextTodo = !node.isTodo
+        let nextDone = nextTodo ? node.isDone : false
+        recordUndoCheckpoint()
+        app.perform { try repo.setNodeTodo(id, isTodo: nextTodo, isDone: nextDone) }
+        app.syncMindMapTodoNode(
+            documentID: documentID,
+            nodeID: id,
+            title: ClozeRenderer.plainText(node.content),
+            isTodo: nextTodo,
+            isDone: nextDone
+        )
+        app.info(nextTodo ? "已添加至待办清单" : "已取消待办")
+    }
+
+    /// Toggles completion state of a todo node (syncs back to Home Todo list & Reminders).
+    func toggleNodeTodoDone(_ id: RowID) {
+        guard !isLocked, let node = tree[id], node.isTodo else { return }
+        let nextDone = !node.isDone
+        recordUndoCheckpoint()
+        app.perform { try repo.setNodeTodo(id, isTodo: true, isDone: nextDone) }
+        app.syncMindMapTodoNode(
+            documentID: documentID,
+            nodeID: id,
+            title: ClozeRenderer.plainText(node.content),
+            isTodo: true,
+            isDone: nextDone
+        )
+    }
+
+    func setNodeLink(_ id: RowID, url: String?, title: String?) {
+        guard !isLocked, tree[id] != nil else { return }
+        let cleanedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalURL = (cleanedURL?.isEmpty == false) ? cleanedURL : nil
+        let cleanedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = (cleanedTitle?.isEmpty == false) ? cleanedTitle : nil
+        recordUndoCheckpoint()
+        app.perform { try repo.setNodeLink(id, url: finalURL, title: finalTitle) }
+    }
+
+    func setNodeTable(_ id: RowID, table: MindMapNodeTable?) {
+        guard !isLocked, tree[id] != nil else { return }
+        recordUndoCheckpoint()
+        app.perform { try repo.setNodeTable(id, table: table) }
     }
 
     // MARK: Map presentation, 5-layer style cascade & no-undo live preview

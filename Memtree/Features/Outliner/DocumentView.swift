@@ -140,6 +140,16 @@ struct DocumentView: View {
             } else {
                 workspaceContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    #if os(iOS)
+                    .ignoresSafeArea(edges: (!isCardDeck && effectiveMode == .mindMap) ? .all : [])
+                    #endif
+                    .overlay(alignment: .top) {
+                        if !isCardDeck && app.openDocumentTabIDs.count > 1 {
+                            multiOpenTabStrip
+                                .padding(.top, 4)
+                                .padding(.horizontal, 12)
+                        }
+                    }
             }
         }
         .background {
@@ -201,8 +211,13 @@ struct DocumentView: View {
             if case .failure(let error) = result { store.reportError(error) }
         }
         .onChange(of: effectiveMode, initial: true) { _, mode in
-            if mode == .outline {
+            if mode == .outline || mode == .split {
                 hasVisitedOutline = true
+            }
+        }
+        .onAppear {
+            if !isCardDeck {
+                app.registerOpenDocumentTab(store.documentID)
             }
         }
         .task(id: app.pendingReveal?.nodeID) {
@@ -213,34 +228,91 @@ struct DocumentView: View {
         }
     }
 
-    // MARK: - Main Workspace Content (Warm Dual-Layer Mode Switching)
+    // MARK: - Multi-Open Document Tab Strip
+
+    private var multiOpenTabStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(app.openDocumentTabIDs, id: \.self) { docID in
+                    if let doc = app.document(docID) {
+                        let isCurrent = docID == store.documentID
+                        HStack(spacing: 5) {
+                            Button {
+                                if !isCurrent {
+                                    app.open(docID)
+                                }
+                            } label: {
+                                Text(doc.title.isEmpty ? "未命名导图" : doc.title)
+                                    .font(.caption.weight(isCurrent ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                app.closeDocumentTab(docID)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule().fill(isCurrent ? Color.primary.opacity(0.14) : Color.clear)
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: store.hasDarkCanvas)
+        }
+        .frame(maxWidth: 480)
+    }
+
+    // MARK: - Main Workspace Content (Zero-Rebuild Instant Mode Switching)
 
     @ViewBuilder
     private var workspaceContent: some View {
         if isCardDeck {
             ImportedDeckDetailView(store: store)
-        } else if effectiveMode == .split {
-            HSplitViewCompat {
-                OutlinerView(store: store)
-                    .environment(\.colorScheme, systemColorScheme)
-            } trailing: {
-                MindMapView(store: store)
-                    .environment(\.colorScheme, store.hasDarkCanvas ? .dark : .light)
-            }
         } else {
-            ZStack {
-                MindMapView(store: store)
-                    .opacity(effectiveMode == .mindMap ? 1 : 0)
-                    .allowsHitTesting(effectiveMode == .mindMap)
-                    .accessibilityHidden(effectiveMode != .mindMap)
+            GeometryReader { geo in
+                let isSplit = effectiveMode == .split
+                let isMap = effectiveMode == .mindMap
+                let isOutline = effectiveMode == .outline
+                let outlineWidth = isSplit ? max(280, geo.size.width * 0.40) : geo.size.width
+                let mapWidth = isSplit ? max(320, geo.size.width - outlineWidth - 1) : geo.size.width
 
-                if effectiveMode == .outline || hasVisitedOutline {
-                    OutlinerView(store: store)
-                        .environment(\.colorScheme, systemColorScheme)
-                        .opacity(effectiveMode == .outline ? 1 : 0)
-                        .allowsHitTesting(effectiveMode == .outline)
-                        .accessibilityHidden(effectiveMode != .outline)
+                ZStack(alignment: .leading) {
+                    if isOutline || isSplit || hasVisitedOutline {
+                        OutlinerView(store: store)
+                            .environment(\.colorScheme, systemColorScheme)
+                            .frame(width: outlineWidth, height: geo.size.height)
+                            .opacity((isOutline || isSplit) ? 1 : 0)
+                            .allowsHitTesting(isOutline || isSplit)
+                            .accessibilityHidden(!(isOutline || isSplit))
+                    }
+
+                    MindMapView(store: store)
+                        .environment(\.colorScheme, store.hasDarkCanvas ? .dark : .light)
+                        .frame(width: mapWidth, height: geo.size.height)
+                        .offset(x: isSplit ? outlineWidth + 1 : 0)
+                        .opacity((isMap || isSplit) ? 1 : 0)
+                        .allowsHitTesting(isMap || isSplit)
+                        .accessibilityHidden(!(isMap || isSplit))
+
+                    if isSplit {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.12))
+                            .frame(width: 1, height: geo.size.height)
+                            .offset(x: outlineWidth)
+                    }
                 }
+                .transaction { $0.animation = nil }
             }
         }
     }
@@ -270,7 +342,7 @@ struct DocumentView: View {
         }
     }
 
-    // MARK: - Genuine Apple Platform Toolbars
+    // MARK: - Unified Cross-Platform Toolbars (Fixed Item Count -> Zero Flicker)
 
     @ToolbarContentBuilder
     private var documentToolbarContent: some ToolbarContent {
@@ -307,7 +379,10 @@ struct DocumentView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                macPrimaryActionItems
+                lockToggleButton
+                expandLevelToolbarMenu
+                searchToolbarButton
+                appearanceToolbarButton
                 moreOverflowMenu
             }
         } else {
@@ -332,13 +407,10 @@ struct DocumentView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 undoRedoButtons
                 modeSwitchToolbarItem
-                if allowsSplit {
-                    Button {
-                        showAppearanceInspector.toggle()
-                    } label: {
-                        Label("结构与配色", systemImage: "paintpalette")
-                    }
-                }
+                lockToggleButton
+                expandLevelToolbarMenu
+                searchToolbarButton
+                appearanceToolbarButton
                 moreOverflowMenu
             }
         } else {
@@ -358,6 +430,52 @@ struct DocumentView: View {
             }
         }
         #endif
+    }
+
+    private var lockToggleButton: some View {
+        Button {
+            store.toggleLocked()
+        } label: {
+            Label(
+                store.isLocked ? "解除只读锁定" : "只读锁定",
+                systemImage: store.isLocked ? "lock.fill" : "lock.open"
+            )
+            .foregroundStyle(store.isLocked ? Color.orange : Color.primary)
+        }
+        .help(store.isLocked ? "当前为只读锁定状态，点击解锁编辑" : "开启只读锁定，防止误修改")
+    }
+
+    private var expandLevelToolbarMenu: some View {
+        Menu {
+            ExpandLevelMenu(store: store)
+        } label: {
+            Label("展开层级与备注", systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .help("展开指定层级与切换备注显示")
+    }
+
+    private var searchToolbarButton: some View {
+        Button {
+            if effectiveMode == .outline {
+                effectiveModeBinding.wrappedValue = .mindMap
+            }
+            withAnimation(.spring(duration: 0.22)) {
+                store.isSearchingMap.toggle()
+            }
+        } label: {
+            Label("搜索", systemImage: "magnifyingglass")
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        .help("在思维导图中搜索并定位节点 (⌘F)")
+    }
+
+    private var appearanceToolbarButton: some View {
+        Button {
+            showAppearanceInspector.toggle()
+        } label: {
+            Label("样式工作台", systemImage: "paintpalette")
+        }
+        .help("打开导图样式工作台")
     }
 
     @ViewBuilder
@@ -383,7 +501,9 @@ struct DocumentView: View {
             }
         } else {
             Button {
-                withAnimation(.spring(duration: 0.24)) {
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) {
                     store.viewMode = (effectiveMode == .mindMap) ? .outline : .mindMap
                 }
             } label: {
@@ -411,7 +531,7 @@ struct DocumentView: View {
         } label: {
             Label("撤销", systemImage: "arrow.uturn.backward")
         }
-        .disabled(!store.canUndo)
+        .disabled(!store.canUndo || store.isLocked)
         .keyboardShortcut("z", modifiers: .command)
         .help("撤销上一步修改 (⌘Z)")
 
@@ -420,62 +540,15 @@ struct DocumentView: View {
         } label: {
             Label("重做", systemImage: "arrow.uturn.forward")
         }
-        .disabled(!store.canRedo)
+        .disabled(!store.canRedo || store.isLocked)
         .keyboardShortcut("z", modifiers: [.command, .shift])
         .help("重做修改 (⇧⌘Z)")
     }
 
-    #if os(macOS)
-    @ViewBuilder
-    private var macPrimaryActionItems: some View {
-        if effectiveMode != .outline {
-            Button {
-                withAnimation(.spring(duration: 0.22)) {
-                    store.isSearchingMap.toggle()
-                }
-            } label: {
-                Label("搜索", systemImage: "magnifyingglass")
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .help("在思维导图中搜索并定位节点 (⌘F)")
-
-            Button {
-                showAppearanceInspector.toggle()
-            } label: {
-                Label("结构与配色", systemImage: "paintpalette")
-            }
-            .help("打开导图结构与配色面板")
-        }
-
-        Button {
-            store.reviewDocument()
-        } label: {
-            Label("复习卡片", systemImage: "play.circle")
-        }
-        .help("开始复习本文档到期卡片")
-    }
-    #endif
-
-    // MARK: - Unified Top-Right `更多 (···)` Menu (Includes Expand Levels, Note Toggle, & Export/Share)
+    // MARK: - Cleaned Unified `更多 (···)` Menu (No Duplicates)
 
     private var moreOverflowMenu: some View {
         Menu {
-            if effectiveMode != .outline {
-                Button {
-                    showAppearanceInspector.toggle()
-                } label: {
-                    Label("结构与配色", systemImage: "paintpalette")
-                }
-
-                Button {
-                    withAnimation(.spring(duration: 0.22)) {
-                        store.isSearchingMap.toggle()
-                    }
-                } label: {
-                    Label("导图内搜索", systemImage: "magnifyingglass")
-                }
-            }
-
             if store.hoisted != nil {
                 Button {
                     store.hoist(nil)
@@ -483,14 +556,6 @@ struct DocumentView: View {
                     Label("退出分支聚焦", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
             }
-
-            Menu {
-                ExpandLevelMenu(store: store)
-            } label: {
-                Label("展开层级与备注", systemImage: "list.bullet")
-            }
-
-            Divider()
 
             if effectiveMode != .outline {
                 Toggle(isOn: Binding(
@@ -542,7 +607,7 @@ struct DocumentView: View {
         } label: {
             Label("更多", systemImage: "ellipsis")
         }
-        .help("更多导图操作、展开层级与导出分享")
+        .help("更多导图操作与导出分享")
     }
 
     private var exportAndShareSubmenu: some View {

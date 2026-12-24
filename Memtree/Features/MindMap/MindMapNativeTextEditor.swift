@@ -29,6 +29,7 @@ struct MindMapNativeTextEditor {
     var onCommit: () -> Void
     var onCancel: () -> Void
     var onSwitchToNote: (() -> Void)? = nil
+    var onDeleteAtStart: (() -> Void)? = nil
 
     private var platformFont: PlatformFont {
         let weight: PlatformFont.Weight = isBold ? .bold : (isSemibold ? .semibold : .regular)
@@ -72,6 +73,7 @@ final class MindMapInlineNSTextView: NSTextView {
     var isPasting = false
     var selectsAllOnDoubleClick = true
     var onWindowAttached: (() -> Void)?
+    var onDeleteAtStart: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -80,6 +82,15 @@ final class MindMapInlineNSTextView: NSTextView {
         if window != nil {
             onWindowAttached?()
         }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let range = selectedRange()
+        if !hasMarkedText(), range.location == 0, range.length == 0, let handler = onDeleteAtStart {
+            handler()
+            return
+        }
+        super.deleteBackward(sender)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -143,6 +154,7 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
             .foregroundColor: platformTextColor,
         ]
         view.string = text
+        view.onDeleteAtStart = onDeleteAtStart
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let coordinator = context.coordinator
@@ -168,6 +180,7 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
     func updateNSView(_ view: MindMapInlineNSTextView, context: Context) {
         context.coordinator.parent = self
         view.placeholderString = placeholder
+        view.onDeleteAtStart = onDeleteAtStart
         let targetFont = platformFont
         let targetColor = platformTextColor
         if view.font != targetFont || view.textColor != targetColor {
@@ -280,6 +293,7 @@ final class MindMapInlineUITextView: UITextView, UIGestureRecognizerDelegate {
     var onWindowAttached: (() -> Void)?
     var onAccessoryDone: (() -> Void)?
     var onAccessorySwitchNote: (() -> Void)?
+    var onDeleteAtStart: (() -> Void)?
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
@@ -297,6 +311,14 @@ final class MindMapInlineUITextView: UITextView, UIGestureRecognizerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func deleteBackward() {
+        if markedTextRange == nil, selectedRange.location == 0, selectedRange.length == 0, let handler = onDeleteAtStart {
+            handler()
+            return
+        }
+        super.deleteBackward()
+    }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
@@ -350,6 +372,7 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
         view.textColor = platformTextColor
         view.tintColor = platformTextColor
         view.text = text
+        view.onDeleteAtStart = onDeleteAtStart
         view.placeholderLabel.text = placeholder
         view.placeholderLabel.font = platformFont
         view.refreshPlaceholder()
@@ -378,6 +401,7 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
     func updateUIView(_ view: MindMapInlineUITextView, context: Context) {
         context.coordinator.parent = self
         view.placeholderLabel.text = placeholder
+        view.onDeleteAtStart = onDeleteAtStart
         let targetFont = platformFont
         let targetColor = platformTextColor
         if view.font != targetFont || view.textColor != targetColor {

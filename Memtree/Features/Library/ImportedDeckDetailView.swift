@@ -6,6 +6,7 @@ import SwiftUI
 /// search, and a full rich-HTML/CSS card preview list.
 struct ImportedDeckDetailView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: DocumentStore
 
     @State private var searchText = ""
@@ -24,11 +25,11 @@ struct ImportedDeckDetailView: View {
                     HStack(spacing: 10) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.indigo.opacity(0.14))
+                                .fill(Color.primary.opacity(0.08))
                                 .frame(width: 38, height: 38)
                             Image(systemName: "rectangle.stack.fill")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Theme.monoInk(colorScheme))
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("独立学习卡片牌组")
@@ -43,6 +44,7 @@ struct ImportedDeckDetailView: View {
                         } label: {
                             Label("新建卡片", systemImage: "plus")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
                                 .background(Capsule().fill(Color.primary.opacity(0.08)))
@@ -68,11 +70,11 @@ struct ImportedDeckDetailView: View {
                                 Text(counts.dueTotal > 0 ? "开始今日学习（\(counts.dueTotal)）" : "今日计划已完成")
                                     .font(.subheadline.weight(.semibold))
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(counts.dueTotal > 0 ? Theme.monoOnInk(colorScheme) : Color.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 11)
                             .background(
-                                Capsule().fill(counts.dueTotal > 0 ? Color.indigo : Color.secondary.opacity(0.45))
+                                Capsule().fill(counts.dueTotal > 0 ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.10))
                             )
                         }
                         .buttonStyle(.plain)

@@ -657,7 +657,7 @@ public struct SyncRepository: Sendable {
                     "map_node_shape", "map_background_hex",
                     "map_rainbow_scheme", "map_branch_color_mode", "map_layout_mode", "map_line_finish",
                     "map_relations_json", "map_groups_json"]
-            ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact", "map_show_notes"]; doubles = ["sort_order"]
+            ints = ["daily_new_limit", "is_card_deck", "map_uniform_width", "map_compact", "map_show_notes", "is_locked"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at", "deleted_at"]
         case .node:
             sql = """
@@ -666,8 +666,8 @@ public struct SyncRepository: Sendable {
                 LEFT JOIN outline_nodes p ON p.id = n.parent_id WHERE n.sync_id = ?
                 """
             text = ["document_sync_id", "parent_sync_id", "content", "note", "qa_card_mode", "text_color", "highlight", "numbering", "markers",
-                    "rich_front_html", "rich_back_html", "rich_css", "card_template_json"]
-            ints = ["is_collapsed", "heading", "heading_level", "text_style", "is_done", "custom_width"]; doubles = ["sort_order"]
+                    "rich_front_html", "rich_back_html", "rich_css", "card_template_json", "link_url", "link_title", "table_json"]
+            ints = ["is_collapsed", "heading", "heading_level", "text_style", "is_done", "custom_width", "is_todo"]; doubles = ["sort_order"]
             dates = ["created_at", "updated_at"]
         case .card:
             sql = """
@@ -893,6 +893,7 @@ public struct SyncRepository: Sendable {
         let relationsJson = r["map_relations_json"].textValue ?? "[]"
         let groupsJson = r["map_groups_json"].textValue ?? "[]"
         let isCardDeck = (r["is_card_deck"].intValue ?? 0) != 0
+        let isLocked = (r["is_locked"].intValue ?? 0) != 0
         let createdAt = try r.requiredTime("created_at")
         let updatedAt = r["updated_at"].doubleValue ?? createdAt
         let deletedAt = r["deleted_at"].doubleValue
@@ -908,13 +909,13 @@ public struct SyncRepository: Sendable {
                        map_node_shape = ?, map_background_hex = ?, map_show_notes = ?,
                        map_rainbow_scheme = ?, map_branch_color_mode = ?, map_layout_mode = ?, map_line_finish = ?,
                        map_uniform_width = ?, map_compact = ?,
-                       map_relations_json = ?, map_groups_json = ?, is_card_deck = ? WHERE id = ?
+                       map_relations_json = ?, map_groups_json = ?, is_card_deck = ?, is_locked = ? WHERE id = ?
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, deletedAt,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
                                  nodeShape.rawValue, backgroundHex, showNotes,
                                  rainbowScheme.rawValue, branchColorMode.rawValue, layoutMode.rawValue, lineFinish.rawValue,
                                  uniformWidth, compact,
-                                 relationsJson, groupsJson, isCardDeck, local["id"] as RowID])
+                                 relationsJson, groupsJson, isCardDeck, isLocked, local["id"] as RowID])
         } else {
             try db.execute(sql: """
                 INSERT INTO documents (folder_id, title, sort_order, daily_new_limit, created_at, updated_at, deleted_at, sync_id,
@@ -922,14 +923,14 @@ public struct SyncRepository: Sendable {
                                        map_node_shape, map_background_hex, map_show_notes,
                                        map_rainbow_scheme, map_branch_color_mode, map_layout_mode, map_line_finish,
                                        map_uniform_width, map_compact,
-                                       map_relations_json, map_groups_json, is_card_deck)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       map_relations_json, map_groups_json, is_card_deck, is_locked)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [folder.rowID, title, sortOrder, limit, createdAt, updatedAt, deletedAt, r.syncID,
                                  structure.rawValue, theme.rawValue, edge.rawValue,
                                  nodeShape.rawValue, backgroundHex, showNotes,
                                  rainbowScheme.rawValue, branchColorMode.rawValue, layoutMode.rawValue, lineFinish.rawValue,
                                  uniformWidth, compact,
-                                 relationsJson, groupsJson, isCardDeck])
+                                 relationsJson, groupsJson, isCardDeck, isLocked])
         }
         return .applied
     }
@@ -964,6 +965,10 @@ public struct SyncRepository: Sendable {
         let richBack = r["rich_back_html"].textValue
         let richCSS = r["rich_css"].textValue
         let cardTemplateJson = r["card_template_json"].textValue
+        let isTodo = (r["is_todo"].intValue ?? 0) != 0
+        let linkURL = r["link_url"].textValue
+        let linkTitle = r["link_title"].textValue
+        let tableJson = r["table_json"].textValue
 
         let nodeID: RowID
         if let local = try Row.fetchOne(db, sql: "SELECT id, parent_id, updated_at FROM outline_nodes WHERE sync_id = ?", arguments: [r.syncID]) {
@@ -979,22 +984,26 @@ public struct SyncRepository: Sendable {
                        is_collapsed = ?, qa_card_mode = ?, created_at = ?, updated_at = ?,
                        heading = ?, heading_level = ?, text_style = ?, text_color = ?, highlight = ?, is_done = ?,
                        custom_width = ?, numbering = ?, markers = ?,
-                       rich_front_html = ?, rich_back_html = ?, rich_css = ?, card_template_json = ? WHERE id = ?
+                       rich_front_html = ?, rich_back_html = ?, rich_css = ?, card_template_json = ?,
+                       is_todo = ?, link_url = ?, link_title = ?, table_json = ? WHERE id = ?
                 """,
                 arguments: [documentID, parentID, sortOrder, content, note, collapsed, modeRaw, createdAt, updatedAt,
                             legacyHeading, headingLevel, textStyle.rawValue, textColor, highlight, isDone,
-                            customWidth, numbering, markers, richFront, richBack, richCSS, cardTemplateJson, nodeID])
+                            customWidth, numbering, markers, richFront, richBack, richCSS, cardTemplateJson,
+                            isTodo, linkURL, linkTitle, tableJson, nodeID])
         } else {
             try db.execute(sql: """
                 INSERT INTO outline_nodes (document_id, parent_id, sort_order, content, note, is_collapsed,
                                            qa_card_mode, created_at, updated_at, sync_id,
                                            heading, heading_level, text_style, text_color, highlight, is_done,
                                            custom_width, numbering, markers,
-                                           rich_front_html, rich_back_html, rich_css, card_template_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                           rich_front_html, rich_back_html, rich_css, card_template_json,
+                                           is_todo, link_url, link_title, table_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [documentID, parent.rowID, sortOrder, content, note, collapsed, modeRaw, createdAt, updatedAt, r.syncID,
                                  legacyHeading, headingLevel, textStyle.rawValue, textColor, highlight, isDone,
-                                 customWidth, numbering, markers, richFront, richBack, richCSS, cardTemplateJson])
+                                 customWidth, numbering, markers, richFront, richBack, richCSS, cardTemplateJson,
+                                 isTodo, linkURL, linkTitle, tableJson])
             nodeID = db.lastInsertedRowID
         }
         // Keep the card projection and #tag index consistent with the new text.

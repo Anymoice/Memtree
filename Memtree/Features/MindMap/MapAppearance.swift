@@ -1079,16 +1079,37 @@ private enum ThemeSwatchCache {
 // MARK: - Unified Two-Tab `[ 结构 | 配色 ]` Inspector Panel
 
 struct MapAppearanceInspector: View {
-    private enum InspectorTab: String, CaseIterable, Identifiable {
+    private enum StudioTab: String, CaseIterable, Identifiable {
         case structure = "结构"
-        case palette = "配色"
+        case color = "色彩"
+        case shapeAndLine = "线条与节点"
+        case canvas = "画布排版"
+        var id: String { rawValue }
+
+        var systemImage: String {
+            switch self {
+            case .structure: "point.3.connected.trianglepath.dotted"
+            case .color: "paintpalette"
+            case .shapeAndLine: "scribble.variable"
+            case .canvas: "rectangle.3.group"
+            }
+        }
+    }
+
+    private enum ColorFamilyTab: String, CaseIterable, Identifiable {
+        case colorful = "彩色"
+        case light = "浅色"
+        case dark = "深色"
         var id: String { rawValue }
     }
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     let store: DocumentStore
-    @State private var activeTab: InspectorTab = .structure
+    @State private var activeTab: StudioTab = .structure
+    @State private var selectedCategory: MapStructureCategory = .mindMap
+    @State private var colorFamily: ColorFamilyTab = .colorful
 
     private let threeColumns = [
         GridItem(.flexible(), spacing: 10),
@@ -1111,17 +1132,17 @@ struct MapAppearanceInspector: View {
         ("深海夜", "#101624"),
     ]
 
+    private var activePalette: MapPalette {
+        store.mapTheme.palette.resolved(
+            customBackgroundHex: store.mapBackgroundHex,
+            rainbowScheme: store.mapRainbowScheme,
+            branchColorMode: store.mapBranchColorMode
+        )
+    }
+
     private var customBgColorBinding: Binding<Color> {
         Binding(
-            get: {
-                store.mapTheme.palette
-                    .resolved(
-                        customBackgroundHex: store.mapBackgroundHex,
-                        rainbowScheme: store.mapRainbowScheme,
-                        branchColorMode: store.mapBranchColorMode
-                    )
-                    .canvas
-            },
+            get: { activePalette.canvas },
             set: { newColor in
                 if let hex = newColor.toHexString() {
                     store.setMapBackgroundHex(hex)
@@ -1132,218 +1153,289 @@ struct MapAppearanceInspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            inspectorHeader
+            studioHeader
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
+            liveMiniPreviewCard
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+
+            studioTabRail
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+
             ScrollView {
-                if activeTab == .structure {
-                    structureTabContent
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 24)
-                } else {
-                    paletteTabContent
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 24)
+                Group {
+                    switch activeTab {
+                    case .structure:
+                        structureTabContent
+                    case .color:
+                        colorTabContent
+                    case .shapeAndLine:
+                        shapeAndLineTabContent
+                    case .canvas:
+                        canvasLayoutTabContent
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
         }
         .background(Theme.groupedBackground)
+        .onAppear {
+            if store.mapRainbowScheme != .none {
+                colorFamily = .colorful
+            } else if store.mapTheme.isDarkTheme {
+                colorFamily = .dark
+            } else {
+                colorFamily = .light
+            }
+        }
         .onDisappear {
             store.clearPreviewStyle()
         }
     }
 
-    private var inspectorHeader: some View {
-        HStack(spacing: 12) {
+    // MARK: - Studio Header & Live Mini Preview
+
+    private var studioHeader: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("样式工作台")
+                    .font(.headline.weight(.bold))
+                Text("\(store.mapStructure.title) · \(store.mapRainbowScheme != .none ? store.mapRainbowScheme.title : store.mapTheme.title)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
             #if os(iOS)
             Button {
                 store.clearPreviewStyle()
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
             .nativeGlassButton()
             .buttonBorderShape(.circle)
             #endif
-
-            Picker("导图样式分类", selection: $activeTab) {
-                ForEach(InspectorTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            Menu {
-                Toggle("统一同级主题长度", isOn: Binding(
-                    get: { store.mapUniformWidth },
-                    set: { store.setMapUniformWidth($0) }
-                ))
-                Toggle("紧凑导图布局", isOn: Binding(
-                    get: { store.mapCompact },
-                    set: { store.setMapCompact($0) }
-                ))
-                Toggle("显示节点备注正文", isOn: Binding(
-                    get: { store.mapShowNotes },
-                    set: { store.setMapShowNotes($0) }
-                ))
-                Divider()
-                ExpandLevelMenu(store: store)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.primary.opacity(0.08)))
-                    .contentShape(Circle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
         }
     }
 
-    // MARK: Tab 1 — Dual Layout Kernel + Named Connector Settings + 54 Visual Structure Presets
+    private var liveMiniPreviewCard: some View {
+        let pal = activePalette
+        let branchColors: [Color] = (0..<3).map { idx in
+            if store.mapRainbowScheme != .none {
+                let tok = store.mapRainbowScheme.token(forBranchIndex: idx)
+                return Color(hex: tok.solidBg)
+            }
+            return pal.branchColor(idx)
+        }
+        let shapeRadius: CGFloat = store.mapNodeShape == .capsule ? 999 : 6
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(pal.canvas)
+
+            Canvas { ctx, size in
+                let rootCenter = CGPoint(x: size.width * 0.27, y: size.height * 0.5)
+                let rootW: CGFloat = 68
+                let rootH: CGFloat = 26
+                let rootRect = CGRect(x: rootCenter.x - rootW / 2, y: rootCenter.y - rootH / 2, width: rootW, height: rootH)
+                let childYs: [CGFloat] = [size.height * 0.24, size.height * 0.5, size.height * 0.76]
+                let childX = size.width * 0.64
+
+                for (i, cy) in childYs.enumerated() {
+                    let bCol = branchColors[i % branchColors.count]
+                    let start = CGPoint(x: rootRect.maxX, y: rootRect.midY)
+                    let end = CGPoint(x: childX, y: cy)
+                    var path = Path()
+                    path.move(to: start)
+                    switch store.mapEdge {
+                    case .straight:
+                        path.addLine(to: end)
+                    case .elbow:
+                        let midX = (start.x + end.x) * 0.5
+                        path.addLine(to: CGPoint(x: midX, y: start.y))
+                        path.addLine(to: CGPoint(x: midX, y: end.y))
+                        path.addLine(to: end)
+                    case .curve, .tapered:
+                        let dx = (end.x - start.x) * 0.55
+                        path.addCurve(
+                            to: end,
+                            control1: CGPoint(x: start.x + dx, y: start.y),
+                            control2: CGPoint(x: end.x - dx, y: end.y)
+                        )
+                    }
+                    ctx.stroke(path, with: .color(bCol), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+
+                    let childRect = CGRect(x: childX, y: cy - 9, width: 64, height: 18)
+                    let cPath = Path(roundedRect: childRect, cornerRadius: min(shapeRadius, 9))
+                    let fillCol = (store.mapRainbowScheme != .none && store.mapBranchColorMode == .tinted)
+                        ? bCol.opacity(0.22)
+                        : (pal.subtopicCardFill ?? pal.nodeFill)
+                    ctx.fill(cPath, with: .color(fillCol))
+                    ctx.stroke(cPath, with: .color(bCol.opacity(0.65)), lineWidth: 1)
+
+                    let lineBar = CGRect(x: childRect.minX + 10, y: childRect.midY - 2, width: 34, height: 4)
+                    ctx.fill(Path(roundedRect: lineBar, cornerRadius: 2), with: .color(pal.text.opacity(0.55)))
+                }
+
+                let rPath = Path(roundedRect: rootRect, cornerRadius: min(shapeRadius, 13))
+                ctx.fill(rPath, with: .color(pal.rootFill))
+                let rootBar = CGRect(x: rootRect.minX + 14, y: rootRect.midY - 2.5, width: 40, height: 5)
+                ctx.fill(Path(roundedRect: rootBar, cornerRadius: 2.5), with: .color(pal.rootText.opacity(0.9)))
+            }
+        }
+        .frame(height: 82)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.9)
+        )
+    }
+
+    private var studioTabRail: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(StudioTab.allCases) { tab in
+                    let isSelected = activeTab == tab
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            activeTab = tab
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(tab.rawValue)
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.primary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.06))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Tab 1: Structure (Category Chips + Preset Grid)
 
     private var structureTabContent: some View {
         let current = store.currentStructurePreset
-        return VStack(alignment: .leading, spacing: 16) {
-            // 1. Layout Kernel & Connector Style Quick Card
-            VStack(alignment: .leading, spacing: 11) {
-                HStack(spacing: 10) {
-                    Text("排版算法")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                    Picker("排版算法", selection: Binding(
-                        get: { store.mapLayoutMode },
-                        set: { store.setMapLayoutMode($0) }
-                    )) {
-                        ForEach(MapLayoutMode.allCases, id: \.self) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 196)
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("连线与终点风格")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Menu {
-                            ForEach(MapLineFinishStyle.allCases, id: \.self) { finish in
-                                Button {
-                                    store.setMapLineFinish(finish)
-                                } label: {
-                                    if store.mapLineFinish == finish {
-                                        Label(finish.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(finish.title)
-                                    }
-                                }
-                            }
+        return VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(MapStructureCategory.allCases) { category in
+                        let isSelected = selectedCategory == category
+                        Button {
+                            selectedCategory = category
                         } label: {
-                            HStack(spacing: 3) {
-                                Text("终点：\(store.mapLineFinish.title)")
-                                Image(systemName: "chevron.up.chevron.down")
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            Text(category.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    Capsule().fill(isSelected ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.05))
+                                )
                         }
                         .buttonStyle(.plain)
                     }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(MapNamedStructureSetting.builtins) { item in
-                                let isMatch = store.mapEdge == item.edgeStyle && store.mapLineFinish == item.lineFinish
-                                Button {
-                                    store.applyNamedStructureSetting(item)
-                                    app.preferences.defaultMapEdge = item.edgeStyle
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: item.edgeStyle.systemImage)
-                                                .font(.system(size: 11, weight: .semibold))
-                                            Text(item.title)
-                                                .font(.caption.weight(.semibold))
-                                        }
-                                        Text(item.subtitle)
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(isMatch ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.05))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(isMatch ? Color.indigo : Color.clear, lineWidth: 1.3)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
                 }
             }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Theme.cardBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8)
-            )
 
-            // 2. 54 Visual Structure Presets across 5 Categories
-            ForEach(MapStructureCategory.allCases) { category in
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(category.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 2)
-
-                    LazyVGrid(columns: threeColumns, spacing: 10) {
-                        ForEach(MapStructurePreset.presets(in: category)) { preset in
-                            StructurePresetCard(
-                                preset: preset,
-                                isSelected: preset == current
-                            ) {
-                                store.setMapStructurePreset(preset)
-                                app.preferences.defaultMapStructure = preset.structure
-                                app.preferences.defaultMapNodeShape = preset.nodeShape
-                                app.preferences.defaultMapEdge = preset.edgeStyle
-                            }
-                        }
+            LazyVGrid(columns: threeColumns, spacing: 10) {
+                ForEach(MapStructurePreset.presets(in: selectedCategory)) { preset in
+                    StructurePresetCard(
+                        preset: preset,
+                        isSelected: preset == current
+                    ) {
+                        store.setMapStructurePreset(preset)
+                        app.preferences.defaultMapStructure = preset.structure
+                        app.preferences.defaultMapNodeShape = preset.nodeShape
+                        app.preferences.defaultMapEdge = preset.edgeStyle
                     }
                 }
             }
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 
-    // MARK: Tab 2 — Canvas Background + 6 Seven-Color Rainbow Schemes + 15 Light/Dark Base Themes
+    // MARK: - Tab 2: Color (Colorful / Light / Dark + Canvas Background)
 
-    private var paletteTabContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // 1. Custom Canvas Background Colour Card
+    private var colorTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("配色类别", selection: $colorFamily) {
+                ForEach(ColorFamilyTab.allCases) { fam in
+                    Text(fam.rawValue).tag(fam)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if colorFamily == .colorful {
+                if store.mapRainbowScheme != .none {
+                    HStack {
+                        Text("分支着色模式")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("分支着色模式", selection: Binding(
+                            get: { store.mapBranchColorMode },
+                            set: { store.setMapBranchColorMode($0) }
+                        )) {
+                            ForEach(MapBranchColorMode.allCases, id: \.self) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 160)
+                    }
+                }
+
+                LazyVGrid(columns: twoColumns, spacing: 10) {
+                    ForEach(MapRainbowScheme.activePalettes) { scheme in
+                        RainbowSchemeSwatchCard(
+                            scheme: scheme,
+                            isSelected: store.mapRainbowScheme == scheme
+                        ) {
+                            store.setMapRainbowScheme(scheme)
+                            if store.mapTheme.isDarkTheme {
+                                store.setMapTheme(.inkDraft)
+                            }
+                        }
+                    }
+                }
+            } else {
+                let tier: MapTheme.Tier = (colorFamily == .dark) ? .dark : .light
+                LazyVGrid(columns: threeColumns, spacing: 10) {
+                    ForEach(MapTheme.themes(in: tier), id: \.self) { theme in
+                        ThemeSwatchCard(
+                            theme: theme,
+                            isSelected: store.mapRainbowScheme == .none && store.mapTheme == theme
+                        ) {
+                            store.setMapRainbowScheme(.none)
+                            store.setMapTheme(theme)
+                            app.preferences.defaultMapTheme = theme
+                        }
+                    }
+                }
+            }
+
+            // Canvas Background Swatch Card
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Text("画布背景色")
+                    Text("自定义画布背景")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
                     Spacer()
                     if store.mapBackgroundHex != nil {
                         Button("恢复默认") {
@@ -1390,76 +1482,197 @@ struct MapAppearanceInspector: View {
                 }
             }
             .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Theme.cardBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8)
-            )
-
-            // 2.「彩色」— 6 Original Multi-Branch Colour Palettes (`极光 · 峡湾 · 植境 · 陶韵 · 珊瑚 · 暮绸`)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("彩色")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 2)
-                    Spacer()
-                    if store.mapRainbowScheme != .none {
-                        Picker("分支着色模式", selection: Binding(
-                            get: { store.mapBranchColorMode },
-                            set: { store.setMapBranchColorMode($0) }
-                        )) {
-                            ForEach(MapBranchColorMode.allCases, id: \.self) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 152)
-                    }
-                }
-
-                LazyVGrid(columns: twoColumns, spacing: 10) {
-                    ForEach(MapRainbowScheme.activePalettes) { scheme in
-                        RainbowSchemeSwatchCard(
-                            scheme: scheme,
-                            isSelected: store.mapRainbowScheme == scheme
-                        ) {
-                            store.setMapRainbowScheme(scheme)
-                            if store.mapTheme.isDarkTheme {
-                                store.setMapTheme(.inkDraft)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3.「浅色」(6) &「深色」(6) — Single-Hue Monochromatic Depth Gradients
-            ForEach([MapTheme.Tier.light, MapTheme.Tier.dark], id: \.self) { tier in
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(tier.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 2)
-
-                    LazyVGrid(columns: threeColumns, spacing: 10) {
-                        ForEach(MapTheme.themes(in: tier), id: \.self) { theme in
-                            ThemeSwatchCard(
-                                theme: theme,
-                                isSelected: store.mapRainbowScheme == .none && store.mapTheme == theme
-                            ) {
-                                store.setMapRainbowScheme(.none)
-                                store.setMapTheme(theme)
-                                app.preferences.defaultMapTheme = theme
-                            }
-                        }
-                    }
-                }
-            }
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardBackground))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
+    }
+
+    // MARK: - Tab 3: Shape & Line
+
+    private var shapeAndLineTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Node Shape Card
+            VStack(alignment: .leading, spacing: 9) {
+                Text("节点外框形状")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(MapNodeShape.allCases, id: \.self) { shape in
+                        let isSelected = store.mapNodeShape == shape
+                        Button {
+                            store.setMapNodeShape(shape)
+                            app.preferences.defaultMapNodeShape = shape
+                        } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: shape.systemImage)
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text(shape.title)
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.primary)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(isSelected ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.05))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardBackground))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
+
+            // Connector Style Presets Card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("分支连线风格")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Menu {
+                        ForEach(MapLineFinishStyle.allCases, id: \.self) { finish in
+                            Button {
+                                store.setMapLineFinish(finish)
+                            } label: {
+                                if store.mapLineFinish == finish {
+                                    Label(finish.title, systemImage: "checkmark")
+                                } else {
+                                    Text(finish.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("终点：\(store.mapLineFinish.title)")
+                            Image(systemName: "chevron.up.chevron.down")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                LazyVGrid(columns: twoColumns, spacing: 8) {
+                    ForEach(MapNamedStructureSetting.builtins) { item in
+                        let isMatch = store.mapEdge == item.edgeStyle && store.mapLineFinish == item.lineFinish
+                        Button {
+                            store.applyNamedStructureSetting(item)
+                            app.preferences.defaultMapEdge = item.edgeStyle
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: item.edgeStyle.systemImage)
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(item.title)
+                                        .font(.caption.weight(.semibold))
+                                }
+                                Text(item.subtitle)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isMatch ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.05))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isMatch ? Color.indigo : Color.clear, lineWidth: 1.3)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardBackground))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
+        }
+        .padding(.top, 2)
+    }
+
+    // MARK: - Tab 4: Canvas Layout & Visibility
+
+    private var canvasLayoutTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("排版算法")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Picker("排版算法", selection: Binding(
+                        get: { store.mapLayoutMode },
+                        set: { store.setMapLayoutMode($0) }
+                    )) {
+                        ForEach(MapLayoutMode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 196)
+                }
+
+                Divider()
+
+                Toggle("紧凑导图布局", isOn: Binding(
+                    get: { store.mapCompact },
+                    set: { store.setMapCompact($0) }
+                ))
+                .font(.subheadline)
+
+                Toggle("统一同级主题长度", isOn: Binding(
+                    get: { store.mapUniformWidth },
+                    set: { store.setMapUniformWidth($0) }
+                ))
+                .font(.subheadline)
+
+                Toggle("展开显示节点备注正文", isOn: Binding(
+                    get: { store.mapShowNotes },
+                    set: { store.setMapShowNotes($0) }
+                ))
+                .font(.subheadline)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardBackground))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("快速展开层级")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ForEach(1...4, id: \.self) { level in
+                        Button("\(level)层") {
+                            store.expand(toLevel: level)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .buttonStyle(.plain)
+                    }
+                    Button("全部") {
+                        store.setAllCollapsed(false)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardBackground))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
+        }
+        .padding(.top, 2)
     }
 }
 

@@ -11,13 +11,36 @@ struct OutlinerView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if store.isLocked {
+                        HStack(spacing: 6) {
+                            Image(systemName: "lock.fill")
+                                .font(.caption.weight(.semibold))
+                            Text("当前文档已锁定为只读模式")
+                                .font(.caption.weight(.medium))
+                            Spacer()
+                            Button("解锁") {
+                                store.setLocked(false)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
+                        }
+                        .foregroundStyle(Color.orange)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.bottom, 10)
+                    }
                     header
                         .padding(.bottom, 10)
+                        .disabled(store.isLocked)
                     ForEach(store.visibleRows) { row in
                         OutlineRowView(store: store, row: row)
                             .id(row.id)
+                            .disabled(store.isLocked)
                     }
-                    addRowButton
+                    if !store.isLocked {
+                        addRowButton
+                    }
                 }
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, 18)

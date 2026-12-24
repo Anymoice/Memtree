@@ -624,6 +624,8 @@ struct MindMapBottomBar: View {
 
     @State private var showStylePopover = false
     @State private var showMarkerPopover = false
+    @State private var showLinkPopover = false
+    @State private var showTablePopover = false
 
     private var isDarkCanvas: Bool {
         store.mapTheme.palette.resolved(
@@ -825,6 +827,45 @@ struct MindMapBottomBar: View {
                     }
                 }
                 .help("文字颜色、背景高亮与节点宽度")
+
+                compactIconTool(
+                    symbol: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
+                    isActive: node?.isTodo == true,
+                    disabled: selected == nil,
+                    help: "将此节点设为待办事项（与首页待办清单双向同步）"
+                ) {
+                    if let selected { store.toggleNodeTodo(selected) }
+                }
+
+                Button {
+                    showLinkPopover.toggle()
+                } label: {
+                    let hasLink = (node?.linkURL?.isEmpty == false)
+                    iconCircle(symbol: "link", isActive: hasLink, disabled: selected == nil)
+                }
+                .buttonStyle(.plain)
+                .disabled(selected == nil)
+                .popover(isPresented: $showLinkPopover) {
+                    if let selected {
+                        NodeLinkEditorPopover(store: store, nodeID: selected)
+                    }
+                }
+                .help("为节点添加网页或文档链接")
+
+                Button {
+                    showTablePopover.toggle()
+                } label: {
+                    let hasTable = (node?.nodeTable != nil)
+                    iconCircle(symbol: "tablecells", isActive: hasTable, disabled: selected == nil)
+                }
+                .buttonStyle(.plain)
+                .disabled(selected == nil)
+                .popover(isPresented: $showTablePopover) {
+                    if let selected {
+                        NodeTableEditorPopover(store: store, nodeID: selected)
+                    }
+                }
+                .help("在节点内插入或编辑表格")
 
                 compactIconTool(
                     symbol: "photo",
@@ -1039,3 +1080,227 @@ struct MindMapBottomBar: View {
             .contentShape(Rectangle())
     }
 }
+
+// MARK: - Node Link Editor Popover
+
+struct NodeLinkEditorPopover: View {
+    let store: DocumentStore
+    let nodeID: RowID
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var urlText = ""
+    @State private var titleText = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("添加链接", systemImage: "link")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if let existing = store.tree[nodeID]?.linkURL,
+                   let url = resolvedURL(from: existing) {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Label("打开", systemImage: "arrow.up.right.square")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("链接地址")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("https://example.com", text: $urlText)
+                    .textFieldStyle(.roundedBorder)
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("显示名称（可选）")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("例如：参考资料", text: $titleText)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            HStack {
+                if store.tree[nodeID]?.linkURL != nil {
+                    Button("移除链接", role: .destructive) {
+                        store.setNodeLink(nodeID, url: nil, title: nil)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                }
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("保存") {
+                    let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
+                        store.setNodeLink(nodeID, url: nil, title: nil)
+                        dismiss()
+                        return
+                    }
+                    let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+                    store.setNodeLink(nodeID, url: normalized, title: titleText)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+        .onAppear {
+            urlText = store.tree[nodeID]?.linkURL ?? ""
+            titleText = store.tree[nodeID]?.linkTitle ?? ""
+        }
+    }
+
+    private func resolvedURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return URL(string: trimmed.contains("://") ? trimmed : "https://\(trimmed)")
+    }
+}
+
+// MARK: - Node Inline Table Editor Popover
+
+struct NodeTableEditorPopover: View {
+    let store: DocumentStore
+    let nodeID: RowID
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [[String]] = [
+        ["列 1", "列 2"],
+        ["", ""]
+    ]
+
+    private var colCount: Int {
+        max(1, rows.map(\.count).max() ?? 2)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("节点表格", systemImage: "tablecells")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(rows.count) 行 × \(colCount) 列")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                Button("+ 行") {
+                    guard rows.count < 8 else { return }
+                    rows.append(Array(repeating: "", count: colCount))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button("- 行") {
+                    guard rows.count > 1 else { return }
+                    rows.removeLast()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(rows.count <= 1)
+
+                Button("+ 列") {
+                    guard colCount < 6 else { return }
+                    for i in rows.indices {
+                        rows[i].append(i == 0 ? "列 \(colCount + 1)" : "")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button("- 列") {
+                    guard colCount > 1 else { return }
+                    for i in rows.indices where rows[i].count > 1 {
+                        rows[i].removeLast()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(colCount <= 1)
+            }
+
+            ScrollView([.horizontal, .vertical]) {
+                VStack(spacing: 4) {
+                    ForEach(rows.indices, id: \.self) { r in
+                        HStack(spacing: 4) {
+                            ForEach(0..<colCount, id: \.self) { c in
+                                TextField(r == 0 ? "表头" : "内容", text: cellBinding(row: r, col: c))
+                                    .font(r == 0 ? .caption.weight(.semibold) : .caption)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 82)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 200)
+
+            HStack {
+                if store.tree[nodeID]?.nodeTable != nil {
+                    Button("移除表格", role: .destructive) {
+                        store.setNodeTable(nodeID, table: nil)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                }
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("保存") {
+                    let normalized = rows.map { row -> [String] in
+                        var padded = row
+                        while padded.count < colCount { padded.append("") }
+                        return padded
+                    }
+                    store.setNodeTable(nodeID, table: MindMapNodeTable(rows: normalized))
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .onAppear {
+            if let existing = store.tree[nodeID]?.nodeTable, !existing.isEmpty {
+                rows = existing.rows
+            }
+        }
+    }
+
+    private func cellBinding(row: Int, col: Int) -> Binding<String> {
+        Binding(
+            get: {
+                guard rows.indices.contains(row), rows[row].indices.contains(col) else { return "" }
+                return rows[row][col]
+            },
+            set: { newValue in
+                guard rows.indices.contains(row) else { return }
+                while rows[row].count <= col { rows[row].append("") }
+                rows[row][col] = newValue
+            }
+        )
+    }
+}
+

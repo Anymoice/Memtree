@@ -1376,6 +1376,9 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
     public var createdAt: Date
     public var ekReminderID: String?
     public var updatedAt: TimeInterval
+    /// Optional back-reference to a Mind Map node when this todo was created from a mind map node.
+    public var linkedDocumentID: RowID?
+    public var linkedNodeID: RowID?
 
     public init(
         id: UUID = UUID(),
@@ -1383,7 +1386,9 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
         isCompleted: Bool = false,
         createdAt: Date = .now,
         ekReminderID: String? = nil,
-        updatedAt: TimeInterval? = nil
+        updatedAt: TimeInterval? = nil,
+        linkedDocumentID: RowID? = nil,
+        linkedNodeID: RowID? = nil
     ) {
         self.id = id
         self.title = title
@@ -1391,10 +1396,12 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
         self.createdAt = createdAt
         self.ekReminderID = ekReminderID
         self.updatedAt = updatedAt ?? createdAt.timeIntervalSince1970
+        self.linkedDocumentID = linkedDocumentID
+        self.linkedNodeID = linkedNodeID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, isCompleted, createdAt, ekReminderID, updatedAt
+        case id, title, isCompleted, createdAt, ekReminderID, updatedAt, linkedDocumentID, linkedNodeID
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1405,6 +1412,58 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         ekReminderID = try c.decodeIfPresent(String.self, forKey: .ekReminderID)
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? createdAt.timeIntervalSince1970
+        linkedDocumentID = try c.decodeIfPresent(RowID.self, forKey: .linkedDocumentID)
+        linkedNodeID = try c.decodeIfPresent(RowID.self, forKey: .linkedNodeID)
+    }
+}
+
+/// Lightweight inline grid table attached to a mind map / outline node (`outline_nodes.table_json`).
+public struct MindMapNodeTable: Codable, Sendable, Hashable {
+    public var rows: [[String]]
+
+    public init(rows: [[String]] = [["项目", "说明"], ["", ""]]) {
+        self.rows = rows
+    }
+
+    public var rowCount: Int { rows.count }
+    public var columnCount: Int { rows.map(\.count).max() ?? 0 }
+    public var isEmpty: Bool { rows.isEmpty || columnCount == 0 }
+
+    public mutating func addRow() {
+        let cols = max(columnCount, 2)
+        rows.append(Array(repeating: "", count: cols))
+    }
+
+    public mutating func removeLastRow() {
+        guard rows.count > 1 else { return }
+        rows.removeLast()
+    }
+
+    public mutating func addColumn() {
+        if rows.isEmpty {
+            rows = [["列 1", "列 2"]]
+            return
+        }
+        for i in rows.indices {
+            rows[i].append(i == 0 ? "列 \(rows[i].count + 1)" : "")
+        }
+    }
+
+    public mutating func removeLastColumn() {
+        guard columnCount > 1 else { return }
+        for i in rows.indices where rows[i].count > 1 {
+            rows[i].removeLast()
+        }
+    }
+
+    public func encodedJSON() -> String? {
+        guard !isEmpty, let data = try? JSONEncoder().encode(self) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    public static func decode(_ json: String?) -> MindMapNodeTable? {
+        guard let json, !json.isEmpty, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(MindMapNodeTable.self, from: data)
     }
 }
 

@@ -96,10 +96,10 @@ private struct UserProfileAndCheckInSection: View {
                         } label: {
                             Text("Lv.\(level.level) \(level.title)")
                                 .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(Theme.monoOnInk(colorScheme))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2.5)
-                                .background(Theme.monoInk(colorScheme), in: Capsule())
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 8.5)
+                                .padding(.vertical, 3)
+                                .background(Color(hex: level.hexColor), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -131,7 +131,7 @@ private struct UserProfileAndCheckInSection: View {
                     Divider().frame(height: 28)
                     metricCell(value: "\(total)", unit: "天", label: "累计签到")
                     Divider().frame(height: 28)
-                    metricCell(value: "Lv.\(level.level)", unit: "/12", label: level.title)
+                    metricCell(value: "Lv.\(level.level)", unit: "/12", label: level.title, tint: Color(hex: level.hexColor))
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -141,9 +141,9 @@ private struct UserProfileAndCheckInSection: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("已达成最高等级 Lv.12 参天（满级 356 天）")
+                            Text("已达成最高等级 Lv.12 \(level.title)（满级 356 天）")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color(hex: level.hexColor))
                         }
                         Spacer()
                         Text("\(min(total, CheckInLevel.maxLevelDays))/\(CheckInLevel.maxLevelDays)天")
@@ -153,7 +153,7 @@ private struct UserProfileAndCheckInSection: View {
 
                     ProgressView(value: checkIn.progressToNextLevel)
                         .progressViewStyle(.linear)
-                        .tint(Theme.monoInk(colorScheme))
+                        .tint(Color(hex: level.hexColor))
                 }
 
                 // Today's Check-In Rule & Action Button
@@ -182,13 +182,13 @@ private struct UserProfileAndCheckInSection: View {
                         } label: {
                             Text(canCheckIn ? "立即签到" : "未达标")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(canCheckIn ? Theme.monoOnInk(colorScheme) : .secondary)
+                                .foregroundStyle(canCheckIn ? Color.white : .secondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(
                                     Capsule().fill(
                                         canCheckIn
-                                            ? Theme.monoInk(colorScheme)
+                                            ? Color(hex: level.hexColor)
                                             : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)
                                     )
                                 )
@@ -210,18 +210,19 @@ private struct UserProfileAndCheckInSection: View {
         }
     }
 
-    private func metricCell(value: String, unit: String, label: String) -> some View {
+    private func metricCell(value: String, unit: String, label: String, tint: Color? = nil) -> some View {
         VStack(spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(value)
                     .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(tint ?? Color.primary)
                 Text(unit)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
             }
             Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(tint == nil ? .regular : .semibold))
+                .foregroundStyle(tint ?? Color.secondary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -312,24 +313,37 @@ private struct CheckInLevelLadderSheet: View {
                 Section {
                     ForEach(CheckInLevel.ladder) { item in
                         let reached = totalDays >= item.requiredDays
-                        HStack {
+                        let badgeColor = Color(hex: item.hexColor)
+                        HStack(spacing: 10) {
                             Text("Lv.\(item.level)")
-                                .font(.subheadline.weight(.bold).monospacedDigit())
-                                .frame(width: 44, alignment: .leading)
-                            Text(item.title)
-                                .font(.subheadline.weight(item.level == currentLevel.level ? .bold : .regular))
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .frame(width: 42, height: 22)
+                                .background(badgeColor, in: Capsule())
+
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(badgeColor)
+                                    .frame(width: 8, height: 8)
+                                Text(item.title)
+                                    .font(.subheadline.weight(item.level == currentLevel.level ? .bold : .medium))
+                                    .foregroundStyle(item.level == currentLevel.level ? badgeColor : .primary)
+                            }
+
                             Spacer()
+
                             Text(item.requiredDays == 0 ? "初始等级" : "累计 \(item.requiredDays) 天")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                             Image(systemName: reached ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(reached ? Color.green : Color.secondary.opacity(0.35))
+                                .foregroundStyle(reached ? badgeColor : Color.secondary.opacity(0.35))
                         }
                     }
                 } header: {
-                    Text("12 级成长体系（满级 356 天）")
+                    Text("12 级名校色系成长体系（满级 356 天）")
                 } footer: {
-                    Text("每日复习满 5 张卡片或使用软件满 10 分钟即可达成当日签到，签到记录自动随坚果云多端同步。")
+                    Text("每日复习满 5 张卡片或使用软件满 10 分钟即可达成当日签到，签到记录与等级自动随坚果云多端同步。")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .navigationTitle("签到等级说明")
@@ -343,7 +357,7 @@ private struct CheckInLevelLadderSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 480)
+        .frame(minWidth: 460, minHeight: 540)
         #endif
     }
 }

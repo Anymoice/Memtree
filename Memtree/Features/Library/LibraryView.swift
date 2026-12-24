@@ -184,11 +184,24 @@ struct FolderContextMenuItems: View {
 
 struct DocumentContextMenuItems: View {
     @Environment(AppModel.self) private var app
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     let doc: Document
     @Binding var prompt: NamePrompt?
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
+        #if os(macOS)
+        if !doc.isCardDeck, let did = doc.id {
+            Button {
+                openWindow(id: "document-window", value: did)
+            } label: {
+                Label("在新窗口中打开", systemImage: "macwindow.badge.plus")
+            }
+            Divider()
+        }
+        #endif
         Button {
             app.startReview(.daily(documentID: doc.id))
         } label: {
@@ -805,22 +818,38 @@ struct TodayTodoDashboardCard: View {
                             }
                             .buttonStyle(.plain)
 
-                            Text(item.title)
-                                .font(.subheadline)
-                                .strikethrough(item.isCompleted, color: .secondary)
-                                .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if isTodoInputFocused {
-                                        isTodoInputFocused = false
-                                    } else {
-                                        withAnimation(.snappy(duration: 0.2)) {
-                                            app.toggleHomeTodo(item.id)
-                                        }
+                            HStack(spacing: 6) {
+                                Text(item.title)
+                                    .font(.subheadline)
+                                    .strikethrough(item.isCompleted, color: .secondary)
+                                    .foregroundStyle(item.isCompleted ? Color.secondary : Color.primary)
+                                    .lineLimit(2)
+                                if item.linkedDocumentID != nil && item.linkedNodeID != nil {
+                                    HStack(spacing: 2) {
+                                        Image(systemName: "arrow.up.right.square")
+                                            .font(.caption2)
+                                        Text("导图")
+                                            .font(.caption2.weight(.medium))
+                                    }
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if isTodoInputFocused {
+                                    isTodoInputFocused = false
+                                } else if let docID = item.linkedDocumentID, let nodeID = item.linkedNodeID {
+                                    app.open(docID, revealing: nodeID)
+                                } else {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        app.toggleHomeTodo(item.id)
                                     }
                                 }
+                            }
 
                             Button {
                                 isTodoInputFocused = false

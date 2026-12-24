@@ -1435,4 +1435,51 @@ public struct OutlineRepository: Sendable {
             return out.joined(separator: "\n")
         }
     }
+
+    // MARK: - Read-Only Lock, Node Todo, Link & Inline Table (Schema v12)
+
+    public func setDocumentLocked(_ documentID: RowID, locked: Bool, now: Date = .now) throws {
+        try writer.write { db in
+            try db.execute(
+                sql: "UPDATE documents SET is_locked = ?, updated_at = ? WHERE id = ?",
+                arguments: [locked, now.timeIntervalSince1970, documentID]
+            )
+        }
+    }
+
+    public func setNodeTodo(_ id: RowID, isTodo: Bool, isDone: Bool? = nil, now: Date = .now) throws {
+        try writer.write { db in
+            var node = try Self.require(db, id)
+            node.isTodo = isTodo
+            if let isDone {
+                node.isDone = isDone
+            } else if !isTodo {
+                node.isDone = false
+            }
+            node.updatedAt = now
+            try node.update(db)
+        }
+    }
+
+    public func setNodeLink(_ id: RowID, url: String?, title: String?, now: Date = .now) throws {
+        try writer.write { db in
+            var node = try Self.require(db, id)
+            let cleanedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+            node.linkURL = (cleanedURL?.isEmpty == false) ? cleanedURL : nil
+            let cleanedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            node.linkTitle = (cleanedTitle?.isEmpty == false) ? cleanedTitle : nil
+            node.updatedAt = now
+            try node.update(db)
+        }
+    }
+
+    public func setNodeTable(_ id: RowID, table: MindMapNodeTable?, now: Date = .now) throws {
+        try writer.write { db in
+            var node = try Self.require(db, id)
+            node.nodeTable = table
+            node.updatedAt = now
+            try node.update(db)
+        }
+    }
 }
+

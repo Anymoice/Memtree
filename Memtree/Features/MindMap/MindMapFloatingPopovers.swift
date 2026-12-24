@@ -801,7 +801,11 @@ struct MindMapConnectionFloatingToolbar: View {
                         Button {
                             onChangeColor(c)
                         } label: {
-                            Label(relation.color == c ? "✓ \(c.title)" : c.title, systemImage: "circle.fill")
+                            Label {
+                                Text(relation.color == c ? "✓ \(c.title)" : c.title)
+                            } icon: {
+                                c.swatchImage
+                            }
                         }
                     }
                 } label: {
@@ -987,4 +991,65 @@ struct MindMapTextFormatFloatingBar: View {
             .frame(width: 0.8, height: 14)
     }
 }
+
+// MARK: - 5. Floating Note Preview Popover (Triggered by tapping Note Badge when inline notes are hidden)
+
+struct MindMapNotePreviewPopover: View {
+    let noteText: String
+    let isLocked: Bool
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    let safeBottom: CGFloat
+    let isDarkCanvas: Bool
+    let onEdit: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        MindMapAnchoredFloatingCallout(
+            triggerScreenRect: triggerScreenRect,
+            viewportSize: viewportSize,
+            safeBottom: safeBottom,
+            preferredPlacement: .top,
+            isDarkCanvas: isDarkCanvas,
+            cornerRadius: 12
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "note.text")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x7C8CFF))
+                    Text("节点备注")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                    Spacer(minLength: 8)
+                    if !isLocked {
+                        Button(action: onEdit) {
+                            Text("编辑")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(hex: 0x38BDF8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ScrollView {
+                    Text(noteText)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.95))
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160)
+            }
+            .frame(width: 248, alignment: .leading)
+        }
+    }
+}
+
 

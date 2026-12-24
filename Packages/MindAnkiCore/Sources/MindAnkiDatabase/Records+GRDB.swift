@@ -88,7 +88,11 @@ extension OutlineNode: MindAnkiRecord {
             richFrontHTML: row.hasColumn("rich_front_html") ? (row["rich_front_html"] as String?) : nil,
             richBackHTML: row.hasColumn("rich_back_html") ? (row["rich_back_html"] as String?) : nil,
             richCSS: row.hasColumn("rich_css") ? (row["rich_css"] as String?) : nil,
-            cardTemplateJson: row.hasColumn("card_template_json") ? (row["card_template_json"] as String?) : nil
+            cardTemplateJson: row.hasColumn("card_template_json") ? (row["card_template_json"] as String?) : nil,
+            isTodo: row.hasColumn("is_todo") ? ((row["is_todo"] as Bool?) ?? false) : false,
+            linkURL: row.hasColumn("link_url") ? (row["link_url"] as String?) : nil,
+            linkTitle: row.hasColumn("link_title") ? (row["link_title"] as String?) : nil,
+            tableJson: row.hasColumn("table_json") ? (row["table_json"] as String?) : nil
         )
     }
 
@@ -117,6 +121,10 @@ extension OutlineNode: MindAnkiRecord {
         container["rich_back_html"] = richBackHTML
         container["rich_css"] = richCSS
         container["card_template_json"] = cardTemplateJson
+        container["is_todo"] = isTodo
+        container["link_url"] = linkURL
+        container["link_title"] = linkTitle
+        container["table_json"] = tableJson
     }
 }
 

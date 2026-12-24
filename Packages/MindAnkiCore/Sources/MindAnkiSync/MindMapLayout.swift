@@ -55,8 +55,8 @@ public enum MindMapLayout {
             summaryAnchoredNodeIDs: Set<RowID> = [],
             summaryExtraClearance: CGFloat = 84,
             boundaryAnchoredNodeIDs: Set<RowID> = [],
-            boundaryTopClearance: CGFloat = 34,
-            boundaryBottomClearance: CGFloat = 14
+            boundaryTopClearance: CGFloat = 44,
+            boundaryBottomClearance: CGFloat = 18
         ) {
             self.horizontalGap = compact ? min(horizontalGap, 34) : horizontalGap
             self.verticalGap = compact ? min(verticalGap, 6) : verticalGap

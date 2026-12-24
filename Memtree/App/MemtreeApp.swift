@@ -27,6 +27,21 @@ struct MemtreeApp: App {
         .commands { MemtreeCommands(model: model) }
 
         #if os(macOS)
+        WindowGroup("思维导图", id: "document-window", for: RowID.self) { $documentID in
+            Group {
+                if let documentID {
+                    DocumentView(store: model.store(for: documentID))
+                } else {
+                    ContentUnavailableView("请选择一个思维导图", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+            }
+            .environment(model)
+            .preferredColorScheme(model.preferences.appearance.colorScheme)
+            .task { model.bootstrap() }
+        }
+        .defaultSize(width: 1120, height: 760)
+        .windowToolbarStyle(.unified)
+
         Window("新建卡片", id: "new-standalone-card") {
             StandaloneCardCreatorSheet(
                 initialDeckID: model.newStandaloneCardDeckID,

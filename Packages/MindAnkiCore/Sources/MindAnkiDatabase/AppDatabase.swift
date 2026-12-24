@@ -96,6 +96,10 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v11_trash_and_occlusion") { db in
             try db.execute(sql: try SchemaResource.sql(named: "SchemaV11"))
         }
+        // Read-only document lock & node todo/link/table attachments.
+        migrator.registerMigration("v12_lock_todo_table_link") { db in
+            try db.execute(sql: try SchemaResource.sql(named: "SchemaV12"))
+        }
         return migrator
     }
 }

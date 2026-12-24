@@ -511,9 +511,9 @@ struct GestureFrameSnapshot: Equatable, Sendable {
 final class PinchPanCamera {
     nonisolated static let minScale: CGFloat = 0.05
     nonisolated static let maxScale: CGFloat = 3.0
-    nonisolated static let overscanRatio: CGFloat = 0.30
-    nonisolated static let minReuseScaleRatio: CGFloat = 0.55
-    nonisolated static let maxReuseScaleRatio: CGFloat = 1.68
+    nonisolated static let overscanRatio: CGFloat = 0.45
+    nonisolated static let minReuseScaleRatio: CGFloat = 0.42
+    nonisolated static let maxReuseScaleRatio: CGFloat = 2.15
     nonisolated static let popoverJitterSampleSkip: Int = 6
     nonisolated static let popoverJitterDistanceThreshold: CGFloat = 9.0
 

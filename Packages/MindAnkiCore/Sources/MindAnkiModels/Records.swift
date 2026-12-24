@@ -75,6 +75,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
     public var mapLineFinish: MapLineFinishStyle
     /// Soft-delete timestamp for 30-day Trash (schema v11; `nil` = active).
     public var deletedAt: Date?
+    /// `true` when document is locked in read-only mode (schema v12).
+    public var isLocked: Bool
 
     public init(
         id: RowID? = nil,
@@ -99,7 +101,8 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         mapBranchColorMode: MapBranchColorMode = .tinted,
         mapLayoutMode: MapLayoutMode = .tidy,
         mapLineFinish: MapLineFinishStyle = .none,
-        deletedAt: Date? = nil
+        deletedAt: Date? = nil,
+        isLocked: Bool = false
     ) {
         self.id = id
         self.folderID = folderID
@@ -124,6 +127,7 @@ public struct Document: Codable, Sendable, Hashable, Identifiable {
         self.mapLayoutMode = mapLayoutMode
         self.mapLineFinish = mapLineFinish
         self.deletedAt = deletedAt
+        self.isLocked = isLocked
     }
 
     public var mapRelations: [MindMapRelation] {
@@ -203,6 +207,11 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
     public var richCSS: String?
     // Standalone preset card payload JSON (schema v9, used in `isCardDeck` standalone decks)
     public var cardTemplateJson: String?
+    // Schema v12: node todo checkbox, hyperlink, and inline table grid
+    public var isTodo: Bool
+    public var linkURL: String?
+    public var linkTitle: String?
+    public var tableJson: String?
 
     public init(
         id: RowID? = nil,
@@ -226,7 +235,11 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         richFrontHTML: String? = nil,
         richBackHTML: String? = nil,
         richCSS: String? = nil,
-        cardTemplateJson: String? = nil
+        cardTemplateJson: String? = nil,
+        isTodo: Bool = false,
+        linkURL: String? = nil,
+        linkTitle: String? = nil,
+        tableJson: String? = nil
     ) {
         self.id = id
         self.documentID = documentID
@@ -250,11 +263,20 @@ public struct OutlineNode: Codable, Sendable, Hashable, Identifiable {
         self.richBackHTML = richBackHTML
         self.richCSS = richCSS
         self.cardTemplateJson = cardTemplateJson
+        self.isTodo = isTodo
+        self.linkURL = linkURL
+        self.linkTitle = linkTitle
+        self.tableJson = tableJson
     }
 
     public var standaloneCardPayload: StandaloneCardPayload? {
         get { StandaloneCardPayload.decode(cardTemplateJson) }
         set { cardTemplateJson = newValue?.encodedJSON() }
+    }
+
+    public var nodeTable: MindMapNodeTable? {
+        get { MindMapNodeTable.decode(tableJson) }
+        set { tableJson = newValue?.encodedJSON() }
     }
 
     /// Clamped heading level (`0...4`, where `0` = body `T` and `1...4` = `H1`…`H4`).

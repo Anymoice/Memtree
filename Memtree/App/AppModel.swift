@@ -52,6 +52,8 @@ final class AppModel {
     var banner: Banner?
     /// Node to reveal after navigation (search hits, card browser, review "edit").
     var pendingReveal: (documentID: RowID, nodeID: RowID)?
+    /// Currently open mind map document tabs for fast multi-open switching.
+    var openDocumentTabIDs: [RowID] = []
 
     private(set) var scheduler = FSRSScheduler()
     private var observationTask: Task<Void, Never>?
@@ -408,17 +410,68 @@ final class AppModel {
         let item = next[idx]
         homeTodos = next
         systemReminders.updateSystemReminder(ekReminderID: item.ekReminderID, isCompleted: item.isCompleted)
-        perform { try settings.setHomeTodos(next) }
+        perform {
+            try settings.setHomeTodos(next)
+            if let nodeID = item.linkedNodeID {
+                try outline.setNodeTodo(nodeID, isTodo: true, isDone: item.isCompleted)
+            }
+        }
         webdav.notifyLocalChange()
     }
 
     func deleteHomeTodo(_ id: UUID) {
         guard database != nil else { return }
-        if let existing = homeTodos.first(where: { $0.id == id }) {
+        let removed = homeTodos.first(where: { $0.id == id })
+        if let existing = removed {
             systemReminders.deleteSystemReminder(ekReminderID: existing.ekReminderID)
         }
         var next = homeTodos
         next.removeAll { $0.id == id }
+        homeTodos = next
+        perform {
+            try settings.setHomeTodos(next)
+            if let nodeID = removed?.linkedNodeID {
+                try outline.setNodeTodo(nodeID, isTodo: false, isDone: false)
+            }
+        }
+        webdav.notifyLocalChange()
+    }
+
+    /// Synchronizes a mind map node's todo state (`isTodo` / `isDone` / `title`) bidirectionally
+    /// with the Home Todo list and Apple Reminders.
+    func syncMindMapTodoNode(documentID: RowID, nodeID: RowID, title: String, isTodo: Bool, isDone: Bool) {
+        guard database != nil else { return }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = cleanTitle.isEmpty ? "未命名待办" : cleanTitle
+        var next = homeTodos
+        let existingIdx = next.firstIndex {
+            $0.linkedDocumentID == documentID && $0.linkedNodeID == nodeID
+        }
+        if isTodo {
+            if let idx = existingIdx {
+                next[idx].title = displayTitle
+                next[idx].isCompleted = isDone
+                next[idx].updatedAt = Date.now.timeIntervalSince1970
+                systemReminders.updateSystemReminder(ekReminderID: next[idx].ekReminderID, isCompleted: isDone)
+            } else {
+                let ekID = systemReminders.createSystemReminder(title: displayTitle, completed: isDone)
+                next.insert(
+                    HomeTodoItem(
+                        title: displayTitle,
+                        isCompleted: isDone,
+                        ekReminderID: ekID,
+                        linkedDocumentID: documentID,
+                        linkedNodeID: nodeID
+                    ),
+                    at: 0
+                )
+            }
+        } else if let idx = existingIdx {
+            let removed = next.remove(at: idx)
+            systemReminders.deleteSystemReminder(ekReminderID: removed.ekReminderID)
+        } else {
+            return
+        }
         homeTodos = next
         perform { try settings.setHomeTodos(next) }
         webdav.notifyLocalChange()
@@ -747,8 +800,25 @@ final class AppModel {
         }
     }
 
+    func registerOpenDocumentTab(_ documentID: RowID) {
+        if !openDocumentTabIDs.contains(documentID) {
+            openDocumentTabIDs.append(documentID)
+            if openDocumentTabIDs.count > 12 {
+                openDocumentTabIDs.removeFirst(openDocumentTabIDs.count - 12)
+            }
+        }
+    }
+
+    func closeDocumentTab(_ documentID: RowID) {
+        openDocumentTabIDs.removeAll { $0 == documentID }
+        if selectedDocumentID == documentID {
+            selectedDocumentID = openDocumentTabIDs.last
+        }
+    }
+
     func open(_ documentID: RowID, revealing nodeID: RowID? = nil) {
         if let nodeID { pendingReveal = (documentID, nodeID) }
+        registerOpenDocumentTab(documentID)
         selectedDocumentID = documentID
         openDocumentToken = UUID()
         tab = .mindMap
