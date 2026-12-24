@@ -252,6 +252,7 @@ final class MindMapSceneGraph {
     private var lastLiveWidths: [RowID: CGFloat] = [:]
     private var lastNoteEditing: RowID?
     private var lastSummaryAnchors: Set<RowID> = []
+    private var lastBoundaryAnchors: Set<RowID> = []
     private var lastNodeTopologySignature: Int = 0
 
     func markNodeNeedsLayout(_ key: MindMapLayout.Key) {
@@ -284,9 +285,16 @@ final class MindMapSceneGraph {
         measureNode: (RowID, Int) -> CGSize
     ) -> MindMapLayout.Result {
         var summaryAnchors = Set<RowID>()
-        for g in groups where g.kind == .summary {
-            for nid in g.nodeIDs {
-                summaryAnchors.insert(nid)
+        var boundaryAnchors = Set<RowID>()
+        for g in groups {
+            if g.kind == .summary {
+                for nid in g.nodeIDs {
+                    summaryAnchors.insert(nid)
+                }
+            } else if g.kind == .boundary {
+                for nid in g.nodeIDs {
+                    boundaryAnchors.insert(nid)
+                }
             }
         }
 
@@ -311,6 +319,7 @@ final class MindMapSceneGraph {
            liveWidths == lastLiveWidths,
            noteEditing == lastNoteEditing,
            summaryAnchors == lastSummaryAnchors,
+           boundaryAnchors == lastBoundaryAnchors,
            !cascade.needsLayoutRebuild(comparedTo: prevCascade) {
             if cascade != prevCascade {
                 lastCascade = cascade
@@ -405,7 +414,8 @@ final class MindMapSceneGraph {
                 uniformSiblingWidth: cascade.uniformWidth,
                 compact: cascade.compact,
                 layoutMode: cascade.layoutMode,
-                summaryAnchoredNodeIDs: summaryAnchors
+                summaryAnchoredNodeIDs: summaryAnchors,
+                boundaryAnchoredNodeIDs: boundaryAnchors
             )
         ) { id in
             if let cached = nodesByKey[id]?.cachedSize, cached != .zero {
@@ -428,7 +438,7 @@ final class MindMapSceneGraph {
                     }
                 }
                 if let box = unionBox {
-                    let expanded = box.insetBy(dx: -116, dy: -28)
+                    let expanded = box.insetBy(dx: -180, dy: -46)
                     for nid in group.nodeIDs {
                         var cursor: MindMapLayout.Key? = .some(nid)
                         while case .some(let key) = cursor {
@@ -466,6 +476,7 @@ final class MindMapSceneGraph {
         lastLiveWidths = liveWidths
         lastNoteEditing = noteEditing
         lastSummaryAnchors = summaryAnchors
+        lastBoundaryAnchors = boundaryAnchors
         lastNodeTopologySignature = topologySig
         layoutResult = computed
         layoutGeneration &+= 1
@@ -1213,7 +1224,7 @@ final class MacDirectCanvasNSView: NSView {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
 
         if !mods.isEmpty {
-            if event.phase == .began {
+            if event.phase == .began || event.phase.isEmpty {
                 onGestureBegan?()
             }
             let rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 0.0055) : (event.scrollingDeltaY * 0.05)

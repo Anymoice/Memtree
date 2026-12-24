@@ -523,13 +523,14 @@ final class FolderSyncController {
 
     private(set) var folderDisplayName: String
     private(set) var status: SyncChannelState = .unconfigured
+    private(set) var hasBookmark: Bool = false
 
     var autoSyncEnabled: Bool {
         didSet { defaults.set(autoSyncEnabled, forKey: Self.autoSyncKey) }
     }
 
     var isConfigured: Bool {
-        defaults.data(forKey: Self.bookmarkKey) != nil
+        hasBookmark
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -540,7 +541,9 @@ final class FolderSyncController {
         } else {
             self.autoSyncEnabled = defaults.bool(forKey: Self.autoSyncKey)
         }
-        if defaults.data(forKey: Self.bookmarkKey) != nil {
+        let hasData = defaults.data(forKey: Self.bookmarkKey) != nil
+        self.hasBookmark = hasData
+        if hasData {
             let ts = defaults.double(forKey: Self.lastSyncKey)
             self.status = .idle(ts > 0 ? Date(timeIntervalSince1970: ts) : nil)
         } else {
@@ -564,9 +567,11 @@ final class FolderSyncController {
             #if os(macOS)
             let bookmark = try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
             #else
-            let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let bookmark = try (try? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil))
+                ?? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             #endif
             defaults.set(bookmark, forKey: Self.bookmarkKey)
+            hasBookmark = true
             let name = url.lastPathComponent.isEmpty ? "同步文件夹" : url.lastPathComponent
             folderDisplayName = name
             defaults.set(name, forKey: Self.folderDisplayKey)
@@ -581,6 +586,7 @@ final class FolderSyncController {
         defaults.removeObject(forKey: Self.bookmarkKey)
         defaults.removeObject(forKey: Self.folderDisplayKey)
         defaults.removeObject(forKey: Self.lastSyncKey)
+        hasBookmark = false
         folderDisplayName = ""
         status = .unconfigured
     }

@@ -312,6 +312,9 @@ struct MindMapTopicFloatingToolbar: View {
     let onDeleteSingle: (RowID) -> Void
     let onDeleteBranch: (RowID) -> Void
 
+    @State private var showFormatTools = false
+    @State private var showColorPopover = false
+
     private var node: OutlineNode? {
         nodeID.flatMap { store.tree[$0] }
     }
@@ -349,55 +352,149 @@ struct MindMapTopicFloatingToolbar: View {
                         onAddChild()
                     }
                 } else if let id = nodeID {
-                    if hasChildren {
-                        barButton(
-                            isCollapsed ? "展开" : "收起",
-                            icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle"
-                        ) {
-                            store.toggleCollapsed(id)
-                        }
-                        barDivider
-                    }
+                    if showFormatTools {
+                        let style = node?.textStyle ?? []
+                        let heading = node?.heading ?? 0
+                        let activeColor = node?.textColor
+                        let activeHighlight = node?.highlight
+                        let hasStyle = activeColor != nil || activeHighlight != nil || node?.customWidth != nil
 
-                    if store.hoisted == id {
-                        barButton("退出聚焦", icon: "arrow.uturn.backward") {
-                            store.hoist(store.tree.parent(of: id))
+                        Button {
+                            withAnimation(.snappy(duration: 0.16)) { showFormatTools = false }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help("返回节点操作")
+
+                        barDivider
+
+                        Menu {
+                            ForEach(Array(NodeHeading.range), id: \.self) { level in
+                                Button {
+                                    store.setHeading(level, ids: [id])
+                                } label: {
+                                    if heading == level {
+                                        Label(NodeHeading.title(level), systemImage: "checkmark")
+                                    } else {
+                                        Text(NodeHeading.title(level))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(heading > 0 ? "H\(heading)" : "T")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(heading > 0 ? Color(hex: 0x38BDF8) : Color.white)
+                                .frame(width: 26, height: 24)
+                        }
+                        .menuIndicator(.hidden)
+                        .buttonStyle(.plain)
+
+                        inlineFmtBtn("B", bold: true, active: style.contains(.bold)) { store.toggleStyle(.bold, ids: [id]) }
+                        inlineFmtBtn("I", italic: true, active: style.contains(.italic)) { store.toggleStyle(.italic, ids: [id]) }
+                        inlineFmtBtn("U", underline: true, active: style.contains(.underline)) { store.toggleStyle(.underline, ids: [id]) }
+                        inlineFmtBtn("S", strike: true, active: style.contains(.strikethrough)) { store.toggleStyle(.strikethrough, ids: [id]) }
+
+                        barDivider
+
+                        Button {
+                            showColorPopover.toggle()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Circle()
+                                    .fill(activeColor?.color ?? Color.white.opacity(0.85))
+                                    .frame(width: 11, height: 11)
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            activeHighlight?.color ?? Color.white.opacity(0.32),
+                                            lineWidth: activeHighlight == nil ? 0.8 : 2.0
+                                        )
+                                    )
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Color.white.opacity(0.75))
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill((showColorPopover || hasStyle) ? Color.white.opacity(0.16) : Color.clear)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showColorPopover, arrowEdge: .bottom) {
+                            InlineNodeStyleDrawer(
+                                store: store,
+                                nodeIDs: [id],
+                                isDarkCanvas: false
+                            )
+                            .padding(14)
+                            .frame(width: 344)
+                            .background(Theme.cardBackground)
+                            .presentationCompactAdaptation(.popover)
                         }
                     } else {
-                        barButton("进入主题", icon: "arrow.down.right.and.arrow.up.left") {
-                            store.hoist(id)
+                        barButton("编辑", icon: "character.cursor.ibeam") {
+                            onEditTitle()
                         }
-                    }
 
-                    barDivider
+                        barDivider
 
-                    barButton("编辑", icon: "character.cursor.ibeam") {
-                        onEditTitle()
-                    }
+                        barButton("样式", icon: "textformat") {
+                            withAnimation(.snappy(duration: 0.16)) { showFormatTools = true }
+                        }
 
-                    barDivider
+                        barDivider
 
-                    barButton("备注", icon: "note.text") {
-                        onEditNote(id)
-                    }
+                        barButton("备注", icon: "note.text") {
+                            onEditNote(id)
+                        }
 
-                    barDivider
+                        barDivider
 
-                    // Native `•••` menu exposing command-filtered node operations
-                    Menu {
-                        Section("结构插入") {
-                            Button {
-                                onAddChild()
-                            } label: {
-                                Label("添加子主题", systemImage: "arrow.turn.down.right")
+                        // Native `•••` menu exposing command-filtered node operations
+                        Menu {
+                            Section("视图聚焦") {
+                                if store.hoisted == id {
+                                    Button {
+                                        store.hoist(store.tree.parent(of: id))
+                                    } label: {
+                                        Label("退出主题聚焦", systemImage: "arrow.uturn.backward")
+                                    }
+                                } else {
+                                    Button {
+                                        store.hoist(id)
+                                    } label: {
+                                        Label("进入主题聚焦", systemImage: "arrow.down.right.and.arrow.up.left")
+                                    }
+                                }
+                                if hasChildren {
+                                    Button {
+                                        store.toggleCollapsed(id)
+                                    } label: {
+                                        Label(
+                                            isCollapsed ? "展开子节点" : "收起子节点",
+                                            systemImage: isCollapsed ? "chevron.down.circle" : "chevron.right.circle"
+                                        )
+                                    }
+                                }
                             }
-                            Button {
-                                onAddSiblingBefore(id)
-                            } label: {
-                                Label("在上方插入同级主题", systemImage: "arrow.up.to.line")
-                            }
-                            Button {
-                                onAddSiblingAfter(id)
+                            Section("结构插入") {
+                                Button {
+                                    onAddChild()
+                                } label: {
+                                    Label("添加子主题", systemImage: "arrow.turn.down.right")
+                                }
+                                Button {
+                                    onAddSiblingBefore(id)
+                                } label: {
+                                    Label("在上方插入同级主题", systemImage: "arrow.up.to.line")
+                                }
+                                Button {
+                                    onAddSiblingAfter(id)
                             } label: {
                                 Label("在下方插入同级主题", systemImage: "arrow.down.to.line")
                             }
@@ -476,9 +573,39 @@ struct MindMapTopicFloatingToolbar: View {
                     }
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
+                    }
                 }
             }
         }
+        .onChange(of: nodeID) { _, _ in
+            showFormatTools = false
+            showColorPopover = false
+        }
+    }
+
+    private func inlineFmtBtn(
+        _ label: String,
+        bold: Bool = false,
+        italic: Bool = false,
+        underline: Bool = false,
+        strike: Bool = false,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 12.5, weight: bold ? .heavy : .semibold, design: .serif))
+                .italic(italic)
+                .underline(underline)
+                .strikethrough(strike)
+                .foregroundStyle(active ? Color(hex: 0x38BDF8) : Color.white)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(active ? Color.white.opacity(0.16) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     private var barDivider: some View {
@@ -950,10 +1077,11 @@ struct MindMapTextFormatFloatingBar: View {
                     InlineNodeStyleDrawer(
                         store: store,
                         nodeIDs: nodeIDs,
-                        isDarkCanvas: isDarkCanvas
+                        isDarkCanvas: false
                     )
-                    .padding(12)
-                    .frame(width: 300)
+                    .padding(14)
+                    .frame(width: 344)
+                    .background(Theme.cardBackground)
                     .presentationCompactAdaptation(.popover)
                 }
             }

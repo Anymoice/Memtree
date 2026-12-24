@@ -431,6 +431,15 @@ struct ICloudSyncSubpage: View {
         .formStyle(.grouped)
         .tint(Theme.monoToggleTint(colorScheme))
         .navigationTitle("iCloud 同步")
+        #if os(iOS)
+        .sheet(isPresented: $isPickingFolder) {
+            IOSFolderDocumentPicker { url in
+                folderSync.bindFolder(url: url)
+                app.info("已绑定同步文件夹「\(url.lastPathComponent)」")
+            }
+            .ignoresSafeArea()
+        }
+        #else
         .fileImporter(
             isPresented: $isPickingFolder,
             allowedContentTypes: [.folder],
@@ -440,11 +449,13 @@ struct ICloudSyncSubpage: View {
             case .success(let urls):
                 if let first = urls.first {
                     folderSync.bindFolder(url: first)
+                    app.info("已绑定同步文件夹「\(first.lastPathComponent)」")
                 }
             case .failure(let error):
                 app.show(error)
             }
         }
+        #endif
         .confirmationDialog("解除同步文件夹绑定？", isPresented: $confirmUnbind, titleVisibility: .visible) {
             Button("解除绑定（保留本地与文件夹内数据）", role: .destructive) {
                 folderSync.unbindFolder()
@@ -452,6 +463,36 @@ struct ICloudSyncSubpage: View {
         }
     }
 }
+
+#if os(iOS)
+private struct IOSFolderDocumentPicker: UIViewControllerRepresentable {
+    let onPicked: (URL) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPicked: onPicked)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPicked: (URL) -> Void
+        init(onPicked: @escaping (URL) -> Void) { self.onPicked = onPicked }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let first = urls.first {
+                onPicked(first)
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - Media Storage & Orphan Cleanup Section
 

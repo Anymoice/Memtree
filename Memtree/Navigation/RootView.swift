@@ -271,42 +271,105 @@ struct MacSidebarShellView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(selection: $sidebarSelection) {
-                Section("导航") {
-                    ForEach(AppSection.allCases) { section in
-                        NavigationLink(value: MacSidebarItem.tab(section)) {
-                            Label(section.title, systemImage: section.systemImage)
-                                .badge(section == .cards ? app.totalDue : 0)
+            VStack(spacing: 0) {
+                // Clean flat search field (no glass bezel)
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("搜索文件节点或 #标签", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
 
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Section("搜索结果") {
-                        if hits.isEmpty {
-                            Text("没有匹配的节点").foregroundStyle(.secondary)
-                        }
-                        ForEach(hits) { hit in
+                List {
+                    Section("导航") {
+                        ForEach(AppSection.allCases) { section in
+                            let isSelected = (sidebarSelection == .tab(section))
                             Button {
-                                app.open(hit.documentID, revealing: hit.nodeID)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(ClozeRenderer.plainText(hit.content)).lineLimit(2)
-                                    Text(hit.documentTitle).font(.caption).foregroundStyle(.secondary)
+                                var tx = Transaction(animation: nil)
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    sidebarSelection = .tab(section)
+                                    if app.tab != section { app.tab = section }
                                 }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: section.systemImage)
+                                        .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                                        .frame(width: 18)
+                                    Text(section.title)
+                                        .font(.body.weight(isSelected ? .semibold : .regular))
+                                    Spacer()
+                                    if section == .cards && app.totalDue > 0 {
+                                        Text("\(app.totalDue)")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .foregroundStyle(Color.primary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
                             .buttonStyle(.plain)
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isSelected ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09) : Color.clear)
+                                    .padding(.horizontal, 4)
+                            )
                         }
                     }
-                } else {
-                    Section("文件夹与文档") {
-                        MacFolderTree(parentID: nil, prompt: $prompt, deleteTarget: $deleteTarget)
+
+                    if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Section("搜索结果") {
+                            if hits.isEmpty {
+                                Text("没有匹配的节点").foregroundStyle(.secondary)
+                            }
+                            ForEach(hits) { hit in
+                                Button {
+                                    app.open(hit.documentID, revealing: hit.nodeID)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(ClozeRenderer.plainText(hit.content)).lineLimit(2)
+                                        Text(hit.documentTitle).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else {
+                        Section("文件夹与文档") {
+                            MacFolderTree(
+                                parentID: nil,
+                                sidebarSelection: $sidebarSelection,
+                                prompt: $prompt,
+                                deleteTarget: $deleteTarget
+                            )
+                        }
                     }
                 }
+                .listStyle(.sidebar)
             }
-            .listStyle(.sidebar)
-            .tint(colorScheme == .dark ? Color(white: 0.28) : Color(white: 0.16))
-            .searchable(text: $query, placement: .sidebar, prompt: "搜索文件节点或 #标签")
             .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
             .navigationTitle("Memtree")
@@ -325,17 +388,6 @@ struct MacSidebarShellView: View {
         .nativeSelectionFeedback(trigger: sidebarSelection, enabled: app.preferences.enableHaptics)
         .onAppear {
             sidebarSelection = .tab(app.tab)
-        }
-        .onChange(of: sidebarSelection) { _, newValue in
-            switch newValue {
-            case .tab(let section):
-                if app.tab != section { app.tab = section }
-            case .document(let docID):
-                if app.tab != .mindMap { app.tab = .mindMap }
-                if app.selectedDocumentID != docID { app.selectedDocumentID = docID }
-            case nil:
-                break
-            }
         }
         .onChange(of: app.tab) { _, newTab in
             switch newTab {
@@ -402,30 +454,66 @@ struct MacSidebarShellView: View {
 
 private struct MacFolderTree: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     let parentID: RowID?
+    @Binding var sidebarSelection: MacSidebarItem?
     @Binding var prompt: NamePrompt?
     @Binding var deleteTarget: LibraryDeleteTarget?
 
     var body: some View {
         ForEach(app.folders(in: parentID)) { folder in
             if folder.id != nil {
-                MacFolderRow(folder: folder, prompt: $prompt, deleteTarget: $deleteTarget)
+                MacFolderRow(
+                    folder: folder,
+                    sidebarSelection: $sidebarSelection,
+                    prompt: $prompt,
+                    deleteTarget: $deleteTarget
+                )
             }
         }
         ForEach(app.documents(in: parentID)) { doc in
             if let docID = doc.id {
-                NavigationLink(value: MacSidebarItem.document(docID)) {
-                    Label {
-                        Text(doc.title)
-                    } icon: {
+                let isSelected = (sidebarSelection == .document(docID))
+                Button {
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        sidebarSelection = .document(docID)
+                        app.open(docID)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
                         if doc.isCardDeck {
                             Image(systemName: "rectangle.stack.fill")
+                                .font(.system(size: 13.5))
+                                .frame(width: 18)
                         } else {
                             Image.mindMapModeIcon
+                                .font(.system(size: 13.5))
+                                .frame(width: 18)
+                        }
+                        Text(doc.title)
+                            .font(.body.weight(isSelected ? .semibold : .regular))
+                            .lineLimit(1)
+                        Spacer()
+                        let due = app.library.counts[docID]?.dueTotal ?? 0
+                        if due > 0 {
+                            Text("\(due)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .badge(app.library.counts[docID]?.dueTotal ?? 0)
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
+                .buttonStyle(.plain)
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09) : Color.clear)
+                        .padding(.horizontal, 4)
+                )
                 .contextMenu {
                     DocumentContextMenuItems(doc: doc, prompt: $prompt, deleteTarget: $deleteTarget)
                 }
@@ -438,13 +526,19 @@ private struct MacFolderTree: View {
 private struct MacFolderRow: View {
     @Environment(AppModel.self) private var app
     let folder: Folder
+    @Binding var sidebarSelection: MacSidebarItem?
     @Binding var prompt: NamePrompt?
     @Binding var deleteTarget: LibraryDeleteTarget?
     @State private var isExpanded = true
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
-            MacFolderTree(parentID: folder.id, prompt: $prompt, deleteTarget: $deleteTarget)
+            MacFolderTree(
+                parentID: folder.id,
+                sidebarSelection: $sidebarSelection,
+                prompt: $prompt,
+                deleteTarget: $deleteTarget
+            )
         } label: {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) {

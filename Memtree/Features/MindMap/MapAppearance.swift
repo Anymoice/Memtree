@@ -1082,24 +1082,7 @@ struct MapAppearanceInspector: View {
     private enum StudioTab: String, CaseIterable, Identifiable {
         case structure = "结构"
         case color = "色彩"
-        case shapeAndLine = "线条与节点"
-        case canvas = "画布排版"
-        var id: String { rawValue }
-
-        var systemImage: String {
-            switch self {
-            case .structure: "point.3.connected.trianglepath.dotted"
-            case .color: "paintpalette"
-            case .shapeAndLine: "scribble.variable"
-            case .canvas: "rectangle.3.group"
-            }
-        }
-    }
-
-    private enum ColorFamilyTab: String, CaseIterable, Identifiable {
-        case colorful = "彩色"
-        case light = "浅色"
-        case dark = "深色"
+        case style = "排版与线条"
         var id: String { rawValue }
     }
 
@@ -1108,8 +1091,6 @@ struct MapAppearanceInspector: View {
     @Environment(\.colorScheme) private var colorScheme
     let store: DocumentStore
     @State private var activeTab: StudioTab = .structure
-    @State private var selectedCategory: MapStructureCategory = .mindMap
-    @State private var colorFamily: ColorFamilyTab = .colorful
 
     private let threeColumns = [
         GridItem(.flexible(), spacing: 10),
@@ -1162,9 +1143,15 @@ struct MapAppearanceInspector: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
 
-            studioTabRail
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
+            Picker("样式分区", selection: $activeTab) {
+                ForEach(StudioTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
 
             ScrollView {
                 Group {
@@ -1173,10 +1160,11 @@ struct MapAppearanceInspector: View {
                         structureTabContent
                     case .color:
                         colorTabContent
-                    case .shapeAndLine:
-                        shapeAndLineTabContent
-                    case .canvas:
-                        canvasLayoutTabContent
+                    case .style:
+                        VStack(alignment: .leading, spacing: 14) {
+                            shapeAndLineTabContent
+                            canvasLayoutTabContent
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -1184,15 +1172,6 @@ struct MapAppearanceInspector: View {
             }
         }
         .background(Theme.groupedBackground)
-        .onAppear {
-            if store.mapRainbowScheme != .none {
-                colorFamily = .colorful
-            } else if store.mapTheme.isDarkTheme {
-                colorFamily = .dark
-            } else {
-                colorFamily = .light
-            }
-        }
         .onDisappear {
             store.clearPreviewStyle()
         }
@@ -1295,72 +1274,30 @@ struct MapAppearanceInspector: View {
         )
     }
 
-    private var studioTabRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(StudioTab.allCases) { tab in
-                    let isSelected = activeTab == tab
-                    Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            activeTab = tab
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(tab.rawValue)
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.primary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.06))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    // MARK: - Tab 1: Structure (Category Chips + Preset Grid)
+    // MARK: - Tab 1: Structure (All Categories Flattened Directly)
 
     private var structureTabContent: some View {
         let current = store.currentStructurePreset
-        return VStack(alignment: .leading, spacing: 14) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(MapStructureCategory.allCases) { category in
-                        let isSelected = selectedCategory == category
-                        Button {
-                            selectedCategory = category
-                        } label: {
-                            Text(category.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    Capsule().fill(isSelected ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.05))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+        return VStack(alignment: .leading, spacing: 16) {
+            ForEach(MapStructureCategory.allCases) { category in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(category.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 2)
 
-            LazyVGrid(columns: threeColumns, spacing: 10) {
-                ForEach(MapStructurePreset.presets(in: selectedCategory)) { preset in
-                    StructurePresetCard(
-                        preset: preset,
-                        isSelected: preset == current
-                    ) {
-                        store.setMapStructurePreset(preset)
-                        app.preferences.defaultMapStructure = preset.structure
-                        app.preferences.defaultMapNodeShape = preset.nodeShape
-                        app.preferences.defaultMapEdge = preset.edgeStyle
+                    LazyVGrid(columns: threeColumns, spacing: 10) {
+                        ForEach(MapStructurePreset.presets(in: category)) { preset in
+                            StructurePresetCard(
+                                preset: preset,
+                                isSelected: preset == current
+                            ) {
+                                store.setMapStructurePreset(preset)
+                                app.preferences.defaultMapStructure = preset.structure
+                                app.preferences.defaultMapNodeShape = preset.nodeShape
+                                app.preferences.defaultMapEdge = preset.edgeStyle
+                            }
+                        }
                     }
                 }
             }
@@ -1368,67 +1305,11 @@ struct MapAppearanceInspector: View {
         .padding(.top, 2)
     }
 
-    // MARK: - Tab 2: Color (Colorful / Light / Dark + Canvas Background)
+    // MARK: - Tab 2: Color (All Palettes + Canvas Background Flattened Directly)
 
     private var colorTabContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Picker("配色类别", selection: $colorFamily) {
-                ForEach(ColorFamilyTab.allCases) { fam in
-                    Text(fam.rawValue).tag(fam)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            if colorFamily == .colorful {
-                if store.mapRainbowScheme != .none {
-                    HStack {
-                        Text("分支着色模式")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Picker("分支着色模式", selection: Binding(
-                            get: { store.mapBranchColorMode },
-                            set: { store.setMapBranchColorMode($0) }
-                        )) {
-                            ForEach(MapBranchColorMode.allCases, id: \.self) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 160)
-                    }
-                }
-
-                LazyVGrid(columns: twoColumns, spacing: 10) {
-                    ForEach(MapRainbowScheme.activePalettes) { scheme in
-                        RainbowSchemeSwatchCard(
-                            scheme: scheme,
-                            isSelected: store.mapRainbowScheme == scheme
-                        ) {
-                            store.setMapRainbowScheme(scheme)
-                            if store.mapTheme.isDarkTheme {
-                                store.setMapTheme(.inkDraft)
-                            }
-                        }
-                    }
-                }
-            } else {
-                let tier: MapTheme.Tier = (colorFamily == .dark) ? .dark : .light
-                LazyVGrid(columns: threeColumns, spacing: 10) {
-                    ForEach(MapTheme.themes(in: tier), id: \.self) { theme in
-                        ThemeSwatchCard(
-                            theme: theme,
-                            isSelected: store.mapRainbowScheme == .none && store.mapTheme == theme
-                        ) {
-                            store.setMapRainbowScheme(.none)
-                            store.setMapTheme(theme)
-                            app.preferences.defaultMapTheme = theme
-                        }
-                    }
-                }
-            }
-
-            // Canvas Background Swatch Card
+        VStack(alignment: .leading, spacing: 16) {
+            // Custom Canvas Background Swatch Card
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Text("自定义画布背景")
@@ -1481,6 +1362,66 @@ struct MapAppearanceInspector: View {
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardBackground))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8))
+
+            // Colorful 6 schemes
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Text("彩色")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 2)
+                    Spacer()
+                    if store.mapRainbowScheme != .none {
+                        Picker("分支着色模式", selection: Binding(
+                            get: { store.mapBranchColorMode },
+                            set: { store.setMapBranchColorMode($0) }
+                        )) {
+                            ForEach(MapBranchColorMode.allCases, id: \.self) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 156)
+                    }
+                }
+
+                LazyVGrid(columns: twoColumns, spacing: 10) {
+                    ForEach(MapRainbowScheme.activePalettes) { scheme in
+                        RainbowSchemeSwatchCard(
+                            scheme: scheme,
+                            isSelected: store.mapRainbowScheme == scheme
+                        ) {
+                            store.setMapRainbowScheme(scheme)
+                            if store.mapTheme.isDarkTheme {
+                                store.setMapTheme(.inkDraft)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Light (6) & Dark (6) themes flattened directly
+            ForEach([MapTheme.Tier.light, MapTheme.Tier.dark], id: \.self) { tier in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tier.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 2)
+
+                    LazyVGrid(columns: threeColumns, spacing: 10) {
+                        ForEach(MapTheme.themes(in: tier), id: \.self) { theme in
+                            ThemeSwatchCard(
+                                theme: theme,
+                                isSelected: store.mapRainbowScheme == .none && store.mapTheme == theme
+                            ) {
+                                store.setMapRainbowScheme(.none)
+                                store.setMapTheme(theme)
+                                app.preferences.defaultMapTheme = theme
+                            }
+                        }
+                    }
+                }
+            }
         }
         .padding(.top, 2)
     }

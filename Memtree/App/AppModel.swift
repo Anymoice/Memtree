@@ -419,18 +419,29 @@ final class AppModel {
         webdav.notifyLocalChange()
     }
 
+    /// Active (non-deleted) home todos shown in the UI.
+    var activeHomeTodos: [HomeTodoItem] {
+        homeTodos.filter { !$0.isDeleted }
+    }
+
+    private func pruneOldTodoTombstones(_ list: [HomeTodoItem]) -> [HomeTodoItem] {
+        let cutoff = Date.now.timeIntervalSince1970 - 30 * 86_400
+        return list.filter { !$0.isDeleted || $0.updatedAt >= cutoff }
+    }
+
     func deleteHomeTodo(_ id: UUID) {
         guard database != nil else { return }
-        let removed = homeTodos.first(where: { $0.id == id })
-        if let existing = removed {
-            systemReminders.deleteSystemReminder(ekReminderID: existing.ekReminderID)
-        }
         var next = homeTodos
-        next.removeAll { $0.id == id }
+        guard let idx = next.firstIndex(where: { $0.id == id }) else { return }
+        let removed = next[idx]
+        systemReminders.deleteSystemReminder(ekReminderID: removed.ekReminderID)
+        next[idx].isDeleted = true
+        next[idx].updatedAt = Date.now.timeIntervalSince1970
+        next = pruneOldTodoTombstones(next)
         homeTodos = next
         perform {
             try settings.setHomeTodos(next)
-            if let nodeID = removed?.linkedNodeID {
+            if let nodeID = removed.linkedNodeID {
                 try outline.setNodeTodo(nodeID, isTodo: false, isDone: false)
             }
         }
@@ -451,6 +462,7 @@ final class AppModel {
             if let idx = existingIdx {
                 next[idx].title = displayTitle
                 next[idx].isCompleted = isDone
+                next[idx].isDeleted = false
                 next[idx].updatedAt = Date.now.timeIntervalSince1970
                 systemReminders.updateSystemReminder(ekReminderID: next[idx].ekReminderID, isCompleted: isDone)
             } else {
@@ -467,11 +479,14 @@ final class AppModel {
                 )
             }
         } else if let idx = existingIdx {
-            let removed = next.remove(at: idx)
+            let removed = next[idx]
             systemReminders.deleteSystemReminder(ekReminderID: removed.ekReminderID)
+            next[idx].isDeleted = true
+            next[idx].updatedAt = Date.now.timeIntervalSince1970
         } else {
             return
         }
+        next = pruneOldTodoTombstones(next)
         homeTodos = next
         perform { try settings.setHomeTodos(next) }
         webdav.notifyLocalChange()
@@ -479,10 +494,14 @@ final class AppModel {
 
     func clearCompletedHomeTodos() {
         guard database != nil else { return }
-        for item in homeTodos where item.isCompleted {
-            systemReminders.deleteSystemReminder(ekReminderID: item.ekReminderID)
+        let nowTS = Date.now.timeIntervalSince1970
+        var next = homeTodos
+        for idx in next.indices where !next[idx].isDeleted && next[idx].isCompleted {
+            systemReminders.deleteSystemReminder(ekReminderID: next[idx].ekReminderID)
+            next[idx].isDeleted = true
+            next[idx].updatedAt = nowTS
         }
-        let next = homeTodos.filter { !$0.isCompleted }
+        next = pruneOldTodoTombstones(next)
         homeTodos = next
         perform { try settings.setHomeTodos(next) }
         webdav.notifyLocalChange()

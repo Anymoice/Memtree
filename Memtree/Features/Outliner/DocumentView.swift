@@ -239,7 +239,11 @@ struct DocumentView: View {
                         HStack(spacing: 5) {
                             Button {
                                 if !isCurrent {
-                                    app.open(docID)
+                                    var tx = Transaction(animation: nil)
+                                    tx.disablesAnimations = true
+                                    withTransaction(tx) {
+                                        app.open(docID)
+                                    }
                                 }
                             } label: {
                                 Text(doc.title.isEmpty ? "未命名导图" : doc.title)
@@ -250,7 +254,11 @@ struct DocumentView: View {
                             .buttonStyle(.plain)
 
                             Button {
-                                app.closeDocumentTab(docID)
+                                var tx = Transaction(animation: nil)
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    app.closeDocumentTab(docID)
+                                }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .bold))
@@ -268,9 +276,10 @@ struct DocumentView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: store.hasDarkCanvas)
         }
-        .frame(maxWidth: 480)
+        .clipShape(Capsule())
+        .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: store.hasDarkCanvas)
+        .frame(maxWidth: 520)
     }
 
     // MARK: - Main Workspace Content (Zero-Rebuild Instant Mode Switching)

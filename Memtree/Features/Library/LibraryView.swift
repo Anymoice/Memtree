@@ -705,64 +705,78 @@ struct TodayTodoDashboardCard: View {
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日 EEEE"
+        f.dateFormat = "M月d日 EEE"
         return f
     }()
 
+    private var visibleTodos: [HomeTodoItem] {
+        app.activeHomeTodos
+    }
+
     private var completedCount: Int {
-        app.homeTodos.filter(\.isCompleted).count
+        visibleTodos.filter(\.isCompleted).count
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compactSidebar ? 10 : 12) {
-            // Header: Today's Date + Custom Countdown Badge
-            HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: "calendar")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Text(Self.dateFormatter.string(from: now))
-                        .font(compactSidebar ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                        .foregroundStyle(Color.primary)
-                }
-
-                if !app.homeTodos.isEmpty && !compactSidebar {
-                    Text("\(completedCount)/\(app.homeTodos.count)")
-                        .font(.caption2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    isTodoInputFocused = false
-                    Task {
-                        await app.syncSystemReminders(requestPermission: true)
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: app.systemReminders.authState == .authorized ? "checkmark.circle.fill" : "checklist")
-                            .font(.caption2.weight(.semibold))
-                        Text(app.systemReminders.authState == .authorized ? "系统待办" : "联动系统待办")
-                            .font(.caption2.weight(.medium))
+            // Header: Clean 2-row layout so date & countdown never crowd or truncate
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(Self.dateFormatter.string(from: now))
+                            .font(compactSidebar ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .foregroundStyle(app.systemReminders.authState == .authorized ? Color.green : Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        (app.systemReminders.authState == .authorized ? Color.green.opacity(0.12) : Color.primary.opacity(0.06)),
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("与系统「提醒事项」双向同步")
 
-                countdownButton
+                    if !visibleTodos.isEmpty && !compactSidebar {
+                        Text("\(completedCount)/\(visibleTodos.count)")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .fixedSize()
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        isTodoInputFocused = false
+                        Task {
+                            await app.syncSystemReminders(requestPermission: true)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: app.systemReminders.authState == .authorized ? "checkmark.circle.fill" : "checklist")
+                                .font(.caption2.weight(.semibold))
+                            Text(app.systemReminders.authState == .authorized ? "系统待办" : "联动系统待办")
+                                .font(.caption2.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(app.systemReminders.authState == .authorized ? Color.green : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            (app.systemReminders.authState == .authorized ? Color.green.opacity(0.12) : Color.primary.opacity(0.06)),
+                            in: Capsule()
+                        )
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .help("与系统「提醒事项」双向同步")
+                }
+
+                HStack {
+                    countdownButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer()
+                }
             }
 
             Divider()
@@ -797,14 +811,14 @@ struct TodayTodoDashboardCard: View {
             .padding(.vertical, 2)
 
             // Checkable Todo items
-            if app.homeTodos.isEmpty {
+            if visibleTodos.isEmpty {
                 Text("暂无今日待办，输入事项按回车即可添加")
                     .font(.caption)
                     .foregroundStyle(Color.secondary)
                     .padding(.vertical, 2)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(app.homeTodos) { item in
+                    ForEach(visibleTodos) { item in
                         HStack(spacing: 10) {
                             Button {
                                 isTodoInputFocused = false

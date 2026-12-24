@@ -77,9 +77,18 @@ final class SystemRemindersSyncController {
         var merged = localTodos
         var claimedEKIDs = Set<String>()
 
-        // 1. Reconcile existing local items with Apple Reminders (or push newly created ones to Reminders).
+        // 1. Reconcile existing local items with Apple Reminders (respecting tombstones!).
         for idx in merged.indices {
             var item = merged[idx]
+            if item.isDeleted {
+                if let ekID = item.ekReminderID {
+                    claimedEKIDs.insert(ekID)
+                    if byEKID[ekID] != nil, let live = store.calendarItem(withIdentifier: ekID) as? EKReminder {
+                        try? store.remove(live, commit: true)
+                    }
+                }
+                continue
+            }
             if let ekID = item.ekReminderID, let snap = byEKID[ekID] {
                 claimedEKIDs.insert(ekID)
                 let remMod = snap.lastModifiedDate?.timeIntervalSince1970 ?? 0
@@ -136,6 +145,7 @@ final class SystemRemindersSyncController {
         }
 
         return merged.sorted { lhs, rhs in
+            if lhs.isDeleted != rhs.isDeleted { return !lhs.isDeleted }
             if lhs.isCompleted != rhs.isCompleted { return !lhs.isCompleted }
             return lhs.createdAt > rhs.createdAt
         }

@@ -270,19 +270,14 @@ struct InlineNodeStyleDrawer: View {
 
     var body: some View {
         let node = node
-        let dividerColor = isDarkCanvas ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
 
-        VStack(alignment: .leading, spacing: 8) {
-            Rectangle()
-                .fill(dividerColor)
-                .frame(height: 0.75)
-
+        VStack(alignment: .leading, spacing: 10) {
             // Row 1: Text color swatches
             HStack(spacing: 7) {
                 Text("文字")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, alignment: .leading)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 30, alignment: .leading)
 
                 Button {
                     store.setTextColor(nil, ids: nodeIDs)
@@ -820,10 +815,11 @@ struct MindMapBottomBar: View {
                         InlineNodeStyleDrawer(
                             store: store,
                             nodeIDs: [selected],
-                            isDarkCanvas: isDarkCanvas
+                            isDarkCanvas: false
                         )
-                        .padding(12)
-                        .frame(width: 288)
+                        .padding(14)
+                        .frame(width: 344)
+                        .background(Theme.cardBackground)
                     }
                 }
                 .help("文字颜色、背景高亮与节点宽度")
@@ -838,14 +834,14 @@ struct MindMapBottomBar: View {
                 }
 
                 Button {
-                    showLinkPopover.toggle()
+                    showLinkPopover = true
                 } label: {
                     let hasLink = (node?.linkURL?.isEmpty == false)
                     iconCircle(symbol: "link", isActive: hasLink, disabled: selected == nil)
                 }
                 .buttonStyle(.plain)
                 .disabled(selected == nil)
-                .popover(isPresented: $showLinkPopover) {
+                .sheet(isPresented: $showLinkPopover) {
                     if let selected {
                         NodeLinkEditorPopover(store: store, nodeID: selected)
                     }
@@ -853,14 +849,14 @@ struct MindMapBottomBar: View {
                 .help("为节点添加网页或文档链接")
 
                 Button {
-                    showTablePopover.toggle()
+                    showTablePopover = true
                 } label: {
                     let hasTable = (node?.nodeTable != nil)
                     iconCircle(symbol: "tablecells", isActive: hasTable, disabled: selected == nil)
                 }
                 .buttonStyle(.plain)
                 .disabled(selected == nil)
-                .popover(isPresented: $showTablePopover) {
+                .sheet(isPresented: $showTablePopover) {
                     if let selected {
                         NodeTableEditorPopover(store: store, nodeID: selected)
                     }
@@ -1012,6 +1008,7 @@ struct MindMapBottomBar: View {
             Capsule()
                 .strokeBorder(isActive && !disabled ? activeInk : uniformBorderColor, lineWidth: 0.95)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .contentShape(Capsule())
     }
 

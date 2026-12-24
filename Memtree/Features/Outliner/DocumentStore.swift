@@ -81,6 +81,10 @@ final class DocumentStore {
     var heatmap = false
     /// Bird's-eye corner minimap overlay in Mind Map view.
     var showMinimap = false
+    /// Persistent per-document scene graph & camera for 0ms instant document/tab switching.
+    @ObservationIgnored let mindMapCamera = PinchPanCamera()
+    @ObservationIgnored let mindMapSceneGraph = MindMapSceneGraph()
+    @ObservationIgnored var hasInitialMindMapFrame = false
 
     // MARK: In-Map Live Search State
     var isSearchingMap = false {

@@ -461,6 +461,7 @@ private struct InlineNoteEditorView: View {
     let fontSize: CGFloat
     let isRoot: Bool
     let isDark: Bool
+    let accentColor: Color
     let textColor: Color
     let onCommit: (RowID, String, Int) -> Void
     let onCancel: () -> Void
@@ -476,6 +477,7 @@ private struct InlineNoteEditorView: View {
         fontSize: CGFloat,
         isRoot: Bool,
         isDark: Bool,
+        accentColor: Color,
         textColor: Color,
         onCommit: @escaping (RowID, String, Int) -> Void,
         onCancel: @escaping () -> Void,
@@ -486,6 +488,7 @@ private struct InlineNoteEditorView: View {
         self.fontSize = fontSize
         self.isRoot = isRoot
         self.isDark = isDark
+        self.accentColor = accentColor
         self.textColor = textColor
         self.onCommit = onCommit
         self.onCancel = onCancel
@@ -494,16 +497,17 @@ private struct InlineNoteEditorView: View {
     }
 
     var body: some View {
+        let effectiveAccent = isRoot ? Color.white : accentColor
         HStack(alignment: .top, spacing: 6) {
             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(isRoot ? Color.white.opacity(0.8) : Color.orange)
+                .fill(effectiveAccent.opacity(isRoot ? 0.88 : (isDark ? 0.90 : 0.85)))
                 .frame(width: 2.5)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
                     Text("备注")
                         .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
-                        .foregroundStyle(isRoot ? Color.white.opacity(0.9) : Color.orange)
+                        .foregroundStyle(effectiveAccent.opacity(isRoot ? 0.92 : 0.95))
                     Spacer(minLength: 4)
                     if !draft.isEmpty {
                         Button {
@@ -521,10 +525,10 @@ private struct InlineNoteEditorView: View {
                     } label: {
                         Text("完成")
                             .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(isRoot ? Color.black.opacity(0.85) : Color.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.orange))
+                            .background(Capsule().fill(effectiveAccent))
                     }
                     .buttonStyle(.plain)
                 }
@@ -561,11 +565,11 @@ private struct InlineNoteEditorView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isRoot ? Color.white.opacity(0.18) : Color.orange.opacity(isDark ? 0.18 : 0.11))
+                .fill(isRoot ? Color.white.opacity(0.20) : accentColor.opacity(isDark ? 0.24 : 0.145))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.55), lineWidth: 1)
+                .strokeBorder(effectiveAccent.opacity(isRoot ? 0.45 : 0.48), lineWidth: 1)
         )
         .onDisappear {
             if !didFinish {
@@ -1203,12 +1207,38 @@ struct MindMapCanvas: View {
                 brace.addLine(to: CGPoint(x: x1, y: bottomY - r))
                 brace.addQuadCurve(to: CGPoint(x: x0, y: bottomY), control: CGPoint(x: x1, y: bottomY))
 
-                let braceColor = group.color == .gray ? palette.branchColor(0).opacity(0.82) : c.opacity(0.85)
+                let firstBranchIdx = group.nodeIDs.first.flatMap { result.frames[$0]?.branchIndex }
+                let themeAccent = palette.branchColor(firstBranchIdx)
+                let braceColor = group.color == .gray ? themeAccent.opacity(0.85) : c.opacity(0.88)
                 ctx.stroke(
                     brace,
                     with: .color(braceColor),
                     style: StrokeStyle(lineWidth: 1.85, lineCap: .round, lineJoin: .round)
                 )
+
+                if drawBadges {
+                    let displayText = group.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let isPlaceholder = displayText.isEmpty
+                    let resolved = ctx.resolve(
+                        Text(isPlaceholder ? "概要" : displayText)
+                            .font(.system(size: 12.5, weight: isPlaceholder ? .regular : .medium, design: .rounded))
+                            .foregroundStyle(isPlaceholder ? palette.secondaryText.opacity(0.70) : palette.text)
+                    )
+                    let tSize = resolved.measure(in: CGSize(width: 168, height: 84))
+                    let boxW = max(48, ceil(tSize.width) + 22)
+                    let boxH = max(28, ceil(tSize.height) + 12)
+                    let gapFromTip: CGFloat = 8
+                    let boxX: CGFloat = isLeft ? (x2 - gapFromTip - boxW) : (x2 + gapFromTip)
+                    let boxRect = CGRect(x: boxX, y: midY - boxH * 0.5, width: boxW, height: boxH)
+                    let boxPath = Path(roundedRect: boxRect, cornerRadius: 9)
+                    let fillCol = palette.isDark ? Color(hex: 0x262932) : Color.white
+                    ctx.fill(boxPath, with: .color(fillCol))
+                    ctx.stroke(boxPath, with: .color(braceColor.opacity(0.75)), lineWidth: 1.35)
+                    ctx.draw(
+                        resolved,
+                        in: CGRect(x: boxRect.minX + 11, y: boxRect.minY + 6, width: boxRect.width - 22, height: boxRect.height - 12)
+                    )
+                }
             } else {
                 let shape = Path(roundedRect: box, cornerRadius: 14)
                 ctx.fill(shape, with: .color(c.opacity(palette.isDark ? 0.13 : 0.07)))
@@ -1217,26 +1247,21 @@ struct MindMapCanvas: View {
                     with: .color(c.opacity(0.75)),
                     style: StrokeStyle(lineWidth: 1.7, lineCap: .round, dash: [7, 5])
                 )
-            }
 
-            if drawBadges {
-                let isSummary = group.kind == .summary
-                let title = group.title.isEmpty ? (isSummary ? "概要总结" : "外框分组") : group.title
-                let center = Self.groupBadgeCenter(group, box: box, isLeft: isLeft)
-                let resolved = ctx.resolve(
-                    Text(title)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                )
-                let tSize = resolved.measure(in: CGSize(width: 180, height: 24))
-                let pillRect = CGRect(
-                    x: center.x - (tSize.width + 16) * 0.5,
-                    y: center.y - 10,
-                    width: tSize.width + 16,
-                    height: 20
-                )
-                ctx.fill(Path(roundedRect: pillRect, cornerRadius: 10), with: .color(c))
-                ctx.draw(resolved, at: center, anchor: .center)
+                if drawBadges {
+                    let title = group.title.isEmpty ? "外框分组" : group.title
+                    let resolved = ctx.resolve(
+                        Text(title)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                    )
+                    let tSize = resolved.measure(in: CGSize(width: 180, height: 22))
+                    let pillW = ceil(tSize.width) + 18
+                    let pillH: CGFloat = 20
+                    let pillRect = CGRect(x: box.minX + 10, y: box.minY + 4, width: pillW, height: pillH)
+                    ctx.fill(Path(roundedRect: pillRect, cornerRadius: 10), with: .color(c))
+                    ctx.draw(resolved, at: CGPoint(x: pillRect.midX, y: pillRect.midY), anchor: .center)
+                }
             }
         }
     }
@@ -1350,11 +1375,15 @@ struct MindMapCanvas: View {
             let dir = groupKey.direction
 
             let isHorizontalFan = (dir == .right || dir == .left) && edgeStyle != .flower
+            let useUnifiedBus = isHorizontalFan
+                && (edgeStyle == .elbow || edgeStyle == .orthogonal)
+                && edges.count >= 2
+                && a.depth > 0
             var minTargetY = CGFloat.greatestFiniteMagnitude
             var maxTargetY = -CGFloat.greatestFiniteMagnitude
             var minChildNearX = CGFloat.greatestFiniteMagnitude
             var maxChildNearX = -CGFloat.greatestFiniteMagnitude
-            if isHorizontalFan && edges.count >= 24 {
+            if isHorizontalFan && (useUnifiedBus || edges.count >= 24) {
                 for e in edges {
                     guard let bf = result.frames[e.to] else { continue }
                     let rb = bf.rect.offsetBy(dx: m.x, dy: m.y)
@@ -1365,19 +1394,23 @@ struct MindMapCanvas: View {
                     maxChildNearX = max(maxChildNearX, rb.maxX)
                 }
             }
-            let useSharedSpine = isHorizontalFan && edges.count >= 28 && (maxTargetY - minTargetY) > 1200
+            let useSharedSpine = useUnifiedBus || (isHorizontalFan && edges.count >= 28 && (maxTargetY - minTargetY) > 1200)
 
             if useSharedSpine {
                 let parentY = parentUnder ? ra.maxY : ra.midY
                 let busX: CGFloat
                 let parentExitX: CGFloat
+                let sign: CGFloat = (dir == .right) ? 1 : -1
                 if dir == .right {
                     parentExitX = ra.maxX
-                    busX = min(ra.maxX + 22, max(ra.maxX + 8, minChildNearX - 18))
+                    busX = min(ra.maxX + 20, max(ra.maxX + 8, (ra.maxX + minChildNearX) * 0.5))
                 } else {
                     parentExitX = ra.minX
-                    busX = max(ra.minX - 22, min(ra.minX - 8, maxChildNearX + 18))
+                    busX = max(ra.minX - 20, min(ra.minX - 8, (ra.minX + maxChildNearX) * 0.5))
                 }
+                let cornerR: CGFloat = (edgeStyle == .elbow)
+                    ? min(9, abs(minChildNearX - busX) * 0.45, max(0, (maxTargetY - minTargetY) * 0.25))
+                    : 0
                 let spineTop = min(minTargetY, parentY)
                 let spineBottom = max(maxTargetY, parentY)
                 let spineBounds = CGRect(
@@ -1393,10 +1426,13 @@ struct MindMapCanvas: View {
 
                 if cullRect == nil || spineBounds.intersects(cullRect!) {
                     var trunk = Path()
+                    // Single crisp horizontal trunk right into the vertical bus (zero notch)
                     trunk.move(to: CGPoint(x: parentExitX, y: parentY))
                     trunk.addLine(to: CGPoint(x: busX, y: parentY))
-                    let drawTop = cullRect.map { max(spineTop, $0.minY - 40) } ?? spineTop
-                    let drawBot = cullRect.map { min(spineBottom, $0.maxY + 40) } ?? spineBottom
+                    let trimTop = (minTargetY < parentY - cornerR) ? (minTargetY + cornerR) : spineTop
+                    let trimBot = (maxTargetY > parentY + cornerR) ? (maxTargetY - cornerR) : spineBottom
+                    let drawTop = cullRect.map { max(trimTop, $0.minY - 40) } ?? trimTop
+                    let drawBot = cullRect.map { min(trimBot, $0.maxY + 40) } ?? trimBot
                     if drawBot >= drawTop {
                         trunk.move(to: CGPoint(x: busX, y: drawTop))
                         trunk.addLine(to: CGPoint(x: busX, y: drawBot))
@@ -1431,8 +1467,20 @@ struct MindMapCanvas: View {
                     let width = MindMapEdges.lineWidth(childDepth: b.depth) + (emphasised ? 0.6 : 0)
 
                     var branchPath = Path()
-                    branchPath.move(to: CGPoint(x: busX, y: ty))
-                    branchPath.addLine(to: CGPoint(x: tx, y: ty))
+                    let isTopOuter = cornerR > 0.5 && abs(ty - minTargetY) < 0.5 && ty < parentY - cornerR
+                    let isBotOuter = cornerR > 0.5 && abs(ty - maxTargetY) < 0.5 && ty > parentY + cornerR
+                    if isTopOuter {
+                        branchPath.move(to: CGPoint(x: busX, y: ty + cornerR))
+                        branchPath.addQuadCurve(to: CGPoint(x: busX + sign * cornerR, y: ty), control: CGPoint(x: busX, y: ty))
+                        branchPath.addLine(to: CGPoint(x: tx, y: ty))
+                    } else if isBotOuter {
+                        branchPath.move(to: CGPoint(x: busX, y: ty - cornerR))
+                        branchPath.addQuadCurve(to: CGPoint(x: busX + sign * cornerR, y: ty), control: CGPoint(x: busX, y: ty))
+                        branchPath.addLine(to: CGPoint(x: tx, y: ty))
+                    } else {
+                        branchPath.move(to: CGPoint(x: busX, y: ty))
+                        branchPath.addLine(to: CGPoint(x: tx, y: ty))
+                    }
                     if childUnder && !isThickPrimaryUnder {
                         branchPath.addLine(to: CGPoint(x: dir == .right ? rb.maxX : rb.minX, y: rb.maxY))
                     }
@@ -1954,34 +2002,37 @@ struct MindMapCanvas: View {
                 let useLightOverlay = isRoot || (rainbowResolved != nil && branchColorMode == .tinted && frame.depth == 1)
                 let themeAccent = rainbowResolved?.line ?? palette.branchColor(frame.branchIndex)
                 let noteFill: Color = useLightOverlay
-                    ? Color.white.opacity(0.14)
-                    : themeAccent.opacity(palette.isDark ? 0.16 : 0.085)
+                    ? Color.white.opacity(0.20)
+                    : themeAccent.opacity(palette.isDark ? 0.24 : 0.145)
                 let barColor: Color = useLightOverlay
-                    ? Color.white.opacity(0.68)
-                    : themeAccent.opacity(palette.isDark ? 0.72 : 0.58)
-                nodeCtx.fill(
-                    Path(roundedRect: noteBox, cornerRadius: 5.5),
-                    with: .color(noteFill)
+                    ? Color.white.opacity(0.85)
+                    : themeAccent.opacity(palette.isDark ? 0.90 : 0.85)
+                let notePath = Path(roundedRect: noteBox, cornerRadius: 5.5)
+                nodeCtx.fill(notePath, with: .color(noteFill))
+                nodeCtx.stroke(
+                    notePath,
+                    with: .color(useLightOverlay ? Color.white.opacity(0.32) : themeAccent.opacity(palette.isDark ? 0.42 : 0.30)),
+                    lineWidth: 0.75
                 )
-                let barRect = CGRect(x: noteBox.minX + 5, y: noteBox.minY + 4, width: 2.0, height: max(8, noteBox.height - 8))
+                let barRect = CGRect(x: noteBox.minX + 5, y: noteBox.minY + 4, width: 2.5, height: max(8, noteBox.height - 8))
                 nodeCtx.fill(
-                    Path(roundedRect: barRect, cornerRadius: 1.0),
+                    Path(roundedRect: barRect, cornerRadius: 1.25),
                     with: .color(barColor)
                 )
                 let noteTextColor = isRoot
-                    ? palette.rootText.opacity(0.78)
-                    : (rainbowResolved?.noteText.opacity(0.84) ?? palette.secondaryText.opacity(0.86))
+                    ? palette.rootText.opacity(0.88)
+                    : (rainbowResolved?.noteText.opacity(0.92) ?? palette.text.opacity(0.76))
                 let resolvedNote = nodeCtx.resolve(
                     Text(note)
-                        .font(.system(size: 10.5, weight: .light))
+                        .font(.system(size: 10.5, weight: .regular))
                         .foregroundStyle(noteTextColor)
                 )
                 nodeCtx.draw(
                     resolvedNote,
                     in: CGRect(
-                        x: noteBox.minX + 11,
+                        x: noteBox.minX + 11.5,
                         y: noteBox.minY + 4,
-                        width: max(20, noteBox.width - 16),
+                        width: max(20, noteBox.width - 16.5),
                         height: max(12, noteBox.height - 8)
                     )
                 )
@@ -2049,21 +2100,24 @@ struct MindMapCanvas: View {
     }
 
     private func drawCardBadge(_ ctx: GraphicsContext, node: OutlineNode, level: MasteryLevel, nodeRect r: CGRect) {
-        let tint: Color = (heatmap && level != .noCards) ? level.color : Self.quickPlusBlue
+        let vividCardOrange = Color(hex: 0xFF6B2B)
+        let tint: Color = (heatmap && level != .noCards) ? level.color : vividCardOrange
         if node.qaCardMode != .none {
-            let pillRect = CGRect(x: r.maxX - 9, y: r.minY - 8, width: 19, height: 15)
-            let pill = Path(roundedRect: pillRect, cornerRadius: 7.5)
+            let pillRect = CGRect(x: r.maxX - 11, y: r.minY - 9, width: 22, height: 17)
+            let pill = Path(roundedRect: pillRect, cornerRadius: 8.5)
             ctx.fill(pill, with: .color(tint))
-            ctx.stroke(pill, with: .color(palette.canvas), lineWidth: 1.5)
+            ctx.stroke(pill, with: .color(Color.white), lineWidth: 1.8)
             var icon = ctx.resolve(Image(systemName: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle.fill"))
             icon.shading = .color(.white)
-            ctx.draw(icon, in: pillRect.insetBy(dx: 4.5, dy: 3.2))
+            ctx.draw(icon, in: pillRect.insetBy(dx: 4.8, dy: 3.5))
         } else if ClozeParser.containsCloze(node.content) {
-            let dotRect = CGRect(x: r.maxX - 6, y: r.minY - 7, width: 14, height: 14)
-            ctx.fill(Path(ellipseIn: dotRect), with: .color(palette.canvas))
+            let pillRect = CGRect(x: r.maxX - 9, y: r.minY - 8.5, width: 17, height: 17)
+            let circle = Path(ellipseIn: pillRect)
+            ctx.fill(circle, with: .color(heatmap && level != .noCards ? level.color : Color(hex: 0xF59E0B)))
+            ctx.stroke(circle, with: .color(Color.white), lineWidth: 1.6)
             var icon = ctx.resolve(Image(systemName: "rectangle.dashed"))
-            icon.shading = .color(heatmap && level != .noCards ? level.color : Theme.clozeOrange)
-            ctx.draw(icon, in: dotRect.insetBy(dx: 2, dy: 2))
+            icon.shading = .color(.white)
+            ctx.draw(icon, in: pillRect.insetBy(dx: 3.5, dy: 3.5))
         }
     }
 
@@ -2243,7 +2297,7 @@ private struct EquatableMindMapSnapshotSurface: View, Equatable {
                 margin: .zero,
                 cullRect: cull,
                 gridBounds: cull,
-                drawsStaticBadgesForExport: false
+                drawsStaticBadgesForExport: true
             )
         }
         .frame(width: size.width, height: size.height)
@@ -2443,8 +2497,8 @@ private struct NodeWidthResizeHandle: View {
             .frame(width: 5.5, height: 22)
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
             .shadow(color: .black.opacity(0.16), radius: 2)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
             .contentShape(Rectangle())
             .help("左右拖拽调整节点宽度（双击恢复自动宽度）")
             .onTapGesture(count: 2) {
@@ -2452,7 +2506,7 @@ private struct NodeWidthResizeHandle: View {
                 onLiveWidth(nil)
                 onCommitWidth(nil)
             }
-            .gesture(
+            .highPriorityGesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         let base = dragStartWidth ?? currentWidth
@@ -2507,9 +2561,8 @@ struct MindMapView: View {
     @Environment(AppModel.self) private var app
     @Bindable var store: DocumentStore
 
-    @State private var camera = PinchPanCamera()
-    @State private var sceneGraph = MindMapSceneGraph()
-    @State private var didInitialFrame = false
+    private var camera: PinchPanCamera { store.mindMapCamera }
+    private var sceneGraph: MindMapSceneGraph { store.mindMapSceneGraph }
     @State private var lastKnownViewportSize: CGSize = CGSize(width: 960, height: 640)
     @State private var asyncImageRevision: Int = 0
 
@@ -2689,7 +2742,7 @@ struct MindMapView: View {
             liveWidths: liveWidths,
             mastery: store.mastery,
             heatmap: store.heatmap,
-            showGrid: app.preferences.showCanvasGrid,
+            showGrid: false,
             selected: multiSelected.count > 1 ? nil : selected,
             isRootSelected: isRootSelected && multiSelected.isEmpty && selected == nil,
             highlight: highlightedSet,
@@ -2825,6 +2878,7 @@ struct MindMapView: View {
             .equatable()
             .drawingGroup(opaque: false)
             .transformEffect(gpuDelta)
+            .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
             .transaction { $0.animation = nil }
             .allowsHitTesting(false)
 
@@ -3172,10 +3226,10 @@ struct MindMapView: View {
 
     private func handleViewportAppear(layout: MindMapLayout.Result, vpSize: CGSize) {
         lastKnownViewportSize = vpSize
-        let savedScale = PinchPanCamera.clampScale(store.mapZoomScale)
-        camera.scale = savedScale
-        if !didInitialFrame && vpSize.width > 40 && vpSize.height > 40 {
-            didInitialFrame = true
+        if !store.hasInitialMindMapFrame && vpSize.width > 40 && vpSize.height > 40 {
+            let savedScale = PinchPanCamera.clampScale(store.mapZoomScale)
+            camera.scale = savedScale
+            store.hasInitialMindMapFrame = true
             frameInitialViewport(layout: layout, viewportSize: vpSize)
         } else {
             _ = camera.ensureValidSnapshot(
@@ -3189,8 +3243,8 @@ struct MindMapView: View {
     private func handleViewportResize(oldVP: CGSize, newVP: CGSize, layout: MindMapLayout.Result) {
         guard newVP.width > 40, newVP.height > 40 else { return }
         lastKnownViewportSize = newVP
-        if !didInitialFrame {
-            didInitialFrame = true
+        if !store.hasInitialMindMapFrame {
+            store.hasInitialMindMapFrame = true
             frameInitialViewport(layout: layout, viewportSize: newVP)
         } else {
             camera.tx += (newVP.width - oldVP.width) * 0.5
@@ -3433,13 +3487,11 @@ struct MindMapView: View {
         let s = camera.scale
         let cullStage = visibleStage.insetBy(dx: -160, dy: -160)
 
-        // 1. Summary Standalone Node Box & Boundary Clickable Title Pills
+        // 1. Summary & Boundary Interactive Hit-Targets (visuals are baked into 120Hz GPU Canvas snapshot!)
         ForEach(store.mapGroups) { group in
             if let box = MindMapCanvas.groupBoundingRect(group, tree: store.tree, result: layout, margin: .zero),
-               box.insetBy(dx: -140, dy: -60).intersects(cullStage) {
+               box.insetBy(dx: -180, dy: -60).intersects(cullStage) {
                 let isLeft = MindMapCanvas.groupIsLeftBranch(group, result: layout)
-                let stagePt = MindMapCanvas.groupBadgeCenter(group, box: box, isLeft: isLeft)
-                let screenPt = camera.stageToScreen(stagePt)
                 let isSummary = group.kind == .summary
                 let isGroupSelected = (selectedGroupID == group.id)
 
@@ -3453,32 +3505,16 @@ struct MindMapView: View {
                             .allowsHitTesting(false)
                     }
 
+                    let tipStageX: CGFloat = isLeft ? (box.minX - 15) : (box.maxX + 15)
                     let displayText = group.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let isPlaceholder = displayText.isEmpty
-                    let nodeFill = activePalette.isDark ? Color(hex: 0x262932) : Color.white
-                    let nodeBorder = isGroupSelected
-                        ? MindMapCanvas.selectionSkyBlue
-                        : (group.color == .gray ? activePalette.branchColor(0).opacity(0.75) : group.color.color.opacity(0.78))
+                    let estW = max(56, min(180, CGFloat((displayText.isEmpty ? 2 : displayText.count)) * 12 + 24))
+                    let centerStageX = isLeft ? (tipStageX - 8 - estW * 0.5) : (tipStageX + 8 + estW * 0.5)
+                    let screenCenter = camera.stageToScreen(CGPoint(x: centerStageX, y: box.midY))
 
-                    Text(isPlaceholder ? "概要" : displayText)
-                        .font(.system(size: 13, weight: isPlaceholder ? .regular : .medium, design: .rounded))
-                        .foregroundStyle(isPlaceholder ? Color.secondary.opacity(0.72) : activePalette.text)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(4)
-                        .frame(minWidth: 52, maxWidth: 180)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(nodeFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(nodeBorder, lineWidth: isGroupSelected ? 2.0 : 1.35)
-                        )
-                        .shadow(color: .black.opacity(activePalette.isDark ? 0.24 : 0.06), radius: 3, y: 1)
-                        .scaleEffect(max(0.18, s))
-                        .position(screenPt)
+                    Color.clear
+                        .frame(width: max(48, estW * s), height: max(30, 34 * s))
+                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .position(screenCenter)
                         .onTapGesture(count: 2) {
                             guard !store.isLocked else { return }
                             selectGroup(group)
@@ -3490,30 +3526,17 @@ struct MindMapView: View {
                         }
                 } else {
                     let title = group.title.isEmpty ? "外框分组" : group.title
+                    let estW = max(68, min(180, CGFloat(title.count) * 10 + 24))
+                    let screenCenter = camera.stageToScreen(CGPoint(x: box.minX + 10 + estW * 0.5, y: box.minY + 14))
                     Button {
                         selectGroup(group)
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "rectangle.dashed")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text(title)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(Capsule().fill(group.color.color))
-                        .overlay {
-                            if isGroupSelected {
-                                Capsule().strokeBorder(Color.white, lineWidth: 1.8)
-                            }
-                        }
-                        .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+                        Color.clear
+                            .frame(width: max(56, estW * s), height: max(24, 24 * s))
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .scaleEffect(max(0.18, s))
-                    .position(screenPt)
+                    .position(screenCenter)
                 }
             }
         }
@@ -3911,23 +3934,6 @@ struct MindMapView: View {
                                 deleteNodeBranch(id)
                             }
                         )
-
-                        // Offset bottom trigger rect by +32pt so the floating text-format bar clears the `+` sibling button completely
-                        let clearedBottomRect = CGRect(
-                            x: screenRect.minX,
-                            y: screenRect.minY,
-                            width: screenRect.width,
-                            height: screenRect.height + 32
-                        )
-                        MindMapTextFormatFloatingBar(
-                            store: store,
-                            nodeIDs: [selID],
-                            triggerScreenRect: clearedBottomRect,
-                            viewportSize: viewportSize,
-                            safeBottom: safeBottom,
-                            preferredPlacement: .bottom,
-                            isDarkCanvas: isDarkCanvas
-                        )
                     }
                 }
             }
@@ -4088,6 +4094,7 @@ struct MindMapView: View {
                     fontSize: max(11, MapNodeStyle.noteFontSize * s),
                     isRoot: isRoot || (rainbow != nil && store.mapBranchColorMode == .tinted && frame.depth == 1),
                     isDark: palette.isDark,
+                    accentColor: rainbow?.line ?? branch,
                     textColor: isRoot ? palette.rootText : (rainbow?.text ?? palette.text),
                     onCommit: commitInlineNoteEdit,
                     onCancel: {
@@ -4987,7 +4994,7 @@ struct MindMapView: View {
                     }
                 }
             }
-            .padding(.top, 12)
+            .padding(.top, app.openDocumentTabIDs.count > 1 ? 52 : 12)
             .padding(.horizontal, 16)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
@@ -5240,29 +5247,6 @@ struct MindMapView: View {
     ) -> some View {
         let centerAnchor = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
         return HStack(spacing: 2) {
-            Button {
-                if isBoxSelecting {
-                    isBoxSelecting = false
-                    marqueeStartStage = nil
-                    marqueeCurrentStage = nil
-                } else {
-                    enableExplicitBoxSelect()
-                }
-            } label: {
-                Image(systemName: "selection.pin.in.out")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(isBoxSelecting ? MindMapCanvas.selectionSkyBlue : Color.primary.opacity(0.85))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        isBoxSelecting ? MindMapCanvas.selectionSkyBlue.opacity(0.18) : Color.clear,
-                        in: Circle()
-                    )
-                    .contentShape(Circle())
-            }
-            .help("框选多个节点（macOS 也可直接在空白画布按住左键拖拽框选）")
-
-            Divider().frame(height: 12)
-
             Button {
                 applyButtonFocalZoom(factor: 1 / 1.15, anchorInViewport: centerAnchor, viewportSize: viewportSize)
             } label: {

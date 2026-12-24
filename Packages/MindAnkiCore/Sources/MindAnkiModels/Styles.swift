@@ -1379,6 +1379,8 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
     /// Optional back-reference to a Mind Map node when this todo was created from a mind map node.
     public var linkedDocumentID: RowID?
     public var linkedNodeID: RowID?
+    /// Tombstone flag preventing deleted todos from resurrecting across multi-device or Reminders sync.
+    public var isDeleted: Bool
 
     public init(
         id: UUID = UUID(),
@@ -1388,7 +1390,8 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
         ekReminderID: String? = nil,
         updatedAt: TimeInterval? = nil,
         linkedDocumentID: RowID? = nil,
-        linkedNodeID: RowID? = nil
+        linkedNodeID: RowID? = nil,
+        isDeleted: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -1398,10 +1401,11 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
         self.updatedAt = updatedAt ?? createdAt.timeIntervalSince1970
         self.linkedDocumentID = linkedDocumentID
         self.linkedNodeID = linkedNodeID
+        self.isDeleted = isDeleted
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, isCompleted, createdAt, ekReminderID, updatedAt, linkedDocumentID, linkedNodeID
+        case id, title, isCompleted, createdAt, ekReminderID, updatedAt, linkedDocumentID, linkedNodeID, isDeleted
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1414,6 +1418,7 @@ public struct HomeTodoItem: Sendable, Hashable, Codable, Identifiable {
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? createdAt.timeIntervalSince1970
         linkedDocumentID = try c.decodeIfPresent(RowID.self, forKey: .linkedDocumentID)
         linkedNodeID = try c.decodeIfPresent(RowID.self, forKey: .linkedNodeID)
+        isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
     }
 }
 
