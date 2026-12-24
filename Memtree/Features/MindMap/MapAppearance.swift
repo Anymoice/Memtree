@@ -1230,7 +1230,7 @@ struct MapAppearanceInspector: View {
         let pal = activePalette
         let branchColors: [Color] = (0..<3).map { idx in
             if store.mapRainbowScheme != .none {
-                let tok = store.mapRainbowScheme.token(forBranchIndex: idx)
+                let tok = store.mapRainbowScheme.token(for: idx)
                 return Color(hex: tok.solidBg)
             }
             return pal.branchColor(idx)
@@ -1256,14 +1256,12 @@ struct MapAppearanceInspector: View {
                     var path = Path()
                     path.move(to: start)
                     switch store.mapEdge {
-                    case .straight:
-                        path.addLine(to: end)
-                    case .elbow:
+                    case .orthogonal, .elbow:
                         let midX = (start.x + end.x) * 0.5
                         path.addLine(to: CGPoint(x: midX, y: start.y))
                         path.addLine(to: CGPoint(x: midX, y: end.y))
                         path.addLine(to: end)
-                    case .curve, .tapered:
+                    case .curve, .flower:
                         let dx = (end.x - start.x) * 0.55
                         path.addCurve(
                             to: end,

@@ -1203,7 +1203,7 @@ struct MindMapCanvas: View {
                 brace.addLine(to: CGPoint(x: x1, y: bottomY - r))
                 brace.addQuadCurve(to: CGPoint(x: x0, y: bottomY), control: CGPoint(x: x1, y: bottomY))
 
-                let braceColor = group.color == .gray ? palette.edge.opacity(0.85) : c.opacity(0.85)
+                let braceColor = group.color == .gray ? palette.branchColor(0).opacity(0.82) : c.opacity(0.85)
                 ctx.stroke(
                     brace,
                     with: .color(braceColor),
@@ -3458,7 +3458,7 @@ struct MindMapView: View {
                     let nodeFill = activePalette.isDark ? Color(hex: 0x262932) : Color.white
                     let nodeBorder = isGroupSelected
                         ? MindMapCanvas.selectionSkyBlue
-                        : (group.color == .gray ? activePalette.edge.opacity(0.75) : group.color.color.opacity(0.78))
+                        : (group.color == .gray ? activePalette.branchColor(0).opacity(0.75) : group.color.color.opacity(0.78))
 
                     Text(isPlaceholder ? "概要" : displayText)
                         .font(.system(size: 13, weight: isPlaceholder ? .regular : .medium, design: .rounded))
@@ -4019,7 +4019,7 @@ struct MindMapView: View {
             : nil
         let cr = (style.fullCapsule ? min(frame.rect.height * 0.5, 42) : min(style.cornerRadius, 18)) * s
         let shape = RoundedRectangle(cornerRadius: cr, style: .continuous)
-        let markers = node?.parsedMarkers ?? []
+        let markers = node?.markerList ?? []
         let markerScale = max(0.85, s)
         let markerStripW: CGFloat = markers.isEmpty ? 0 : CGFloat(markers.count) * (18 * markerScale + 4) + 6
         let minEditW: CGFloat = (isEditingNote ? 236 : 168) * max(1.0, s) + markerStripW
@@ -4064,7 +4064,7 @@ struct MindMapView: View {
                             }
                         },
                         onDeleteAtStart: {
-                            if let last = store.tree[id]?.parsedMarkers.last {
+                            if let last = store.tree[id]?.markerList.last {
                                 store.toggleMarker(last, ids: [id])
                             }
                         }
