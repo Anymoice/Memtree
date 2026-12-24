@@ -1812,7 +1812,8 @@ struct MindMapCanvas: View {
                 cursorX += 18
             }
 
-            if let markers = node?.markerList, !markers.isEmpty {
+            let isLowDetailLOD = zoomScale < 0.34
+            if !isLowDetailLOD, let markers = node?.markerList, !markers.isEmpty {
                 for marker in markers {
                     drawMarkerBadge(nodeCtx, marker: marker, at: CGPoint(x: cursorX, y: contentTop + 1.5), size: 15.5)
                     cursorX += 18
@@ -2628,6 +2629,7 @@ private enum CanvasTapTarget: Equatable {
     case virtualRoot
     case relation(String)
     case group(String)
+    case emptyCanvas
 }
 
 private struct InspectedNodeImage: Identifiable {
@@ -2655,6 +2657,9 @@ struct MindMapView: View {
     @State private var isAnnotatingCanvas = false
     @State private var showBookmarksPopover = false
     @State private var bookmarkedNodeIDs: [RowID] = []
+    @State private var pendingAnchorPin: (nodeID: RowID, oldScreenOrigin: CGPoint)? = nil
+    @State private var springExpandCandidateID: RowID? = nil
+    @State private var springExpandTask: Task<Void, Never>? = nil
 
     @State private var selected: RowID?
     @State private var isRootSelected = false
@@ -3298,6 +3303,14 @@ struct MindMapView: View {
             }
             .onChange(of: store.sharePNGToken) { _, _ in
                 sharePNG(layout: layout)
+            }
+            .onChange(of: sceneGraph.layoutGeneration) { _, _ in
+                if let pin = pendingAnchorPin, let newRect = layout.frames[pin.nodeID]?.rect {
+                    let newScreen = camera.stageToScreen(newRect.origin)
+                    camera.tx += pin.oldScreenOrigin.x - newScreen.x
+                    camera.ty += pin.oldScreenOrigin.y - newScreen.y
+                    pendingAnchorPin = nil
+                }
             }
     }
 
@@ -4616,21 +4629,51 @@ struct MindMapView: View {
         return nil
     }
 
+    private func toggleCollapsedPreservingAnchor(_ id: RowID, in layout: MindMapLayout.Result) {
+        if let rect = layout.frames[id]?.rect {
+            pendingAnchorPin = (id, camera.stageToScreen(rect.origin))
+        }
+        store.toggleCollapsed(id)
+    }
+
     private func updateNodeReparentDrag(nodeID: RowID, screenPoint: CGPoint, in layout: MindMapLayout.Result) {
         guard !store.isLocked else { return }
         draggedNodeID = nodeID
         dragCursorScreenPoint = screenPoint
+        camera.autoPanNearEdge(screenPoint: screenPoint, viewportSize: lastKnownViewportSize)
         let stagePt = camera.screenToStage(screenPoint)
         let intent = resolveDropIntent(nodeID: nodeID, stagePt: stagePt, in: layout)
         dropIntent = intent
         if case .child(let tid) = intent {
             dropTargetNodeID = tid
+            if let tid, store.tree[tid]?.isCollapsed == true {
+                if springExpandCandidateID != tid {
+                    springExpandTask?.cancel()
+                    springExpandCandidateID = tid
+                    springExpandTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(550))
+                        guard !Task.isCancelled, draggedNodeID == nodeID, springExpandCandidateID == tid else { return }
+                        toggleCollapsedPreservingAnchor(tid, in: layout)
+                        Haptics.softTap(enabled: app.preferences.enableHaptics)
+                    }
+                }
+            } else {
+                springExpandTask?.cancel()
+                springExpandTask = nil
+                springExpandCandidateID = nil
+            }
         } else {
             dropTargetNodeID = nil
+            springExpandTask?.cancel()
+            springExpandTask = nil
+            springExpandCandidateID = nil
         }
     }
 
     private func commitNodeReparentDrag(nodeID: RowID, screenPoint: CGPoint, in layout: MindMapLayout.Result) {
+        springExpandTask?.cancel()
+        springExpandTask = nil
+        springExpandCandidateID = nil
         let stagePt = camera.screenToStage(screenPoint)
         let resolved = resolveDropIntent(nodeID: nodeID, stagePt: stagePt, in: layout) ?? dropIntent
         draggedNodeID = nil
@@ -4856,7 +4899,7 @@ struct MindMapView: View {
             let center = MindMapCanvas.collapsePillCenter(for: frame, isUnderline: underline, margin: .zero)
             if hypot(pt.x - center.x, pt.y - center.y) <= 17 {
                 Haptics.softTap(enabled: app.preferences.enableHaptics)
-                store.toggleCollapsed(id)
+                toggleCollapsedPreservingAnchor(id, in: layout)
                 return
             }
         }
@@ -5003,8 +5046,13 @@ struct MindMapView: View {
             }
         }
 
-        // 4. Empty canvas tap: dismiss floating toolbars / active inline editors and clear selection
-        lastTapTarget = nil
+        // 4. Empty canvas tap: double-tap fits map to screen; single tap clears selection & dismisses popovers
+        let isEmptyDoubleTap = (lastTapTarget == .emptyCanvas && (now - lastTapTimestamp) < 0.38)
+        lastTapTarget = .emptyCanvas
+        lastTapTimestamp = now
+        if isEmptyDoubleTap {
+            fitToViewport(viewportSize: lastKnownViewportSize, layoutBounds: layout.bounds)
+        }
         arrowSourceID = nil
         arrowHoverStagePoint = nil
         isRootSelected = false
@@ -6058,10 +6106,12 @@ struct MindMapView: View {
 
         let target = selected
         let command = press.modifiers.contains(.command)
+        let option = press.modifiers.contains(.option)
 
         if command {
             let lower = press.characters.lowercased()
             if lower == "z" {
+                guard !store.isLocked else { return .handled }
                 if press.modifiers.contains(.shift) {
                     store.redo()
                 } else {
@@ -6075,22 +6125,65 @@ struct MindMapView: View {
                 }
                 return .handled
             }
-            if lower == "k", let t = target {
+            if lower == "c", let t = target, let node = store.tree[t] {
+                copyStringToPasteboard(InlineRichText.plainDisplayText(node.content))
+                app.info("已复制主题内容")
+                return .handled
+            }
+            if lower == "x", let t = target, !store.isLocked {
+                if let node = store.tree[t] {
+                    copyStringToPasteboard(InlineRichText.plainDisplayText(node.content))
+                }
+                deleteNodeBranch(t)
+                return .handled
+            }
+            if lower == "v", !store.isLocked {
+                #if os(macOS)
+                let pasted = NSPasteboard.general.string(forType: .string) ?? ""
+                #else
+                let pasted = UIPasteboard.general.string ?? ""
+                #endif
+                let trimmed = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let inserted = (try? ClipboardTreeBuilder.insertParsedText(
+                        trimmed,
+                        into: app.outline,
+                        documentID: store.documentID,
+                        parentID: target ?? store.hoisted
+                    )) ?? 0
+                    if inserted > 0 {
+                        app.info("已粘贴生成 \(inserted) 个节点")
+                    }
+                }
+                return .handled
+            }
+            if lower == "d", let t = target, !store.isLocked {
+                store.duplicate(t)
+                return .handled
+            }
+            if lower == "k", let t = target, !store.isLocked {
                 store.toggleBranchCard(t)
                 return .handled
             }
-            if press.characters == ".", let t = target {
-                store.toggleCollapsed(t)
+            if (press.characters == "." || press.characters == "/"), let t = target {
+                toggleCollapsedPreservingAnchor(t, in: layout)
                 return .handled
             }
         }
 
+        if press.characters == "/", !command, !option, let t = target {
+            toggleCollapsedPreservingAnchor(t, in: layout)
+            return .handled
+        }
+
         switch press.key {
         case .tab:
+            guard !store.isLocked else { return .handled }
             isRootSelected = false
             store.insertChild(of: target ?? store.hoisted)
             return .handled
         case .return:
+            guard !store.isLocked else { return .handled }
             if command, let t = target { store.toggleDone(ids: [t]); return .handled }
             if press.modifiers.contains(.shift), let t = target { toggleInlineNoteEditing(t); return .handled }
             isRootSelected = false
@@ -6101,6 +6194,7 @@ struct MindMapView: View {
                 store.toggleRecallReveal(t)
                 return .handled
             }
+            guard !store.isLocked else { return .handled }
             if isRootSelected && store.hoisted == nil {
                 focused = false
                 isEditingRootTitle = true
@@ -6109,6 +6203,7 @@ struct MindMapView: View {
             beginEditing(target)
             return .handled
         case .delete, .deleteForward:
+            guard !store.isLocked else { return .handled }
             if multiSelected.count > 1 {
                 store.deleteMany(Array(multiSelected))
                 multiSelected.removeAll()
@@ -6123,6 +6218,10 @@ struct MindMapView: View {
                 let next = horizontalNeighbour(of: t, towardsRight: false, layout: layout)
                 selectNodeInstant(next)
                 scrollNodeIntoComfortZone(next, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
+            } else if let leftChild = firstRootChild(in: layout, towardsRight: false) {
+                isRootSelected = false
+                selectNodeInstant(leftChild)
+                scrollNodeIntoComfortZone(leftChild, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
             }
             return .handled
         case .rightArrow:
@@ -6130,20 +6229,30 @@ struct MindMapView: View {
                 let next = horizontalNeighbour(of: t, towardsRight: true, layout: layout)
                 selectNodeInstant(next)
                 scrollNodeIntoComfortZone(next, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
-            } else if let first = store.tree.children(of: store.hoisted).first {
+            } else if let rightChild = firstRootChild(in: layout, towardsRight: true) ?? store.tree.children(of: store.hoisted).first {
                 isRootSelected = false
-                selectNodeInstant(first)
-                scrollNodeIntoComfortZone(first, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
+                selectNodeInstant(rightChild)
+                scrollNodeIntoComfortZone(rightChild, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
             }
             return .handled
         case .upArrow:
-            if let t = target, let prev = store.tree.previousSibling(of: t) {
-                selectNodeInstant(prev)
-                scrollNodeIntoComfortZone(prev, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
+            if option, !store.isLocked, let t = target, let prev = store.tree.previousSibling(of: t) {
+                store.move(t, to: .before(prev))
+                scrollNodeIntoComfortZone(t, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
+                return .handled
+            }
+            if let t = target, let next = spatialVerticalNeighbour(of: t, upwards: true, layout: layout) {
+                selectNodeInstant(next)
+                scrollNodeIntoComfortZone(next, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
             }
             return .handled
         case .downArrow:
-            if let t = target, let next = store.tree.nextSibling(of: t) {
+            if option, !store.isLocked, let t = target, let nextSib = store.tree.nextSibling(of: t) {
+                store.move(t, to: .after(nextSib))
+                scrollNodeIntoComfortZone(t, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
+                return .handled
+            }
+            if let t = target, let next = spatialVerticalNeighbour(of: t, upwards: false, layout: layout) {
                 selectNodeInstant(next)
                 scrollNodeIntoComfortZone(next, in: layout, viewportSize: lastKnownViewportSize, centerAlways: false)
             }
@@ -6152,13 +6261,16 @@ struct MindMapView: View {
             isRootSelected = false
             selectedRelationID = nil
             selectedGroupID = nil
+            activeStyleBrush = nil
+            isPresenting = false
             multiSelected.removeAll()
             selected = nil
             return .handled
         default:
-            if !command,
+            if !store.isLocked,
+               !command,
                !press.modifiers.contains(.control),
-               !press.modifiers.contains(.option),
+               !option,
                !press.characters.isEmpty,
                press.characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }) {
                 if let t = target {
@@ -6169,6 +6281,40 @@ struct MindMapView: View {
             break
         }
         return .ignored
+    }
+
+    private func firstRootChild(in layout: MindMapLayout.Result, towardsRight: Bool) -> RowID? {
+        let topChildren = store.tree.children(of: store.hoisted)
+        if let directional = topChildren.first(where: { id in
+            let dir = layout.frames[id]?.direction ?? .right
+            let isLeft = (dir == .left || dir == .indentLeft)
+            return towardsRight ? !isLeft : isLeft
+        }) {
+            return directional
+        }
+        return towardsRight ? topChildren.first : topChildren.last
+    }
+
+    private func spatialVerticalNeighbour(of id: RowID, upwards: Bool, layout: MindMapLayout.Result) -> RowID? {
+        if let sibling = upwards ? store.tree.previousSibling(of: id) : store.tree.nextSibling(of: id) {
+            return sibling
+        }
+        guard let curFrame = layout.frames[id] else { return nil }
+        let curCenter = CGPoint(x: curFrame.rect.midX, y: curFrame.rect.midY)
+        var bestID: RowID?
+        var bestScore: CGFloat = .greatestFiniteMagnitude
+        for (optID, frame) in layout.frames {
+            guard let cid = optID, cid != id else { continue }
+            let dy = frame.rect.midY - curCenter.y
+            if upwards ? (dy >= -4) : (dy <= 4) { continue }
+            let dx = abs(frame.rect.midX - curCenter.x)
+            let score = abs(dy) + dx * 1.35
+            if score < bestScore {
+                bestScore = score
+                bestID = cid
+            }
+        }
+        return bestID
     }
 
     private func horizontalNeighbour(of id: RowID, towardsRight: Bool, layout: MindMapLayout.Result) -> RowID {

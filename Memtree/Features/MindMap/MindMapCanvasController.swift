@@ -1227,6 +1227,17 @@ final class MacDirectCanvasNSView: NSView {
         }
     }
 
+    private var discreteWheelSettleWorkItem: DispatchWorkItem?
+
+    private func scheduleDiscreteWheelEnd() {
+        discreteWheelSettleWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.onGestureEnded?()
+        }
+        discreteWheelSettleWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: item)
+    }
+
     private func handleKeyMonitorEvent(_ event: NSEvent) -> NSEvent? {
         guard isActive,
               !isHiddenOrHasHiddenAncestor,
@@ -1240,6 +1251,7 @@ final class MacDirectCanvasNSView: NSView {
                 let noCmdMods = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
                 if event.keyCode == 49 && noCmdMods {
                     isSpaceHeld = true
+                    if event.isARepeat { return nil }
                 } else if (event.keyCode == 51 || event.keyCode == 117) && noCmdMods {
                     onDeleteKeyPressed?()
                     return nil
@@ -1262,6 +1274,7 @@ final class MacDirectCanvasNSView: NSView {
 
     override func magnify(with event: NSEvent) {
         guard isActive else { return }
+        discreteWheelSettleWorkItem?.cancel()
         if event.phase == .began {
             onGestureBegan?()
         }
@@ -1282,12 +1295,15 @@ final class MacDirectCanvasNSView: NSView {
             if event.phase == .began || event.phase.isEmpty {
                 onGestureBegan?()
             }
-            let rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 0.0055) : (event.scrollingDeltaY * 0.05)
+            let rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 0.0055) : (event.scrollingDeltaY * 0.06)
             if abs(rawDelta) > 0.0001 {
                 onFocalZoomFactor?(max(0.84, min(1.18, exp(rawDelta))), anchor)
             }
-            if event.phase == .ended || event.phase == .cancelled || (!event.hasPreciseScrollingDeltas && event.momentumPhase.isEmpty) {
+            if event.phase == .ended || event.phase == .cancelled {
+                discreteWheelSettleWorkItem?.cancel()
                 onGestureEnded?()
+            } else if !event.hasPreciseScrollingDeltas && event.momentumPhase.isEmpty {
+                scheduleDiscreteWheelEnd()
             }
             return
         }
@@ -1295,14 +1311,17 @@ final class MacDirectCanvasNSView: NSView {
         if event.phase == .began || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
             onGestureBegan?()
         }
-        let mult: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
+        let mult: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
         onPanDelta?(event.scrollingDeltaX * mult, event.scrollingDeltaY * mult)
 
-        let endedDirect = (event.phase == .ended || event.phase == .cancelled) && event.momentumPhase.isEmpty
+        let endedDirect = (event.phase == .ended || event.phase.isEmpty == false && event.phase == .cancelled) && event.momentumPhase.isEmpty
         let endedMomentum = event.momentumPhase == .ended || event.momentumPhase == .cancelled
         let discreteWheel = !event.hasPreciseScrollingDeltas && event.phase.isEmpty && event.momentumPhase.isEmpty
-        if endedDirect || endedMomentum || discreteWheel {
+        if endedDirect || endedMomentum {
+            discreteWheelSettleWorkItem?.cancel()
             onGestureEnded?()
+        } else if discreteWheel {
+            scheduleDiscreteWheelEnd()
         }
     }
 
