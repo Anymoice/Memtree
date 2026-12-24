@@ -1260,7 +1260,7 @@ struct MapAppearanceInspector: View {
                         path.addLine(to: CGPoint(x: midX, y: start.y))
                         path.addLine(to: CGPoint(x: midX, y: end.y))
                         path.addLine(to: end)
-                    case .curve, .flower:
+                    default:
                         let dx = (end.x - start.x) * 0.55
                         path.addCurve(
                             to: end,
