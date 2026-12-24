@@ -4035,7 +4035,7 @@ struct MindMapView: View {
                                 Button {
                                     store.toggleMarker(marker, ids: [id])
                                 } label: {
-                                    marker.badgeView(size: max(15, 16 * markerScale))
+                                    NodeMarkerBadgeView(marker: marker, size: max(15, 16 * markerScale))
                                 }
                                 .buttonStyle(.plain)
                                 .help("点击或按退格键删除图标「\(marker.title)」")

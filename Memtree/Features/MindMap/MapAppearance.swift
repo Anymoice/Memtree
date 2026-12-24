@@ -1229,8 +1229,7 @@ struct MapAppearanceInspector: View {
     private var liveMiniPreviewCard: some View {
         let pal = activePalette
         let branchColors: [Color] = (0..<3).map { idx in
-            if store.mapRainbowScheme != .none {
-                let tok = store.mapRainbowScheme.token(for: idx)
+            if store.mapRainbowScheme != .none, let tok = store.mapRainbowScheme.token(for: idx) {
                 return Color(hex: tok.solidBg)
             }
             return pal.branchColor(idx)
@@ -1275,7 +1274,7 @@ struct MapAppearanceInspector: View {
                     let cPath = Path(roundedRect: childRect, cornerRadius: min(shapeRadius, 9))
                     let fillCol = (store.mapRainbowScheme != .none && store.mapBranchColorMode == .tinted)
                         ? bCol.opacity(0.22)
-                        : (pal.subtopicCardFill ?? pal.nodeFill)
+                        : (pal.subtopicCardFill ?? pal.boxFill)
                     ctx.fill(cPath, with: .color(fillCol))
                     ctx.stroke(cPath, with: .color(bCol.opacity(0.65)), lineWidth: 1)
 
