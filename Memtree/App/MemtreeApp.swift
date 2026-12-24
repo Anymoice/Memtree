@@ -57,6 +57,12 @@ struct MemtreeApp: App {
                 .environment(model)
                 .preferredColorScheme(model.preferences.appearance.colorScheme)
         }
+
+        MenuBarExtra("Memtree 速记", systemImage: "brain.head.profile") {
+            MacMenuBarQuickCaptureView()
+                .environment(model)
+        }
+        .menuBarExtraStyle(.window)
         #endif
     }
 

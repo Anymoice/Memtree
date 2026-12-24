@@ -538,6 +538,7 @@ final class PinchPanCamera {
     @ObservationIgnored private var gestureSamplesSincePopoverArm: Int = 0
     @ObservationIgnored private var gestureTravelSincePopoverArm: CGFloat = 0
     @ObservationIgnored private var settleTask: Task<Void, Never>?
+    @ObservationIgnored private var inertiaTask: Task<Void, Never>?
 
     nonisolated static func clampScale(_ raw: CGFloat) -> CGFloat {
         min(max(raw, minScale), maxScale)
@@ -545,7 +546,7 @@ final class PinchPanCamera {
 
     nonisolated static func computeOverscan(for viewportSize: CGSize, isGestureActive: Bool) -> CGFloat {
         guard isGestureActive else { return 0 }
-        return round(overscanRatio * max(viewportSize.width, viewportSize.height))
+        return round(0.50 * max(viewportSize.width, viewportSize.height))
     }
 
     // MARK: Coordinate Transforms
@@ -596,10 +597,65 @@ final class PinchPanCamera {
         }
     }
 
-    // MARK: 1:1 Focal Pinch, Pan & Viewport Framing
+    // MARK: 1:1 Focal Pinch, Pan, Fling Inertia & Edge Auto-Pan
+
+    func cancelInertia() {
+        inertiaTask?.cancel()
+        inertiaTask = nil
+    }
+
+    /// Launches smooth 120Hz exponential-friction fling glide after a quick pan release.
+    func startInertia(velocityPointsPerSec: CGPoint) {
+        cancelInertia()
+        let speed = hypot(velocityPointsPerSec.x, velocityPointsPerSec.y)
+        guard speed > 140 else { return }
+        var vx = min(max(velocityPointsPerSec.x, -3200), 3200)
+        var vy = min(max(velocityPointsPerSec.y, -3200), 3200)
+        beginGesture()
+        inertiaTask = Task { @MainActor [weak self] in
+            let dt: CGFloat = 1.0 / 120.0
+            while !Task.isCancelled, let self {
+                let stepX = vx * dt
+                let stepY = vy * dt
+                self.tx += stepX
+                self.ty += stepY
+                vx *= 0.925
+                vy *= 0.925
+                if hypot(vx, vy) < 22 {
+                    self.endGesture(delayMs: 30)
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+        }
+    }
+
+    /// Nudges camera smoothly when dragging a node within `46pt` of any viewport edge.
+    @discardableResult
+    func autoPanNearEdge(screenPoint: CGPoint, viewportSize: CGSize) -> Bool {
+        let edgeMargin: CGFloat = 46
+        let maxStep: CGFloat = 12
+        var dx: CGFloat = 0
+        var dy: CGFloat = 0
+        if screenPoint.x < edgeMargin {
+            dx = maxStep * (1 - max(0, screenPoint.x) / edgeMargin)
+        } else if screenPoint.x > viewportSize.width - edgeMargin {
+            dx = -maxStep * (1 - max(0, viewportSize.width - screenPoint.x) / edgeMargin)
+        }
+        if screenPoint.y < edgeMargin {
+            dy = maxStep * (1 - max(0, screenPoint.y) / edgeMargin)
+        } else if screenPoint.y > viewportSize.height - edgeMargin {
+            dy = -maxStep * (1 - max(0, viewportSize.height - screenPoint.y) / edgeMargin)
+        }
+        guard abs(dx) > 0.2 || abs(dy) > 0.2 else { return false }
+        tx += dx
+        ty += dy
+        return true
+    }
 
     func applyPan(dx: CGFloat, dy: CGFloat) {
         guard abs(dx) > 0.001 || abs(dy) > 0.001 else { return }
+        cancelInertia()
         tx += dx
         ty += dy
         recordGestureSample(screenTravel: hypot(dx, dy))
@@ -607,6 +663,7 @@ final class PinchPanCamera {
 
     /// Anchors `anchorInViewport` over the exact same stage point before and after zooming (`zero drift`).
     func applyFocalZoom(newScale: CGFloat, anchorInViewport: CGPoint) {
+        cancelInertia()
         let clamped = Self.clampScale(newScale)
         guard abs(clamped - scale) > 0.0001 else { return }
         let stageAnchor = screenToStage(anchorInViewport)

@@ -561,7 +561,8 @@ final class FolderSyncController {
         }
     }
 
-    func bindFolder(url: URL) {
+    @discardableResult
+    func bindFolder(url: URL) -> Bool {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
@@ -570,8 +571,20 @@ final class FolderSyncController {
             #if os(macOS)
             let bookmark = try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
             #else
-            let bookmark = try (try? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil))
-                ?? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            var bookmarkData: Data?
+            var coordError: NSError?
+            let coordinator = NSFileCoordinator()
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
+                bookmarkData = (try? coordinatedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+                    ?? (try? coordinatedURL.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil))
+            }
+            let bookmark: Data
+            if let data = bookmarkData {
+                bookmark = data
+            } else {
+                bookmark = try (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+                    ?? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+            }
             #endif
             defaults.set(bookmark, forKey: Self.bookmarkKey)
             hasBookmark = true
@@ -580,8 +593,10 @@ final class FolderSyncController {
             defaults.set(name, forKey: Self.folderDisplayKey)
             status = .idle(nil)
             Task { await syncNow() }
+            return true
         } catch {
             status = .failed("无法保存文件夹访问授权：\(error.localizedDescription)")
+            return false
         }
     }
 

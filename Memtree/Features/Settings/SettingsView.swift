@@ -21,6 +21,7 @@ struct SettingsView: View {
         ScrollView {
             Form {
                 UserProfileAndCheckInSection()
+                PowerToolsAndArchiveSection()
                 CloudSyncOverviewSection()
                 GeneralSettingsSection()
                 SystemAndPrivacySettingsSection()
@@ -38,6 +39,7 @@ struct SettingsView: View {
         #else
         Form {
             UserProfileAndCheckInSection()
+            PowerToolsAndArchiveSection()
             CloudSyncOverviewSection()
             GeneralSettingsSection()
             SystemAndPrivacySettingsSection()

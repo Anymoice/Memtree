@@ -204,7 +204,7 @@ extension AppModel {
                 let inserted = try outline.insertNode(documentID: docID, .lastChild(of: nil), content: finalTitle)
                 if let nid = inserted.id {
                     if !item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        try? outline.updateNode(nid, note: .some(item.body))
+                        _ = try? outline.updateNode(nid, note: .some(item.body))
                     }
                     if let urlStr = item.sourceURL, !urlStr.isEmpty {
                         try? outline.setNodeLink(nid, url: urlStr, title: "来源链接")

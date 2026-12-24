@@ -2649,6 +2649,12 @@ struct MindMapView: View {
     @State private var inspectedImageTarget: InspectedNodeImage?
     @State private var showBacklinksPopover = false
     @State private var visualExportFormat: MindMapVisualExportFormat?
+    @State private var activeStyleBrush: MindMapStyleBrush?
+    @State private var isPresenting = false
+    @State private var presentationIndex = 0
+    @State private var isAnnotatingCanvas = false
+    @State private var showBookmarksPopover = false
+    @State private var bookmarkedNodeIDs: [RowID] = []
 
     @State private var selected: RowID?
     @State private var isRootSelected = false
@@ -2985,6 +2991,14 @@ struct MindMapView: View {
 
             marqueeAndDragGhostLayer(isMarqueeActive: isMarqueeActive, layout: layout)
 
+            if isAnnotatingCanvas {
+                MindMapFreehandAnnotationLayer(
+                    documentID: store.documentID,
+                    isDrawingEnabled: isAnnotatingCanvas
+                )
+                .frame(width: vpSize.width, height: vpSize.height)
+            }
+
             if camera.isGestureActive {
                 hudScrollIndicators(layoutBounds: layout.bounds, visibleStage: visibleStage, viewportSize: vpSize, isDark: isDarkCanvas)
                     .allowsHitTesting(false)
@@ -2996,6 +3010,31 @@ struct MindMapView: View {
                     safeBottom: safeBottomForPopovers,
                     isDarkCanvas: isDarkCanvas
                 )
+            }
+
+            if isPresenting {
+                let ordered = store.tree.visibleRows(hoisted: store.hoisted).compactMap(\.node.id)
+                let curID = ordered.indices.contains(presentationIndex) ? ordered[presentationIndex] : ordered.first
+                let curTitle = curID.map { MindMapCanvas.nodeLabel($0, in: store.tree) } ?? rootTitle
+                let curNote = curID.flatMap { store.tree[$0]?.note }
+                VStack {
+                    Spacer()
+                    MindMapPresentationBar(
+                        orderedNodeIDs: ordered,
+                        currentIndex: $presentationIndex,
+                        currentTitle: curTitle,
+                        currentNote: curNote,
+                        onFocusIndex: { idx in
+                            guard ordered.indices.contains(idx) else { return }
+                            let target = ordered[idx]
+                            selectNodeInstant(target)
+                            scrollNodeIntoComfortZone(target, in: layout, viewportSize: vpSize, centerAlways: true)
+                        },
+                        onExit: { isPresenting = false }
+                    )
+                    .padding(.bottom, 76)
+                }
+                .frame(width: vpSize.width, height: vpSize.height)
             }
         }
         .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
@@ -4891,6 +4930,15 @@ struct MindMapView: View {
             selectedGroupID = nil
             multiSelected.removeAll()
 
+            if let brush = activeStyleBrush {
+                store.setTextColor(brush.textColor, ids: [id])
+                store.setHighlight(brush.highlight, ids: [id])
+                store.setCustomWidth(brush.customWidth, ids: [id])
+                selectNodeInstant(id)
+                Haptics.softTap(enabled: app.preferences.enableHaptics)
+                return
+            }
+
             if store.isRecallMode, frame.depth > 0 {
                 selectNodeInstant(id)
                 Haptics.softTap(enabled: app.preferences.enableHaptics)
@@ -5490,6 +5538,80 @@ struct MindMapView: View {
                     .contentShape(Circle())
             }
             .help("一键适应屏幕完整显示全部节点")
+
+            Divider().frame(height: 12)
+
+            Button {
+                bookmarkedNodeIDs = MindMapBookmarkStore.load(documentID: store.documentID)
+                showBookmarksPopover.toggle()
+            } label: {
+                Image(systemName: "bookmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(showBookmarksPopover ? Color.orange : Color.primary)
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("章节书签快速定位")
+            .popover(isPresented: $showBookmarksPopover) {
+                MindMapBookmarksPopover(
+                    documentID: store.documentID,
+                    tree: store.tree,
+                    selectedNodeID: selected,
+                    bookmarkedIDs: $bookmarkedNodeIDs
+                ) { targetID in
+                    showBookmarksPopover = false
+                    selectNodeInstant(targetID)
+                    scrollNodeIntoComfortZone(targetID, in: layout, viewportSize: viewportSize, centerAlways: true)
+                }
+            }
+
+            Button {
+                if activeStyleBrush != nil {
+                    activeStyleBrush = nil
+                } else if let sel = selected, let node = store.tree[sel] {
+                    activeStyleBrush = MindMapStyleBrush(from: node)
+                    app.info("格式刷已启用：点击任意节点刷入样式，再次点击退出")
+                } else {
+                    app.info("请先选中一个节点以吸取样式")
+                }
+            } label: {
+                Image(systemName: "paintbrush.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(activeStyleBrush != nil ? Color.accentColor : Color.primary)
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("节点格式刷（吸取并刷入颜色、高亮与宽度）")
+
+            Button {
+                isAnnotatingCanvas.toggle()
+            } label: {
+                Image(systemName: "pencil.tip.crop.circle")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(isAnnotatingCanvas ? Color.orange : Color.primary)
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("开启/关闭手写批注层（支持 Apple Pencil）")
+
+            Button {
+                isPresenting.toggle()
+                if isPresenting {
+                    presentationIndex = 0
+                    let ordered = store.tree.visibleRows(hoisted: store.hoisted).compactMap(\.node.id)
+                    if let first = ordered.first {
+                        selectNodeInstant(first)
+                        scrollNodeIntoComfortZone(first, in: layout, viewportSize: viewportSize, centerAlways: true)
+                    }
+                }
+            } label: {
+                Image(systemName: isPresenting ? "stop.circle.fill" : "play.rectangle")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(isPresenting ? Color.red : Color.primary)
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("导图演说 / 逐层复盘模式")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 5)

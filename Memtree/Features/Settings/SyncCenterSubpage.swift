@@ -432,12 +432,16 @@ struct ICloudSyncSubpage: View {
         .tint(Theme.monoToggleTint(colorScheme))
         .navigationTitle("iCloud 同步")
         #if os(iOS)
-        .sheet(isPresented: $isPickingFolder) {
-            IOSFolderDocumentPicker { url in
-                folderSync.bindFolder(url: url)
-                app.info("已绑定同步文件夹「\(url.lastPathComponent)」")
+        .onChange(of: isPickingFolder) { _, active in
+            guard active else { return }
+            IOSFolderPickerPresenter.shared.present { url in
+                isPickingFolder = false
+                if let url {
+                    if folderSync.bindFolder(url: url) {
+                        app.info("已绑定同步文件夹「\(url.lastPathComponent)」")
+                    }
+                }
             }
-            .ignoresSafeArea()
         }
         #else
         .fileImporter(
@@ -448,8 +452,9 @@ struct ICloudSyncSubpage: View {
             switch result {
             case .success(let urls):
                 if let first = urls.first {
-                    folderSync.bindFolder(url: first)
-                    app.info("已绑定同步文件夹「\(first.lastPathComponent)」")
+                    if folderSync.bindFolder(url: first) {
+                        app.info("已绑定同步文件夹「\(first.lastPathComponent)」")
+                    }
                 }
             case .failure(let error):
                 app.show(error)
@@ -465,31 +470,52 @@ struct ICloudSyncSubpage: View {
 }
 
 #if os(iOS)
-private struct IOSFolderDocumentPicker: UIViewControllerRepresentable {
-    let onPicked: (URL) -> Void
+/// Presents `UIDocumentPickerViewController(forOpeningContentTypes: [.folder])` directly on the
+/// topmost UIViewController instead of wrapping it inside a SwiftUI `.sheet`, avoiding the iOS 17+/26
+/// remote-VC bug where tapping "Open / 选择" silently drops the callback or fails to dismiss.
+@MainActor
+private final class IOSFolderPickerPresenter: NSObject, UIDocumentPickerDelegate {
+    static let shared = IOSFolderPickerPresenter()
+    private var completion: ((URL?) -> Void)?
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onPicked: onPicked)
-    }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPicked: (URL) -> Void
-        init(onPicked: @escaping (URL) -> Void) { self.onPicked = onPicked }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let first = urls.first {
-                onPicked(first)
-            }
+    func present(completion: @escaping (URL?) -> Void) {
+        self.completion = completion
+        guard let topVC = Self.topViewController() else {
+            completion(nil)
+            self.completion = nil
+            return
         }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = self
+        topVC.present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let picked = urls.first
+        let cb = completion
+        completion = nil
+        cb?(picked)
+        controller.dismiss(animated: true)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        let cb = completion
+        completion = nil
+        cb?(nil)
+        controller.dismiss(animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let window = activeScene?.windows.first(where: { $0.isKeyWindow }) ?? activeScene?.windows.first
+        var vc = window?.rootViewController
+        while let presented = vc?.presentedViewController {
+            vc = presented
+        }
+        return vc
     }
 }
 #endif
