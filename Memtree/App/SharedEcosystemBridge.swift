@@ -195,7 +195,7 @@ extension AppModel {
         case .inboxMindMap:
             do {
                 let inboxDoc: Document
-                if let existing = library.documents.first(where: { $0.title == "收集箱" && !$0.isCardOnly }) {
+                if let existing = library.documents.first(where: { $0.title == "收集箱" && !$0.isCardDeck }) {
                     inboxDoc = existing
                 } else {
                     inboxDoc = try outline.createDocument(title: "收集箱")

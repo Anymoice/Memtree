@@ -749,10 +749,11 @@ struct MindMapBottomBar: View {
                         Label("移至中心主题下", systemImage: "house")
                     }
                     Divider()
-                    ForEach(store.tree.nodes.filter { n in
+                    let moveTargets = Array(store.tree.nodes.values.filter { n in
                         guard let nid = n.id else { return false }
                         return !multiSelected.contains(nid)
-                    }.prefix(25), id: \.id) { target in
+                    }.prefix(25))
+                    ForEach(moveTargets, id: \.id) { target in
                         if let tid = target.id {
                             Button {
                                 store.batchMoveNodes(multiSelected, toParentID: tid)

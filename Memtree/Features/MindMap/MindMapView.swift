@@ -1854,7 +1854,7 @@ struct MindMapCanvas: View {
             let effectiveTextColor = style.isDone ? baseTextColor.opacity(0.55) : baseTextColor
             var titleText: Text
             if InlineRichText.containsInlineMarkup(rawNodeContent) {
-                let baseTag: Int = node?.textColor?.rawValue.hashValue ?? (isRoot ? 1 : (rainbowResolved != nil ? frame.branchIndex + 100 : 0))
+                let baseTag: Int = node?.textColor?.rawValue.hashValue ?? (isRoot ? 1 : (rainbowResolved != nil ? (frame.branchIndex ?? 0) + 100 : 0))
                 let colorTag = baseTag ^ (style.isDone ? 0x55AA : 0)
                 let attr = MindMapAttributedTextCache.shared.attributedString(
                     for: rawNodeContent,
@@ -3290,10 +3290,11 @@ struct MindMapView: View {
                             occlusion: occPayload
                         )
                         do {
+                            let docTitle = store.document?.title ?? ""
                             let res = try app.outline.createStandaloneCard(
                                 deckID: nil,
-                                newDeckTitle: store.document.title.isEmpty ? "导图遮挡卡" : "\(store.document.title) · 遮挡卡",
-                                folderID: store.document.folderID,
+                                newDeckTitle: docTitle.isEmpty ? "导图遮挡卡" : "\(docTitle) · 遮挡卡",
+                                folderID: store.document?.folderID,
                                 payload: cardPayload
                             )
                             app.info("已生成图片遮挡卡至「\(res.deck.title)」")

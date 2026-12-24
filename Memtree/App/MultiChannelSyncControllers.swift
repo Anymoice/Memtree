@@ -1149,7 +1149,7 @@ enum PreSyncConflictBackup {
         do {
             let local = try repo.exportSnapshot()
             guard !local.records.isEmpty else { return }
-            let appSupport = try AppPaths.appSupportDirectory()
+            let appSupport = try AppPaths.applicationSupport()
             let dir = appSupport.appendingPathComponent("ConflictBackups", isDirectory: true)
             let fm = FileManager.default
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
