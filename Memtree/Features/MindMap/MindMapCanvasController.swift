@@ -611,7 +611,6 @@ final class PinchPanCamera {
         guard speed > 140 else { return }
         var vx = min(max(velocityPointsPerSec.x, -3200), 3200)
         var vy = min(max(velocityPointsPerSec.y, -3200), 3200)
-        beginGesture()
         inertiaTask = Task { @MainActor [weak self] in
             let dt: CGFloat = 1.0 / 120.0
             while !Task.isCancelled, let self {
@@ -622,7 +621,6 @@ final class PinchPanCamera {
                 vx *= 0.925
                 vy *= 0.925
                 if hypot(vx, vy) < 22 {
-                    self.endGesture(delayMs: 30)
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(8))

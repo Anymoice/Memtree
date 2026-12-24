@@ -9,14 +9,12 @@ import PencilKit
 struct MindMapStyleBrush: Sendable, Equatable {
     var textColor: NodeColor?
     var highlight: NodeColor?
-    var textStyle: TextStyle
     var markers: [NodeMarker]
     var customWidth: Int?
 
     init(from node: OutlineNode) {
         self.textColor = node.textColor
         self.highlight = node.highlight
-        self.textStyle = node.textStyle
         self.markers = node.markerList
         self.customWidth = node.customWidth
     }

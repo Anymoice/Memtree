@@ -16,58 +16,40 @@ struct FSRSOptimizationSummary: Sendable {
 enum FSRSLocalOptimizer {
     /// Analyzes local `review_logs` to fit personalized FSRS-5 retention and initial-stability multipliers.
     static func analyze(database: AppDatabase) throws -> FSRSOptimizationSummary {
-        try database.reader.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT rating, elapsed_days, scheduled_days
-                FROM review_logs
-                ORDER BY reviewed_at DESC
-                LIMIT 2000
-                """)
-            let total = rows.count
-            guard total >= 20 else {
-                return FSRSOptimizationSummary(
-                    totalLogs: total,
-                    observedRetention: 0.90,
-                    suggestedRetention: 0.90,
-                    suggestedWeights: .default,
-                    insight: "当前复习样本（\(total) 条）较少，建议累积满 20 次以上复习后再拟合个人专属记忆曲线。"
-                )
-            }
-
-            var passed = 0
-            var easyCount = 0
-            var hardCount = 0
-            for r in rows {
-                let rating: Int = r["rating"] ?? 3
-                if rating >= 2 { passed += 1 }
-                if rating == 4 { easyCount += 1 }
-                if rating <= 2 { hardCount += 1 }
-            }
-
-            let retention = Double(passed) / Double(total)
-            let easyRatio = Double(easyCount) / Double(total)
-            let hardRatio = Double(hardCount) / Double(total)
-
-            // Scale initial stability gently according to observed mastery
-            let stabilityScale = min(max(1.0 + (easyRatio - hardRatio) * 0.35, 0.72), 1.35)
-            var weights = FSRSParameters.default.weights
-            if weights.count >= 4 {
-                for i in 0..<4 {
-                    weights[i] = max(0.1, weights[i] * stabilityScale)
-                }
-            }
-            let targetRetention = min(max(round((retention * 0.5 + 0.45) * 100) / 100.0, 0.82), 0.95)
-            let fitted = (try? FSRSParameters(weights: weights, desiredRetention: targetRetention)) ?? .default
-            let pct = Int((retention * 100).rounded())
-            let insight = "基于你最近 \(total) 次真实复习（实际保持率 \(pct)%），已微调初始稳定性系数 ×\(String(format: "%.2f", stabilityScale))，建议目标保持率 \(Int(targetRetention * 100))%。"
+        let logSummary = try ReviewAnalyticsSupport.recentRatingSummary(database: database, limit: 2000)
+        let total = logSummary.total
+        guard total >= 20 else {
             return FSRSOptimizationSummary(
                 totalLogs: total,
-                observedRetention: retention,
-                suggestedRetention: targetRetention,
-                suggestedWeights: fitted,
-                insight: insight
+                observedRetention: 0.90,
+                suggestedRetention: 0.90,
+                suggestedWeights: .default,
+                insight: "当前复习样本（\(total) 条）较少，建议累积满 20 次以上复习后再拟合个人专属记忆曲线。"
             )
         }
+
+        let retention = Double(logSummary.passed) / Double(total)
+        let easyRatio = Double(logSummary.easy) / Double(total)
+        let hardRatio = Double(logSummary.hard) / Double(total)
+
+        let stabilityScale = min(max(1.0 + (easyRatio - hardRatio) * 0.35, 0.72), 1.35)
+        var weights = FSRSParameters.default.weights
+        if weights.count >= 4 {
+            for i in 0..<4 {
+                weights[i] = max(0.1, weights[i] * stabilityScale)
+            }
+        }
+        let targetRetention = min(max(round((retention * 0.5 + 0.45) * 100) / 100.0, 0.82), 0.95)
+        let fitted = (try? FSRSParameters(weights: weights, desiredRetention: targetRetention)) ?? .default
+        let pct = Int((retention * 100).rounded())
+        let insight = "基于你最近 \(total) 次真实复习（实际保持率 \(pct)%），已微调初始稳定性系数 ×\(String(format: "%.2f", stabilityScale))，建议目标保持率 \(Int(targetRetention * 100))%。"
+        return FSRSOptimizationSummary(
+            totalLogs: total,
+            observedRetention: retention,
+            suggestedRetention: targetRetention,
+            suggestedWeights: fitted,
+            insight: insight
+        )
     }
 }
 
@@ -307,22 +289,7 @@ struct HandsFreeAudioReviewSheet: View {
 
     private func loadDueCards() {
         guard let db = app.database else { return }
-        let items: [(String, String)] = (try? db.reader.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT n.content, n.note
-                FROM cards c
-                JOIN outline_nodes n ON n.id = c.node_id
-                WHERE c.suspended = 0
-                ORDER BY c.due ASC
-                LIMIT 60
-                """)
-            return rows.map { row in
-                let front: String = row["content"] ?? ""
-                let back: String = row["note"] ?? ""
-                return (InlineRichText.plainDisplayText(front), InlineRichText.plainDisplayText(back))
-            }
-        }) ?? []
-        player.cards = items
+        player.cards = (try? ReviewAnalyticsSupport.audioReviewCards(database: db, limit: 60)) ?? []
     }
 }
 
@@ -404,12 +371,7 @@ struct ReviewLoadBalancerSheet: View {
         guard let db = app.database else { return }
         let startToday = Calendar.current.startOfDay(for: .now)
         var buckets = Array(repeating: 0, count: 30)
-        let dueDates: [Date] = (try? db.reader.read { db in
-            try Date.fetchAll(db, sql: """
-                SELECT due FROM cards
-                WHERE suspended = 0 AND state >= 2 AND due >= ? AND due < ?
-                """, arguments: [startToday, startToday.addingTimeInterval(30 * 86_400)])
-        }) ?? []
+        let dueDates = (try? ReviewAnalyticsSupport.dueDatesNext30Days(database: db, startOfToday: startToday)) ?? []
         for d in dueDates {
             let idx = max(0, min(29, Int(d.timeIntervalSince(startToday) / 86_400)))
             buckets[idx] += 1
@@ -420,29 +382,11 @@ struct ReviewLoadBalancerSheet: View {
     private func runLoadBalancer() {
         guard let db = app.database else { return }
         let startToday = Calendar.current.startOfDay(for: .now)
-        let avg = max(8, dailyCounts.reduce(0) { $0 + $1.count } / max(1, dailyCounts.count))
-        let threshold = Int(Double(avg) * 1.45)
-        var shifted = 0
-
-        try? db.writer.write { db in
-            for day in 1..<28 {
-                guard dailyCounts[day].count > threshold else { continue }
-                let excess = dailyCounts[day].count - avg
-                let dayStart = startToday.addingTimeInterval(Double(day) * 86_400)
-                let dayEnd = dayStart.addingTimeInterval(86_400)
-                let ids = try RowID.fetchAll(db, sql: """
-                    SELECT id FROM cards
-                    WHERE suspended = 0 AND state >= 2 AND due >= ? AND due < ?
-                    LIMIT ?
-                    """, arguments: [dayStart, dayEnd, max(1, excess / 2)])
-                for (i, cid) in ids.enumerated() {
-                    let deltaDays: Double = (i % 2 == 0) ? 1 : -1
-                    let newDue = dayStart.addingTimeInterval(deltaDays * 86_400 + 3600 * 9)
-                    try db.execute(sql: "UPDATE cards SET due = ?, updated_at = ? WHERE id = ?", arguments: [newDue, Date.now, cid])
-                    shifted += 1
-                }
-            }
-        }
+        let shifted = (try? ReviewAnalyticsSupport.balancePeakReviewDays(
+            database: db,
+            dailyCounts: dailyCounts.map(\.count),
+            startOfToday: startToday
+        )) ?? 0
         reloadForecast()
         balancedMessage = shifted > 0 ? "已平滑分散 \(shifted) 张高峰日到期卡片！" : "当前未来 30 天负荷已非常均衡，无需调整。"
     }

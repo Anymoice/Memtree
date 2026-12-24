@@ -3013,7 +3013,7 @@ struct MindMapView: View {
             }
 
             if isPresenting {
-                let ordered = store.tree.visibleRows(hoisted: store.hoisted).compactMap(\.node.id)
+                let ordered = store.tree.visibleRows(hoisted: store.hoisted).map(\.id)
                 let curID = ordered.indices.contains(presentationIndex) ? ordered[presentationIndex] : ordered.first
                 let curTitle = curID.map { MindMapCanvas.nodeLabel($0, in: store.tree) } ?? rootTitle
                 let curNote = curID.flatMap { store.tree[$0]?.note }
@@ -5598,7 +5598,7 @@ struct MindMapView: View {
                 isPresenting.toggle()
                 if isPresenting {
                     presentationIndex = 0
-                    let ordered = store.tree.visibleRows(hoisted: store.hoisted).compactMap(\.node.id)
+                    let ordered = store.tree.visibleRows(hoisted: store.hoisted).map(\.id)
                     if let first = ordered.first {
                         selectNodeInstant(first)
                         scrollNodeIntoComfortZone(first, in: layout, viewportSize: viewportSize, centerAlways: true)

@@ -187,3 +187,86 @@ extension OutlineRepository {
         }
     }
 }
+
+// MARK: - Review Analytics, Audio Review & Load Balancer Queries (`v0.19.0`)
+
+public enum ReviewAnalyticsSupport {
+    public struct RatingLogSummary: Sendable {
+        public var total: Int
+        public var passed: Int
+        public var easy: Int
+        public var hard: Int
+    }
+
+    public static func recentRatingSummary(database: AppDatabase, limit: Int = 2000) throws -> RatingLogSummary {
+        try database.reader.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT rating FROM review_logs ORDER BY reviewed_at DESC LIMIT ?
+                """, arguments: [limit])
+            var passed = 0
+            var easy = 0
+            var hard = 0
+            for r in rows {
+                let rating: Int = r["rating"] ?? 3
+                if rating >= 2 { passed += 1 }
+                if rating == 4 { easy += 1 }
+                if rating <= 2 { hard += 1 }
+            }
+            return RatingLogSummary(total: rows.count, passed: passed, easy: easy, hard: hard)
+        }
+    }
+
+    public static func audioReviewCards(database: AppDatabase, limit: Int = 60) throws -> [(prompt: String, answer: String)] {
+        try database.reader.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT n.content, n.note
+                FROM cards c
+                JOIN outline_nodes n ON n.id = c.node_id
+                WHERE c.suspended = 0
+                ORDER BY c.due ASC
+                LIMIT ?
+                """, arguments: [limit])
+            return rows.map { row in
+                let front: String = row["content"] ?? ""
+                let back: String = row["note"] ?? ""
+                return (InlineRichText.plainDisplayText(front), InlineRichText.plainDisplayText(back))
+            }
+        }
+    }
+
+    public static func dueDatesNext30Days(database: AppDatabase, startOfToday: Date) throws -> [Date] {
+        try database.reader.read { db in
+            try Date.fetchAll(db, sql: """
+                SELECT due FROM cards
+                WHERE suspended = 0 AND state >= 2 AND due >= ? AND due < ?
+                """, arguments: [startOfToday, startOfToday.addingTimeInterval(30 * 86_400)])
+        }
+    }
+
+    public static func balancePeakReviewDays(database: AppDatabase, dailyCounts: [Int], startOfToday: Date) throws -> Int {
+        let avg = max(8, dailyCounts.reduce(0, +) / max(1, dailyCounts.count))
+        let threshold = Int(Double(avg) * 1.45)
+        var shifted = 0
+        try database.writer.write { db in
+            for day in 1..<min(28, dailyCounts.count) {
+                guard dailyCounts[day] > threshold else { continue }
+                let excess = dailyCounts[day] - avg
+                let dayStart = startOfToday.addingTimeInterval(Double(day) * 86_400)
+                let dayEnd = dayStart.addingTimeInterval(86_400)
+                let ids = try RowID.fetchAll(db, sql: """
+                    SELECT id FROM cards
+                    WHERE suspended = 0 AND state >= 2 AND due >= ? AND due < ?
+                    LIMIT ?
+                    """, arguments: [dayStart, dayEnd, max(1, excess / 2)])
+                for (i, cid) in ids.enumerated() {
+                    let deltaDays: Double = (i % 2 == 0) ? 1 : -1
+                    let newDue = dayStart.addingTimeInterval(deltaDays * 86_400 + 3600 * 9)
+                    try db.execute(sql: "UPDATE cards SET due = ?, updated_at = ? WHERE id = ?", arguments: [newDue, Date.now, cid])
+                    shifted += 1
+                }
+            }
+        }
+        return shifted
+    }
+}
+
