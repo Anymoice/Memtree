@@ -703,6 +703,82 @@ struct MindMapBottomBar: View {
                     onBatchMakeCardsForSelected(multiSelected)
                 }
 
+                Menu {
+                    Section("批量文字颜色") {
+                        Button("默认颜色") { store.setTextColor(nil, ids: multiSelected) }
+                        ForEach(NodeColor.allCases, id: \.self) { c in
+                            Button {
+                                store.setTextColor(c, ids: multiSelected)
+                            } label: {
+                                Label { Text(c.title) } icon: { c.swatchImage }
+                            }
+                        }
+                    }
+                    Section("批量荧光高亮") {
+                        Button("清除高亮") { store.setHighlight(nil, ids: multiSelected) }
+                        ForEach(NodeColor.allCases, id: \.self) { h in
+                            Button {
+                                store.setHighlight(h, ids: multiSelected)
+                            } label: {
+                                Label { Text(h.title) } icon: { h.swatchImage }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "paintpalette")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("改色")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 9)
+                    .frame(height: Self.capsuleHeight)
+                    .background(Capsule().fill(wellBackground))
+                    .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("批量修改所选节点颜色或高亮")
+
+                Menu {
+                    Button {
+                        try? store.outline.batchMoveNodes(nodeIDs: multiSelected, toParentID: nil)
+                        onCancelModes()
+                    } label: {
+                        Label("移至中心主题下", systemImage: "house")
+                    }
+                    Divider()
+                    ForEach(store.tree.nodes.filter { n in
+                        guard let nid = n.id else { return false }
+                        return !multiSelected.contains(nid)
+                    }.prefix(25), id: \.id) { target in
+                        if let tid = target.id {
+                            Button {
+                                try? store.outline.batchMoveNodes(nodeIDs: multiSelected, toParentID: tid)
+                                onCancelModes()
+                            } label: {
+                                Text(String(InlineRichText.plainDisplayText(target.content).prefix(26)))
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "arrow.right.arrow.left")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("移动")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 9)
+                    .frame(height: Self.capsuleHeight)
+                    .background(Capsule().fill(wellBackground))
+                    .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("将框选节点批量迁移至其他分支")
+
                 Button {
                     showMarkerPopover.toggle()
                 } label: {

@@ -270,7 +270,10 @@ public struct MindMapImporter: Sendable {
     // MARK: - 1. XMind (.xmind ZIP: content.json or content.xml)
 
     public static func parseXMind(at url: URL, fallbackTitle: String = "XMind 导图") throws -> [ParsedMindMap] {
-        guard let archive = try? Archive(url: url, accessMode: .read) else {
+        let archive: Archive
+        do {
+            archive = try Archive(url: url, accessMode: .read)
+        } catch {
             throw MindMapImportError.invalidXMindArchive
         }
         if let jsonEntry = archive["content.json"] {

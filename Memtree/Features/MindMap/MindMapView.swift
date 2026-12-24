@@ -376,6 +376,7 @@ private struct InlineNodeEditorView: View {
     let isSemibold: Bool
     let isItalic: Bool
     let textColor: Color
+    var database: AppDatabase? = nil
     let onCommit: (RowID, String, Int) -> Void
     let onCancel: () -> Void
     let onSwitchToNote: () -> Void
@@ -384,6 +385,9 @@ private struct InlineNodeEditorView: View {
     @State private var draft: String
     @State private var typedCount = 0
     @State private var didFinish = false
+    @State private var selectionRange: NSRange? = nil
+    @State private var showWikiLinkPicker = false
+    @State private var didAutoPromptWikiLink = false
 
     init(
         nodeID: RowID,
@@ -394,6 +398,7 @@ private struct InlineNodeEditorView: View {
         isSemibold: Bool,
         isItalic: Bool,
         textColor: Color,
+        database: AppDatabase? = nil,
         onCommit: @escaping (RowID, String, Int) -> Void,
         onCancel: @escaping () -> Void,
         onSwitchToNote: @escaping () -> Void,
@@ -407,6 +412,7 @@ private struct InlineNodeEditorView: View {
         self.isSemibold = isSemibold
         self.isItalic = isItalic
         self.textColor = textColor
+        self.database = database
         self.onCommit = onCommit
         self.onCancel = onCancel
         self.onSwitchToNote = onSwitchToNote
@@ -436,10 +442,55 @@ private struct InlineNodeEditorView: View {
                 finishCommit()
                 onSwitchToNote()
             },
-            onDeleteAtStart: onDeleteAtStart
+            onDeleteAtStart: onDeleteAtStart,
+            onSelectionChange: { range in
+                selectionRange = range
+            }
         )
         .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+        .overlay(alignment: .topLeading) {
+            if database != nil {
+                MindMapInlineRichFormatStrip(
+                    draftText: $draft,
+                    selectionRange: selectionRange,
+                    onOpenWikiLinkPicker: { showWikiLinkPicker = true },
+                    onAppliedCloze: {}
+                )
+                .fixedSize()
+                .offset(y: -38)
+            }
+        }
+        .onChange(of: draft) { oldValue, newValue in
+            if database != nil,
+               !didAutoPromptWikiLink,
+               newValue.hasSuffix("[["),
+               !oldValue.hasSuffix("[[") {
+                didAutoPromptWikiLink = true
+                showWikiLinkPicker = true
+            } else if !newValue.hasSuffix("[[") {
+                didAutoPromptWikiLink = false
+            }
+        }
+        .sheet(isPresented: $showWikiLinkPicker) {
+            if let database {
+                WikiLinkPickerSheet(
+                    database: database,
+                    excludeNodeID: nodeID > 0 ? nodeID : nil
+                ) { candidate in
+                    let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                    if draft.hasSuffix("[[") {
+                        draft = String(draft.dropLast(2)) + token
+                    } else if let r = selectionRange,
+                              r.location >= 0,
+                              r.location + r.length <= (draft as NSString).length {
+                        draft = (draft as NSString).replacingCharacters(in: r, with: token)
+                    } else {
+                        draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + token
+                    }
+                }
+            }
+        }
         .onDisappear {
             if !didFinish {
                 didFinish = true
@@ -739,7 +790,7 @@ struct MindMapCanvas: View {
 
     static func nodeLabel(_ id: RowID, in tree: OutlineTree) -> String {
         guard let n = tree[id] else { return "" }
-        let stripped = MathAndMediaFormatter.stripImageMarkdown(ClozeRenderer.plainText(n.content))
+        let stripped = MathAndMediaFormatter.stripImageMarkdown(InlineRichText.plainDisplayText(ClozeRenderer.plainText(n.content)))
         let formatted = MathAndMediaFormatter.formatInlineMath(stripped)
         if formatted.isEmpty {
             return MathAndMediaFormatter.extractImageFilenames(n.content).isEmpty ? " " : "📷 图片"
@@ -1795,14 +1846,35 @@ struct MindMapCanvas: View {
                 cursorX += ceil(pSize.width) + 5
             }
 
+            let rawNodeContent = (isRoot && root == nil)
+                ? rootTitle
+                : MathAndMediaFormatter.stripImageMarkdown(node?.content ?? (id.map(label) ?? rootTitle))
             let titleString = (isRoot && root == nil) ? rootTitle : (id.map(label) ?? rootTitle)
             let baseTextColor = node?.textColor?.color ?? defaultNodeTextColor
             let effectiveTextColor = style.isDone ? baseTextColor.opacity(0.55) : baseTextColor
-            var titleText = Text(titleString)
-                .font(style.font)
-                .foregroundStyle(effectiveTextColor)
-            if style.textStyle.contains(.underline) { titleText = titleText.underline() }
-            if style.textStyle.contains(.strikethrough) || style.isDone { titleText = titleText.strikethrough() }
+            var titleText: Text
+            if InlineRichText.containsInlineMarkup(rawNodeContent) {
+                let colorTag = (node?.textColor?.rawValue.hashValue ?? (isRoot ? 1 : (rainbowResolved != nil ? frame.branchIndex + 100 : 0))) ^ (style.isDone ? 0x55AA : 0)
+                let attr = MindMapAttributedTextCache.shared.attributedString(
+                    for: rawNodeContent,
+                    fontSize: style.fontSize,
+                    isBold: style.isBold,
+                    isSemibold: style.isSemibold,
+                    isItalic: style.textStyle.contains(.italic),
+                    isUnderline: style.textStyle.contains(.underline),
+                    isStrike: style.textStyle.contains(.strikethrough) || style.isDone,
+                    baseColor: effectiveTextColor,
+                    colorHash: colorTag,
+                    isDark: palette.isDark
+                )
+                titleText = Text(attr)
+            } else {
+                titleText = Text(titleString)
+                    .font(style.font)
+                    .foregroundStyle(effectiveTextColor)
+                if style.textStyle.contains(.underline) { titleText = titleText.underline() }
+                if style.textStyle.contains(.strikethrough) || style.isDone { titleText = titleText.strikethrough() }
+            }
 
             let availTitleWidth = max(24, contentMaxX - cursorX - style.trailingAccessoryWidth)
             let resolvedTitle = nodeCtx.resolve(titleText)
@@ -2557,6 +2629,14 @@ private enum CanvasTapTarget: Equatable {
     case group(String)
 }
 
+private struct InspectedNodeImage: Identifiable {
+    let id = UUID()
+    let nodeID: RowID
+    let title: String
+    let filename: String
+    let width: CGFloat
+}
+
 struct MindMapView: View {
     @Environment(AppModel.self) private var app
     @Bindable var store: DocumentStore
@@ -2565,6 +2645,9 @@ struct MindMapView: View {
     private var sceneGraph: MindMapSceneGraph { store.mindMapSceneGraph }
     @State private var lastKnownViewportSize: CGSize = CGSize(width: 960, height: 640)
     @State private var asyncImageRevision: Int = 0
+    @State private var inspectedImageTarget: InspectedNodeImage?
+    @State private var showBacklinksPopover = false
+    @State private var visualExportFormat: MindMapVisualExportFormat?
 
     @State private var selected: RowID?
     @State private var isRootSelected = false
@@ -2637,7 +2720,7 @@ struct MindMapView: View {
         let tree = store.tree
         let root = store.hoisted
         let title = rootTitle
-        let useFastEstimate = tree.nodes.count > 420
+        let useFastEstimate = tree.nodes.count > 240
 
         return sceneGraph.sync(
             tree: tree,
@@ -3190,6 +3273,46 @@ struct MindMapView: View {
                 allowsMultipleSelection: false,
                 onCompletion: handleImageImporterResult
             )
+            .sheet(item: $inspectedImageTarget) { target in
+                NodeImageInspectorSheet(
+                    nodeID: target.nodeID,
+                    nodeTitle: target.title,
+                    imageFilename: target.filename,
+                    initialNodeWidth: target.width,
+                    onApplyNodeWidth: { newW in
+                        store.setCustomWidth(Int(newW.rounded()), ids: [target.nodeID])
+                    },
+                    onCreateOcclusionCard: { occPayload in
+                        let cardPayload = StandaloneCardPayload(
+                            kind: .imageOcclusion,
+                            front: target.title.isEmpty ? "导图图片遮挡" : target.title,
+                            back: "",
+                            extra: "",
+                            occlusion: occPayload
+                        )
+                        do {
+                            let res = try app.outline.createStandaloneCard(
+                                deckID: nil,
+                                newDeckTitle: store.document.title.isEmpty ? "导图遮挡卡" : "\(store.document.title) · 遮挡卡",
+                                folderID: store.document.folderID,
+                                payload: cardPayload
+                            )
+                            app.info("已生成图片遮挡卡至「\(res.deck.title)」")
+                        } catch {
+                            app.show(error)
+                        }
+                    }
+                )
+            }
+            .sheet(item: $visualExportFormat) { fmt in
+                let selTitle = selected.map { MindMapCanvas.nodeLabel($0, in: store.tree) }
+                MindMapVisualExportSheet(
+                    initialFormat: fmt,
+                    selectedBranchTitle: selTitle
+                ) { cfg in
+                    executeVisualExport(cfg, fullLayout: layout)
+                }
+            }
             .background(resolvedPalette.canvas.ignoresSafeArea())
             .environment(\.colorScheme, isDarkCanvas ? .dark : .light)
             .focusable(store.viewMode != .outline && !isAnyInlineEditorActive && !store.isSearchingMap)
@@ -3934,6 +4057,56 @@ struct MindMapView: View {
                                 deleteNodeBranch(id)
                             }
                         )
+
+                        // Outgoing [[wiki-links]] jump chips & incoming backlinks indicator
+                        let selNode = store.tree[selID]
+                        let outLinks = selNode.map { InlineRichText.extractWikiLinks($0.content + "\n" + $0.note) } ?? []
+                        let backlinks = (try? app.outline.backlinks(toNodeID: selID)) ?? []
+                        if !outLinks.isEmpty || !backlinks.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(Array(outLinks.prefix(3).enumerated()), id: \.offset) { _, link in
+                                    Button {
+                                        if let tid = link.targetNodeID,
+                                           let loc = try? app.outline.nodeLocation(nodeID: tid) {
+                                            app.open(loc.documentID, revealing: tid)
+                                        }
+                                    } label: {
+                                        Label(String(link.title.prefix(14)), systemImage: "arrow.up.right.square.fill")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(Color(hex: 0x4F46E5), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("跳转至双链节点「\(link.title)」")
+                                }
+                                if !backlinks.isEmpty {
+                                    Button {
+                                        showBacklinksPopover.toggle()
+                                    } label: {
+                                        Label("反链 \(backlinks.count)", systemImage: "arrow.uturn.left.circle.fill")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(Color(hex: 0x4F46E5))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(.ultraThinMaterial, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(Color(hex: 0x4F46E5).opacity(0.45), lineWidth: 0.8))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .popover(isPresented: $showBacklinksPopover) {
+                                        NodeBacklinksPopover(backlinks: backlinks) { ref in
+                                            showBacklinksPopover = false
+                                            app.open(ref.sourceDocumentID, revealing: ref.sourceNodeID)
+                                        }
+                                    }
+                                }
+                            }
+                            .position(
+                                x: min(max(screenRect.midX, 96), max(96, viewportSize.width - 96)),
+                                y: min(screenRect.maxY + 20, max(44, viewportSize.height - safeBottom - 24))
+                            )
+                        }
                     }
                 }
             }
@@ -4058,6 +4231,7 @@ struct MindMapView: View {
                         isSemibold: style.isSemibold,
                         isItalic: style.textStyle.contains(.italic),
                         textColor: effectiveEditTextColor,
+                        database: app.database,
                         onCommit: commitEdit,
                         onCancel: {
                             initialEditSeed = nil
@@ -4731,6 +4905,20 @@ struct MindMapView: View {
                 lastTapTarget = .node(id)
                 lastTapTimestamp = now
                 beginInlineNoteEditing(id)
+                return
+            }
+
+            if let node = store.tree[id],
+               let firstImg = MathAndMediaFormatter.extractImageFilenames(node.content).first,
+               pt.y > rect.minY + 30,
+               pt.y <= rect.minY + 34 + MapNodeStyle.imageThumbnailHeight + 10 {
+                selectNodeInstant(id)
+                inspectedImageTarget = InspectedNodeImage(
+                    nodeID: id,
+                    title: MindMapCanvas.nodeLabel(id, in: store.tree),
+                    filename: firstImg,
+                    width: CGFloat(node.customWidth ?? 220)
+                )
                 return
             }
 
@@ -5479,11 +5667,16 @@ struct MindMapView: View {
 
     // MARK: - Export (PNG / Vector PDF) & Native Share
 
-    private func makeExportCanvas(layout: MindMapLayout.Result) -> MindMapCanvas {
+    private func makeExportCanvas(
+        layout: MindMapLayout.Result,
+        exportRoot: RowID? = nil,
+        exportTitle: String? = nil,
+        transparentBackground: Bool = false
+    ) -> MindMapCanvas {
         MindMapCanvas(
             tree: store.tree,
-            root: store.hoisted,
-            rootTitle: rootTitle,
+            root: exportRoot ?? store.hoisted,
+            rootTitle: exportTitle ?? rootTitle,
             structure: store.mapStructure,
             theme: store.mapTheme,
             nodeShape: store.mapNodeShape,
@@ -5501,21 +5694,35 @@ struct MindMapView: View {
             mastery: store.mastery,
             heatmap: store.heatmap,
             showGrid: false,
+            drawsBackground: !transparentBackground,
             precomputedLayout: layout,
             visibleCanvasRect: nil,
             canvasMargin: MindMapCanvas.compactMargin
         )
     }
 
-    private func renderPNGData(layout: MindMapLayout.Result) -> Data? {
-        let renderer = ImageRenderer(content: makeExportCanvas(layout: layout))
+    private func renderPNGData(
+        layout: MindMapLayout.Result,
+        exportRoot: RowID? = nil,
+        exportTitle: String? = nil,
+        transparentBackground: Bool = false,
+        preferredScale: CGFloat = 2.0
+    ) -> Data? {
+        let renderer = ImageRenderer(
+            content: makeExportCanvas(
+                layout: layout,
+                exportRoot: exportRoot,
+                exportTitle: exportTitle,
+                transparentBackground: transparentBackground
+            )
+        )
         let cm = MindMapCanvas.compactMargin
         let naturalMax = max(
             layout.bounds.width + cm.x * 2,
             layout.bounds.height + cm.y * 2,
             1
         )
-        renderer.scale = min(2.0, max(0.35, 12_000.0 / naturalMax))
+        renderer.scale = min(preferredScale, max(0.35, 14_000.0 / naturalMax))
         #if os(macOS)
         return renderer.nsImage.flatMap { image -> Data? in
             guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
@@ -5526,8 +5733,19 @@ struct MindMapView: View {
         #endif
     }
 
-    private func renderVectorPDFData(layout: MindMapLayout.Result) -> Data? {
-        let renderer = ImageRenderer(content: makeExportCanvas(layout: layout))
+    private func renderVectorPDFData(
+        layout: MindMapLayout.Result,
+        exportRoot: RowID? = nil,
+        exportTitle: String? = nil
+    ) -> Data? {
+        let renderer = ImageRenderer(
+            content: makeExportCanvas(
+                layout: layout,
+                exportRoot: exportRoot,
+                exportTitle: exportTitle,
+                transparentBackground: false
+            )
+        )
         let pdfData = NSMutableData()
         renderer.render { size, renderInContext in
             var mediaBox = CGRect(
@@ -5544,20 +5762,68 @@ struct MindMapView: View {
         return pdfData.length > 0 ? (pdfData as Data) : nil
     }
 
+    private func executeVisualExport(_ cfg: MindMapVisualExportConfig, fullLayout: MindMapLayout.Result) {
+        let targetRoot: RowID? = (cfg.scope == .selectedBranch) ? selected : store.hoisted
+        let targetTitle: String = {
+            if cfg.scope == .selectedBranch, let sid = selected {
+                let lbl = MindMapCanvas.nodeLabel(sid, in: store.tree).trimmingCharacters(in: .whitespacesAndNewlines)
+                return lbl.isEmpty ? rootTitle : lbl
+            }
+            return rootTitle
+        }()
+        let targetLayout: MindMapLayout.Result = {
+            if cfg.scope == .selectedBranch, let sid = selected {
+                return MindMapCanvas.computeLayout(
+                    tree: store.tree,
+                    root: sid,
+                    rootTitle: targetTitle,
+                    structure: store.mapStructure,
+                    theme: store.mapTheme,
+                    nodeShape: store.mapNodeShape,
+                    rainbowScheme: store.mapRainbowScheme,
+                    branchColorMode: store.mapBranchColorMode,
+                    layoutMode: store.mapLayoutMode,
+                    showNotes: store.mapShowNotes,
+                    uniformWidth: store.mapUniformWidth,
+                    compact: store.mapCompact,
+                    groups: store.mapGroups
+                )
+            }
+            return fullLayout
+        }()
+
+        switch cfg.format {
+        case .png:
+            guard let data = renderPNGData(
+                layout: targetLayout,
+                exportRoot: targetRoot,
+                exportTitle: targetTitle,
+                transparentBackground: cfg.transparentBackground,
+                preferredScale: cfg.scale
+            ) else { return }
+            exportContentType = .png
+            exportFilename = "\(TransferController.sanitize(targetTitle)).png"
+            exportDocument = BinaryExportDocument(data: data)
+            isExporting = true
+        case .pdf:
+            guard let data = renderVectorPDFData(
+                layout: targetLayout,
+                exportRoot: targetRoot,
+                exportTitle: targetTitle
+            ) else { return }
+            exportContentType = .pdf
+            exportFilename = "\(TransferController.sanitize(targetTitle)).pdf"
+            exportDocument = BinaryExportDocument(data: data)
+            isExporting = true
+        }
+    }
+
     private func exportPNG(layout: MindMapLayout.Result) {
-        guard let data = renderPNGData(layout: layout) else { return }
-        exportContentType = .png
-        exportFilename = "\(TransferController.sanitize(rootTitle)).png"
-        exportDocument = BinaryExportDocument(data: data)
-        isExporting = true
+        visualExportFormat = .png
     }
 
     private func exportPDF(layout: MindMapLayout.Result) {
-        guard let data = renderVectorPDFData(layout: layout) else { return }
-        exportContentType = .pdf
-        exportFilename = "\(TransferController.sanitize(rootTitle)).pdf"
-        exportDocument = BinaryExportDocument(data: data)
-        isExporting = true
+        visualExportFormat = .pdf
     }
 
     private func sharePNG(layout: MindMapLayout.Result) {

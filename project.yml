@@ -16,8 +16,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
-    MARKETING_VERSION: "0.17.0"
-    CURRENT_PROJECT_VERSION: "17"
+    MARKETING_VERSION: "0.18.0"
+    CURRENT_PROJECT_VERSION: "18"
     DEVELOPMENT_TEAM: ""
     # YES only for builds signed with a team that owns iCloud.com.anymoice.memtree
     # (also set CODE_SIGN_ENTITLEMENTS=Memtree/Supporting/Memtree-CloudKit.entitlements).
@@ -37,6 +37,10 @@ targets:
     dependencies:
       - package: MindAnkiCore
         product: MindAnkiCore
+      - target: MemtreeWidgets
+        embed: true
+      - target: MemtreeShareExtension
+        embed: true
     settings:
       base:
         PRODUCT_NAME: Memtree
@@ -67,6 +71,10 @@ targets:
           - _memtree-sync._tcp
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.anymoice.memtree
+            CFBundleURLSchemes:
+              - memtree
         CFBundleDocumentTypes:
           - CFBundleTypeName: Anki Deck Package
             CFBundleTypeRole: Viewer
@@ -106,6 +114,54 @@ targets:
             UTTypeConformsTo: [public.xml, public.text]
             UTTypeTagSpecification:
               public.filename-extension: [mm]
+
+  MemtreeWidgets:
+    type: app-extension
+    supportedDestinations: [iOS, macOS]
+    platform: auto
+    sources:
+      - path: MemtreeWidgets
+    settings:
+      base:
+        PRODUCT_NAME: MemtreeWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.anymoice.memtree.widgets
+        INFOPLIST_KEY_CFBundleDisplayName: Memtree 小组件
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: MemtreeWidgets/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  MemtreeShareExtension:
+    type: app-extension
+    supportedDestinations: [iOS, macOS]
+    platform: auto
+    sources:
+      - path: MemtreeShareExtension
+    settings:
+      base:
+        PRODUCT_NAME: MemtreeShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.anymoice.memtree.share
+        INFOPLIST_KEY_CFBundleDisplayName: 收入 Memtree
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: MemtreeShareExtension/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
 
   MemtreeTests:
     type: bundle.unit-test

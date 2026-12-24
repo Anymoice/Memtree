@@ -60,10 +60,14 @@ struct MemtreeApp: App {
         #endif
     }
 
-    /// `.apkg` or mind-map files (`.xmind`, `.opml`, `.mm`, `.md`) opened from Finder / Files / Share Sheet.
+    /// `.apkg`, mind-map files, or `memtree://` deep links from WidgetKit / Share Extension.
     private func open(_ url: URL) {
-        let ext = url.pathExtension.lowercased()
         model.bootstrap()
+        if url.scheme?.lowercased() == "memtree" {
+            model.handleDeepLink(url)
+            return
+        }
+        let ext = url.pathExtension.lowercased()
         if ["apkg", "colpkg"].contains(ext) {
             Task { await model.transfer.importFile(url) }
         } else if MindMapImporter.supportedExtensions.contains(ext) {

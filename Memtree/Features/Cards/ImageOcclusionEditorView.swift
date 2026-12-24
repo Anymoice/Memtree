@@ -20,8 +20,9 @@ struct ImageOcclusionEditorView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 #if os(iOS)
+                let pickerTitle = payload.imageFilename.isEmpty ? "从相册选择图片" : "更换图片"
                 PhotosPicker(selection: $photoPickerItem, matching: .images) {
-                    Label(payload.imageFilename.isEmpty ? "从相册选择图片" : "更换图片", systemImage: "photo")
+                    Label(pickerTitle, systemImage: "photo")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.bordered)

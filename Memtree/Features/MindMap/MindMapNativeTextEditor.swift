@@ -30,6 +30,7 @@ struct MindMapNativeTextEditor {
     var onCancel: () -> Void
     var onSwitchToNote: (() -> Void)? = nil
     var onDeleteAtStart: (() -> Void)? = nil
+    var onSelectionChange: ((NSRange) -> Void)? = nil
 
     private var platformFont: PlatformFont {
         let weight: PlatformFont.Weight = isBold ? .bold : (isSemibold ? .semibold : .regular)
@@ -241,6 +242,11 @@ extension MindMapNativeTextEditor.Coordinator: NSTextViewDelegate {
         }
         lastCommittedText = updated
         parent.text = updated
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard let view = notification.object as? NSTextView, !isSynchronizing else { return }
+        parent.onSelectionChange?(view.selectedRange())
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -468,6 +474,11 @@ extension MindMapNativeTextEditor.Coordinator: UITextViewDelegate {
         }
         lastCommittedText = updated
         parent.text = updated
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard !isSynchronizing else { return }
+        parent.onSelectionChange?(textView.selectedRange)
     }
 }
 

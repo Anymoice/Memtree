@@ -772,10 +772,45 @@ struct TodayTodoDashboardCard: View {
                     .help("与系统「提醒事项」双向同步")
                 }
 
-                HStack {
+                HStack(spacing: 8) {
                     countdownButton
                         .fixedSize(horizontal: true, vertical: false)
-                    Spacer()
+                    Spacer(minLength: 4)
+                    if let goal = app.countdownGoal, !compactSidebar {
+                        let totalNew = app.library.counts.values.reduce(0) { $0 + $1.newAvailable }
+                        let totalDue = app.library.counts.values.reduce(0) { $0 + $1.review + $1.learning }
+                        let plan = ExamStudyQuotaPlan.compute(
+                            goalTitle: goal.title,
+                            targetDate: goal.targetDate,
+                            remainingNewCards: totalNew,
+                            dueReviewCards: totalDue,
+                            currentDailyNewLimit: app.preferences.defaultDailyNewLimit
+                        )
+                        HStack(spacing: 6) {
+                            Text("建议新学 \(plan.recommendedDailyNew) + 复习 \(plan.dueReviewCards)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text(plan.pace.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(plan.pace == .accelerate || plan.pace == .dueToday ? Color.orange : Color.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    (plan.pace == .accelerate || plan.pace == .dueToday ? Color.orange : Color.green).opacity(0.12),
+                                    in: Capsule()
+                                )
+                            if plan.recommendedDailyNew > 0, plan.recommendedDailyNew != app.preferences.defaultDailyNewLimit {
+                                Button("设为上限") {
+                                    app.preferences.defaultDailyNewLimit = plan.recommendedDailyNew
+                                    app.info("每日新卡上限已调整为 \(plan.recommendedDailyNew) 张")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
                 }
             }
 

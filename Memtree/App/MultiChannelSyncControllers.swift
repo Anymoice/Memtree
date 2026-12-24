@@ -369,6 +369,9 @@ final class WebDAVSyncController {
             let mediaDir = try AppPaths.mediaDirectory()
             let (merged, localManifest) = try await Task.detached(priority: .userInitiated) {
                 let repo = SyncRepository(db)
+                if let remoteSnapshot {
+                    PreSyncConflictBackup.saveBeforeMerge(repo: repo, remote: remoteSnapshot, channel: "webdav")
+                }
                 var (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
                 let manifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
                 unified.mediaManifest = manifest
@@ -646,6 +649,9 @@ final class FolderSyncController {
             let remoteMediaDir = folderURL.appendingPathComponent("media", isDirectory: true)
             let mergedData = try await Task.detached(priority: .userInitiated) {
                 let repo = SyncRepository(db)
+                if let remoteSnapshot {
+                    PreSyncConflictBackup.saveBeforeMerge(repo: repo, remote: remoteSnapshot, channel: "folder")
+                }
                 var (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
                 let localManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
                 let remoteManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: remoteMediaDir)) ?? []
@@ -1125,3 +1131,55 @@ final class LanPeerSyncController {
         return try await receiveExact(conn, length: length)
     }
 }
+
+// MARK: - Pre-Merge Conflict Safety Backup (`v0.18.0`)
+
+enum PreSyncConflictBackup {
+    private static let lastBackupKey = "memtree.sync.lastPreMergeBackupTs"
+    private static let minInterval: TimeInterval = 15 * 60
+    private static let maxArchivedBackups = 8
+
+    /// Archives a local snapshot before merging remote changes (throttled to once per 15 min),
+    /// keeping the latest 8 backups under `<AppSupport>/ConflictBackups` so concurrent edits can always be recovered.
+    nonisolated static func saveBeforeMerge(repo: SyncRepository, remote: SyncSnapshot, channel: String) {
+        guard !remote.records.isEmpty else { return }
+        let now = Date().timeIntervalSince1970
+        let last = UserDefaults.standard.double(forKey: lastBackupKey)
+        guard now - last >= minInterval else { return }
+        do {
+            let local = try repo.exportSnapshot()
+            guard !local.records.isEmpty else { return }
+            let appSupport = try AppPaths.appSupportDirectory()
+            let dir = appSupport.appendingPathComponent("ConflictBackups", isDirectory: true)
+            let fm = FileManager.default
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .secondsSince1970
+            let data = try encoder.encode(local)
+            let stamp = Int(now)
+            let fileURL = dir.appendingPathComponent("pre-merge-\(channel)-\(stamp).memtree-snapshot.json")
+            try data.write(to: fileURL, options: .atomic)
+            UserDefaults.standard.set(now, forKey: lastBackupKey)
+
+            // Prune oldest backups beyond cap
+            let existing = ((try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.creationDateKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []).sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                return da > db
+            }
+            if existing.count > maxArchivedBackups {
+                for old in existing.dropFirst(maxArchivedBackups) {
+                    try? fm.removeItem(at: old)
+                }
+            }
+        } catch {
+            // Best-effort safety backup; never block sync.
+        }
+    }
+}
+

@@ -292,6 +292,10 @@ final class AppModel {
                             self.performCheckIn(silent: false)
                         }
                     }
+                    self.publishWidgetSnapshot()
+                    if !hasReceivedInitial {
+                        self.drainSharedInbox()
+                    }
                     if let synced = payload.syncedPrefs, synced.updatedAt > self.lastAppliedSyncedPrefsTimestamp {
                         self.lastAppliedSyncedPrefsTimestamp = synced.updatedAt
                         self.preferences.applySyncPayload(synced)
