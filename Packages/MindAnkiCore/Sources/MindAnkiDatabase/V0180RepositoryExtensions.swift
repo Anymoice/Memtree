@@ -384,6 +384,12 @@ public enum ReviewAnalyticsSupport {
         public var dayKey: String
         public var date: Date
         public var count: Int
+
+        public init(dayKey: String, date: Date, count: Int) {
+            self.dayKey = dayKey
+            self.date = date
+            self.count = count
+        }
     }
 
     public struct MasteryBreakdown: Sendable, Hashable {
@@ -393,6 +399,20 @@ public enum ReviewAnalyticsSupport {
         public var mastered: Int = 0
         public var leeches: Int = 0
         public var total: Int { newCards + learning + weak + mastered + leeches }
+
+        public init(
+            newCards: Int = 0,
+            learning: Int = 0,
+            weak: Int = 0,
+            mastered: Int = 0,
+            leeches: Int = 0
+        ) {
+            self.newCards = newCards
+            self.learning = learning
+            self.weak = weak
+            self.mastered = mastered
+            self.leeches = leeches
+        }
     }
 
     /// Computes daily review counts over the trailing `days` calendar days (default 84 days = 12 weeks).
