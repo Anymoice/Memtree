@@ -738,35 +738,45 @@ struct NodeMediaGalleryView: View {
 /// Distinct note callout box used in Cards browser and Review sessions to
 /// visually separate supplementary notes from primary node body text.
 struct NoteCalloutBox: View {
+    @Environment(\.colorScheme) private var colorScheme
     var note: String
     var compact = false
+    var stripMnemonic = true
 
     var body: some View {
-        let images = MathAndMediaFormatter.extractImageFilenames(note)
-        HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.orange.opacity(0.75))
-                .frame(width: 3)
+        let displayNote: String = stripMnemonic
+            ? (MnemonicCodec.bodyWithoutMnemonic(from: note) ?? "")
+            : note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let images = MathAndMediaFormatter.extractImageFilenames(displayNote)
+        if !displayNote.isEmpty || !images.isEmpty {
+            let fill = colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035)
+            let stroke = colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.11)
+            let corner: CGFloat = compact ? 8 : 11
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: compact ? 3 : 5) {
                 if !compact {
                     Label("备注", systemImage: "note.text")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                 }
-                RichLine(text: note, font: compact ? .caption : .callout, showImages: false)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(compact ? 2 : nil)
+                if !displayNote.isEmpty {
+                    RichLine(text: displayNote, font: compact ? .caption : .callout, showImages: false)
+                        .foregroundStyle(compact ? .secondary : .primary.opacity(0.86))
+                }
                 if !images.isEmpty {
                     NodeMediaGalleryView(filenames: images, maxHeight: compact ? 64 : 130)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, compact ? 9 : 12)
+            .padding(.vertical, compact ? 6 : 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(fill, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(stroke, lineWidth: 0.85)
+            )
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, compact ? 8 : 12)
-        .padding(.vertical, compact ? 5 : 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: compact ? 8 : 11, style: .continuous))
     }
 }
 
@@ -801,8 +811,9 @@ struct ClozeText: View {
     }
 }
 
-/// Inline Markdown + Unicode LaTeX math text (`**bold**`, `*italic*`, `$E = mc^2$`, `![](image.png)`).
+/// Inline Markdown + `InlineRichText` + Unicode LaTeX math text (`**bold**`, `<i>italic</i>`, `<c:#HEX>`, `==highlight==`, `$E = mc^2$`, `![](image.png)`).
 struct RichLine: View {
+    @Environment(\.colorScheme) private var colorScheme
     var text: String
     var font: Font = .body
     var showImages: Bool = true
@@ -811,18 +822,49 @@ struct RichLine: View {
         let images = showImages ? MathAndMediaFormatter.extractImageFilenames(text) : []
         let formatted = MathAndMediaFormatter.formatInlineMath(MathAndMediaFormatter.stripImageMarkdown(text))
         if images.isEmpty {
-            Text(Self.attributed(formatted)).font(font)
+            Text(Self.attributed(formatted, isDark: colorScheme == .dark)).font(font)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 if !formatted.isEmpty {
-                    Text(Self.attributed(formatted)).font(font)
+                    Text(Self.attributed(formatted, isDark: colorScheme == .dark)).font(font)
                 }
                 NodeMediaGalleryView(filenames: images, maxHeight: 150)
             }
         }
     }
 
-    static func attributed(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    static func attributed(_ s: String, isDark: Bool = false) -> AttributedString {
+        if InlineRichText.containsInlineMarkup(s) {
+            let spans = InlineRichText.parse(s)
+            var result = AttributedString()
+            for span in spans {
+                var part = AttributedString(span.text)
+                if span.isBold && span.isItalic {
+                    part.inlinePresentationIntent = [.stronglyEmphasized, .emphasized]
+                } else if span.isBold {
+                    part.inlinePresentationIntent = .stronglyEmphasized
+                } else if span.isItalic {
+                    part.inlinePresentationIntent = .emphasized
+                }
+                if span.isUnderline { part.underlineStyle = .single }
+                if span.isStrike { part.strikethroughStyle = .single }
+                if let hex = span.hexColor {
+                    part.foregroundColor = Color(hex: hex)
+                } else if span.wikiLinkTitle != nil {
+                    part.underlineStyle = .single
+                } else if span.clozeOrdinal != nil {
+                    part.foregroundColor = Theme.clozeOrange
+                }
+                if let bgHex = span.highlightHexColor {
+                    part.backgroundColor = Color(hex: bgHex).opacity(isDark ? 0.36 : 0.32)
+                } else if span.isHighlight {
+                    part.backgroundColor = (span.clozeOrdinal != nil ? Color.orange : Color(hex: 0xFACC15))
+                        .opacity(isDark ? 0.32 : 0.38)
+                }
+                result.append(part)
+            }
+            return result
+        }
+        return (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
 }

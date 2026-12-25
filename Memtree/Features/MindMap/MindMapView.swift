@@ -195,9 +195,8 @@ struct MindMapView: View {
         let searchQueryTrimmed = store.mapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let searchMatchesList = store.mapSearchMatches
 
-        // Keep editing bar accessible even when editing node text/note (hidden only when locked)
+        // Keep bottom fixed control bar accessible whenever unlocked (hosts both node & canvas tools)
         let showEditingBar = !store.isLocked
-            && (selected != nil || isRootSelected || !multiSelected.isEmpty || isBoxSelecting || arrowSourceID != nil || editing != nil || noteEditing != nil)
         let safeBottomForPopovers: CGFloat = showEditingBar ? 132 : 56
 
         let tagFilteredMatches: Set<RowID> = {
@@ -349,7 +348,7 @@ struct MindMapView: View {
         activeSnapshot: GestureFrameSnapshot,
         visibleStage: CGRect
     ) -> some View {
-        let gpuDelta = camera.deltaTransform(for: activeSnapshot)
+        let gpuDelta = camera.gpuDelta(for: activeSnapshot)
         let isDarkCanvas = activePalette.isDark
 
         return ZStack(alignment: .topLeading) {
@@ -364,7 +363,8 @@ struct MindMapView: View {
             )
             .equatable()
             .drawingGroup(opaque: false)
-            .transformEffect(gpuDelta)
+            .scaleEffect(gpuDelta.scaleRatio, anchor: .topLeading)
+            .offset(x: gpuDelta.offsetX, y: gpuDelta.offsetY)
             .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
             .transaction { $0.animation = nil }
             .allowsHitTesting(false)
@@ -720,7 +720,12 @@ struct MindMapView: View {
             )
         }
         .overlay(alignment: .bottom) {
-            bottomDockOverlay(isDarkCanvas: isDarkCanvas, showEditingBar: showEditingBar)
+            bottomDockOverlay(
+                layout: layout,
+                viewportSize: vpSize,
+                isDarkCanvas: isDarkCanvas,
+                showEditingBar: showEditingBar
+            )
         }
 
         let withFocusObservers = applyViewportAndFocusObservers(
@@ -1056,7 +1061,6 @@ struct MindMapView: View {
             },
             onFocalZoomFactor: { factor, anchor in
                 camera.zoomBy(factor: factor, anchorInViewport: anchor)
-                store.mapZoomScale = camera.scale
                 _ = camera.ensureValidSnapshot(
                     viewportSize: viewportSize,
                     layoutGeneration: sceneGraph.layoutGeneration,
@@ -1133,7 +1137,6 @@ struct MindMapView: View {
                     previousCentroid: prevCentroid,
                     currentCentroid: curCentroid
                 )
-                store.mapZoomScale = camera.scale
                 _ = camera.ensureValidSnapshot(
                     viewportSize: viewportSize,
                     layoutGeneration: sceneGraph.layoutGeneration,
@@ -1535,11 +1538,10 @@ struct MindMapView: View {
                     MindMapInlineRichFormatStrip(
                         draftText: $inlineNoteDraft,
                         selectionRange: inlineNoteSelection,
+                        embeddedInCallout: true,
                         onOpenWikiLinkPicker: { showNoteWikiLinkPicker = true },
                         onAppliedCloze: {}
                     )
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
                 }
             }
         }
@@ -3241,7 +3243,12 @@ struct MindMapView: View {
     }
 
     @ViewBuilder
-    private func bottomDockOverlay(isDarkCanvas: Bool, showEditingBar: Bool) -> some View {
+    private func bottomDockOverlay(
+        layout: MindMapLayout.Result,
+        viewportSize: CGSize,
+        isDarkCanvas: Bool,
+        showEditingBar: Bool
+    ) -> some View {
         if store.heatmap || showEditingBar {
             NativeGlassContainer(spacing: 8) {
                 VStack(spacing: 8) {
@@ -3312,8 +3319,74 @@ struct MindMapView: View {
                             },
                             onDelete: { id in
                                 deleteNodeBranch(id)
+                            },
+                            isTagFilterActive: showTagFilterBar || activeTagFilter != nil,
+                            isBookmarksPresented: showBookmarksPopover,
+                            isStyleBrushActive: activeStyleBrush != nil,
+                            isAnnotatingCanvas: isAnnotatingCanvas,
+                            isPresenting: isPresenting,
+                            onAddFloatingTopic: {
+                                guard !store.isLocked else { return }
+                                let centerStage = camera.screenToStage(CGPoint(
+                                    x: viewportSize.width * 0.5 + CGFloat.random(in: -36...36),
+                                    y: viewportSize.height * 0.42 + CGFloat.random(in: -28...28)
+                                ))
+                                let topic = MindMapFloatingTopic(
+                                    documentID: store.documentID,
+                                    title: "悬浮主题 \(floatingTopics.count + 1)",
+                                    stageX: Double(centerStage.x),
+                                    stageY: Double(centerStage.y)
+                                )
+                                floatingTopics.append(topic)
+                                FloatingTopicStore.save(floatingTopics, documentID: store.documentID)
+                                app.info("已创建悬浮主题，可自由拖动定位或点击编辑")
+                            },
+                            onToggleTagFilter: {
+                                showTagFilterBar.toggle()
+                                if !showTagFilterBar { activeTagFilter = nil }
+                            },
+                            onToggleBookmarks: {
+                                bookmarkedNodeIDs = MindMapBookmarkStore.load(documentID: store.documentID)
+                                showBookmarksPopover.toggle()
+                            },
+                            onToggleStyleBrush: {
+                                if activeStyleBrush != nil {
+                                    activeStyleBrush = nil
+                                } else if let sel = selected, let node = store.tree[sel] {
+                                    activeStyleBrush = MindMapStyleBrush(from: node)
+                                    app.info("格式刷已启用：点击任意节点刷入样式，再次点击退出")
+                                } else {
+                                    app.info("请先选中一个节点以吸取样式")
+                                }
+                            },
+                            onToggleAnnotating: {
+                                isAnnotatingCanvas.toggle()
+                            },
+                            onTogglePresenting: {
+                                isPresenting.toggle()
+                                if isPresenting {
+                                    presentationIndex = 0
+                                    let ordered = store.tree.visibleRows(hoisted: store.hoisted).map(\.id)
+                                    if let first = ordered.first {
+                                        selectNodeInstant(first)
+                                        scrollNodeIntoComfortZone(first, in: layout, viewportSize: viewportSize, centerAlways: true)
+                                    }
+                                }
                             }
                         )
+                        .popover(isPresented: $showBookmarksPopover, arrowEdge: .bottom) {
+                            MindMapBookmarksPopover(
+                                documentID: store.documentID,
+                                tree: store.tree,
+                                selectedNodeID: selected,
+                                bookmarkedIDs: $bookmarkedNodeIDs
+                            ) { targetID in
+                                showBookmarksPopover = false
+                                selectNodeInstant(targetID)
+                                scrollNodeIntoComfortZone(targetID, in: layout, viewportSize: viewportSize, centerAlways: true)
+                            }
+                            .presentationCompactAdaptation(.popover)
+                        }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -3610,129 +3683,23 @@ struct MindMapView: View {
                     store.showMinimap.toggle()
                 }
             } label: {
-                Image(systemName: "map")
+                Image(systemName: store.showMinimap ? "map.fill" : "map")
                     .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(store.showMinimap ? Color.accentColor : Color.primary)
+                    .foregroundStyle(Color.primary)
                     .frame(width: 30, height: 26)
+                    .background(
+                        Circle().fill(store.showMinimap ? Color.primary.opacity(0.14) : Color.clear)
+                    )
                     .contentShape(Circle())
             }
             .fastHoverTooltip("全局缩略小地图", edge: .leading)
-
-            Divider().frame(width: 16)
-
-            Button {
-                guard !store.isLocked else { return }
-                let centerStage = camera.screenToStage(CGPoint(
-                    x: viewportSize.width * 0.5 + CGFloat.random(in: -36...36),
-                    y: viewportSize.height * 0.42 + CGFloat.random(in: -28...28)
-                ))
-                let topic = MindMapFloatingTopic(
-                    documentID: store.documentID,
-                    title: "悬浮主题 \(floatingTopics.count + 1)",
-                    stageX: Double(centerStage.x),
-                    stageY: Double(centerStage.y)
-                )
-                floatingTopics.append(topic)
-                FloatingTopicStore.save(floatingTopics, documentID: store.documentID)
-                app.info("已创建悬浮主题，可自由拖动定位或点击编辑")
-            } label: {
-                Image(systemName: "pin.circle")
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(width: 30, height: 26)
-                    .contentShape(Circle())
-            }
-            .fastHoverTooltip("新建悬浮主题", edge: .leading)
-
-            Button {
-                showTagFilterBar.toggle()
-                if !showTagFilterBar { activeTagFilter = nil }
-            } label: {
-                Image(systemName: "number.circle")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(showTagFilterBar || activeTagFilter != nil ? Color(hex: 0x4F46E5) : Color.primary)
-                    .frame(width: 30, height: 26)
-                    .contentShape(Circle())
-            }
-            .fastHoverTooltip("#标签 筛选高亮", edge: .leading)
-
-            Button {
-                bookmarkedNodeIDs = MindMapBookmarkStore.load(documentID: store.documentID)
-                showBookmarksPopover.toggle()
-            } label: {
-                Image(systemName: "bookmark")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(showBookmarksPopover ? Color.orange : Color.primary)
-                    .frame(width: 30, height: 26)
-                    .contentShape(Circle())
-            }
-            .fastHoverTooltip("章节书签定位", edge: .leading)
-            .popover(isPresented: $showBookmarksPopover) {
-                MindMapBookmarksPopover(
-                    documentID: store.documentID,
-                    tree: store.tree,
-                    selectedNodeID: selected,
-                    bookmarkedIDs: $bookmarkedNodeIDs
-                ) { targetID in
-                    showBookmarksPopover = false
-                    selectNodeInstant(targetID)
-                    scrollNodeIntoComfortZone(targetID, in: layout, viewportSize: viewportSize, centerAlways: true)
-                }
-            }
-
-            Button {
-                if activeStyleBrush != nil {
-                    activeStyleBrush = nil
-                } else if let sel = selected, let node = store.tree[sel] {
-                    activeStyleBrush = MindMapStyleBrush(from: node)
-                    app.info("格式刷已启用：点击任意节点刷入样式，再次点击退出")
-                } else {
-                    app.info("请先选中一个节点以吸取样式")
-                }
-            } label: {
-                Image(systemName: "paintbrush.fill")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(activeStyleBrush != nil ? Color.accentColor : Color.primary)
-                    .frame(width: 30, height: 26)
-                    .contentShape(Circle())
-            }
-            .fastHoverTooltip("节点格式刷", edge: .leading)
-
-            Button {
-                isAnnotatingCanvas.toggle()
-            } label: {
-                Image(systemName: "pencil.tip.crop.circle")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(isAnnotatingCanvas ? Color.orange : Color.primary)
-                    .frame(width: 30, height: 26)
-                    .contentShape(Circle())
-            }
-            .fastHoverTooltip("手写批注层", edge: .leading)
-
-            Button {
-                isPresenting.toggle()
-                if isPresenting {
-                    presentationIndex = 0
-                    let ordered = store.tree.visibleRows(hoisted: store.hoisted).map(\.id)
-                    if let first = ordered.first {
-                        selectNodeInstant(first)
-                        scrollNodeIntoComfortZone(first, in: layout, viewportSize: viewportSize, centerAlways: true)
-                    }
-                }
-            } label: {
-                Image(systemName: isPresenting ? "stop.circle.fill" : "play.rectangle")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(isPresenting ? Color.red : Color.primary)
-                    .frame(width: 30, height: 26)
-                    .contentShape(Circle())
-            }
-            .fastHoverTooltip("导图演说复盘", edge: .leading)
         }
         .buttonStyle(.plain)
         .padding(.vertical, 6)
         .padding(.horizontal, 2)
 
         return Group {
-            if viewportSize.height < 560 {
+            if viewportSize.height < 420 {
                 ScrollView(.vertical, showsIndicators: false) {
                     content
                 }

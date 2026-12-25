@@ -545,8 +545,11 @@ final class PinchPanCamera {
     }
 
     nonisolated static func computeOverscan(for viewportSize: CGSize, isGestureActive: Bool) -> CGFloat {
-        guard isGestureActive else { return 0 }
-        return round(0.50 * max(viewportSize.width, viewportSize.height))
+        _ = isGestureActive
+        guard viewportSize.width > 8, viewportSize.height > 8 else { return 0 }
+        // Constant, Metal-safe overscan (~22% of short edge, capped at 160pt) so gesture start/end
+        // never resizes the Metal backing texture or exceeds the 4096px GPU texture cap on 3x devices.
+        return min(160, round(0.22 * min(viewportSize.width, viewportSize.height)))
     }
 
     // MARK: Coordinate Transforms
@@ -664,12 +667,12 @@ final class PinchPanCamera {
         cancelInertia()
         let clamped = Self.clampScale(newScale)
         guard abs(clamped - scale) > 0.0001 else { return }
-        let stageAnchor = screenToStage(anchorInViewport)
-        let oldScreen = stageToScreen(stageAnchor)
+        let ratio = clamped / max(scale, Self.minScale)
+        let prevScale = scale
         scale = clamped
-        tx = anchorInViewport.x - stageAnchor.x * clamped
-        ty = anchorInViewport.y - stageAnchor.y * clamped
-        recordGestureSample(screenTravel: abs(clamped - 1.0) * 18 + hypot(anchorInViewport.x - oldScreen.x, anchorInViewport.y - oldScreen.y) + 2.0)
+        tx = anchorInViewport.x - (anchorInViewport.x - tx) * ratio
+        ty = anchorInViewport.y - (anchorInViewport.y - ty) * ratio
+        recordGestureSample(screenTravel: abs(clamped - prevScale) * 120 + 2.0)
     }
 
     func zoomBy(factor: CGFloat, anchorInViewport: CGPoint) {
@@ -682,13 +685,14 @@ final class PinchPanCamera {
         previousCentroid: CGPoint,
         currentCentroid: CGPoint
     ) {
-        let stagePt = screenToStage(previousCentroid)
+        cancelInertia()
         let nextScale = Self.clampScale(scale * scaleFactor)
+        let ratio = nextScale / max(scale, Self.minScale)
         let moveDist = hypot(currentCentroid.x - previousCentroid.x, currentCentroid.y - previousCentroid.y)
         let scaleTravel = abs(nextScale - scale) * 120
         scale = nextScale
-        tx = currentCentroid.x - stagePt.x * nextScale
-        ty = currentCentroid.y - stagePt.y * nextScale
+        tx = currentCentroid.x - (previousCentroid.x - tx) * ratio
+        ty = currentCentroid.y - (previousCentroid.y - ty) * ratio
         recordGestureSample(screenTravel: moveDist + scaleTravel)
     }
 
@@ -715,6 +719,12 @@ final class PinchPanCamera {
 
     // MARK: GPU Snapshot Matrix Reuse & Crisp Settle
 
+    struct GPUDelta: Equatable, Sendable {
+        var scaleRatio: CGFloat
+        var offsetX: CGFloat
+        var offsetY: CGFloat
+    }
+
     func canReuseSnapshot(
         _ snap: GestureFrameSnapshot,
         viewportSize: CGSize,
@@ -725,9 +735,6 @@ final class PinchPanCamera {
               snap.paintGeneration == paintGeneration,
               abs(snap.viewportSize.width - viewportSize.width) < 1.0,
               abs(snap.viewportSize.height - viewportSize.height) < 1.0 else {
-            return false
-        }
-        if !isGestureActive && snap.overscan > 0 {
             return false
         }
         let ratio = scale / max(snap.scale, 0.0001)
@@ -747,12 +754,19 @@ final class PinchPanCamera {
             && bottomInBase <= viewportSize.height + ov
     }
 
-    /// Affine GPU transform mapping a cached `(W + 2*ov) × (H + 2*ov)` snapshot directly to the live camera with zero pixel drift.
-    func deltaTransform(for snap: GestureFrameSnapshot) -> CGAffineTransform {
+    /// Exact scale + translation mapping a cached `(W + 2*ov) × (H + 2*ov)` snapshot directly onto
+    /// the live viewport via `.scaleEffect(scaleRatio, anchor: .topLeading).offset(x: offsetX, y: offsetY)`.
+    func gpuDelta(for snap: GestureFrameSnapshot) -> GPUDelta {
         let ratio = scale / max(snap.scale, 0.0001)
         let dx = tx - ratio * (snap.tx + snap.overscan)
         let dy = ty - ratio * (snap.ty + snap.overscan)
-        return CGAffineTransform(a: ratio, b: 0, c: 0, d: ratio, tx: dx, ty: dy)
+        return GPUDelta(scaleRatio: ratio, offsetX: dx, offsetY: dy)
+    }
+
+    /// Affine GPU transform mapping a cached `(W + 2*ov) × (H + 2*ov)` snapshot directly to the live camera with zero pixel drift.
+    func deltaTransform(for snap: GestureFrameSnapshot) -> CGAffineTransform {
+        let d = gpuDelta(for: snap)
+        return CGAffineTransform(a: d.scaleRatio, b: 0, c: 0, d: d.scaleRatio, tx: d.offsetX, ty: d.offsetY)
     }
 
     @discardableResult
@@ -791,28 +805,12 @@ final class PinchPanCamera {
     ) {
         settleTask?.cancel()
         settleTask = nil
-        if !isGestureActive {
-            isGestureActive = true
-            // Upgrade crisp 0-overscan surface to a 30% overscan buffer once at gesture start so subsequent frames do 0 Canvas redraws
-            if snapshot?.overscan == 0, viewportSize.width > 8, viewportSize.height > 8 {
-                let safeVP = CGSize(width: max(1, round(viewportSize.width)), height: max(1, round(viewportSize.height)))
-                snapshot = GestureFrameSnapshot(
-                    scale: scale,
-                    tx: tx,
-                    ty: ty,
-                    viewportSize: safeVP,
-                    overscan: Self.computeOverscan(for: safeVP, isGestureActive: true),
-                    layoutGeneration: layoutGeneration,
-                    paintGeneration: paintGeneration
-                )
-            }
-        } else {
-            _ = ensureValidSnapshot(
-                viewportSize: viewportSize,
-                layoutGeneration: layoutGeneration,
-                paintGeneration: paintGeneration
-            )
-        }
+        isGestureActive = true
+        _ = ensureValidSnapshot(
+            viewportSize: viewportSize,
+            layoutGeneration: layoutGeneration,
+            paintGeneration: paintGeneration
+        )
     }
 
     func endInteractiveGesture(
@@ -859,7 +857,7 @@ final class PinchPanCamera {
             tx: tx,
             ty: ty,
             viewportSize: safeVP,
-            overscan: 0,
+            overscan: Self.computeOverscan(for: safeVP, isGestureActive: false),
             layoutGeneration: layoutGeneration,
             paintGeneration: paintGeneration
         )
@@ -1278,12 +1276,15 @@ final class MacDirectCanvasNSView: NSView {
     override func magnify(with event: NSEvent) {
         guard isActive else { return }
         discreteWheelSettleWorkItem?.cancel()
-        if event.phase == .began {
+        if event.phase == .began || event.phase == .mayBegin || event.phase.isEmpty || event.phase == .changed {
             onGestureBegan?()
         }
-        // True 1:1 trackpad pinch magnification anchored under cursor
-        let factor = max(0.75, min(1.35, 1.0 + event.magnification))
-        onFocalZoomFactor?(factor, localPoint(for: event))
+        // Symmetric 1:1 trackpad pinch magnification anchored under cursor:
+        // exp(+m) * exp(-m) == 1.0 exactly with zero scale drift.
+        if abs(event.magnification) > 0.0001 {
+            let factor = max(0.70, min(1.42, exp(event.magnification)))
+            onFocalZoomFactor?(factor, localPoint(for: event))
+        }
         if event.phase == .ended || event.phase == .cancelled {
             onGestureEnded?()
         } else {
@@ -1297,9 +1298,7 @@ final class MacDirectCanvasNSView: NSView {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
 
         if !mods.isEmpty {
-            if event.phase == .began || event.phase.isEmpty {
-                onGestureBegan?()
-            }
+            onGestureBegan?()
             let rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 0.0055) : (event.scrollingDeltaY * 0.06)
             if abs(rawDelta) > 0.0001 {
                 onFocalZoomFactor?(max(0.84, min(1.18, exp(rawDelta))), anchor)
@@ -1527,6 +1526,8 @@ final class IOSDirectCanvasUIView: UIView, UIGestureRecognizerDelegate {
 
     private var marqueeOriginScreen: CGPoint = .zero
     private var lastPinchCentroid: CGPoint = .zero
+    private var hasValidPinchCentroid: Bool = false
+    private var suppressPanUntilAllTouchesUp: Bool = false
     private var draggedNodeID: RowID?
 
     private var displayLink: CADisplayLink?
@@ -1654,24 +1655,42 @@ final class IOSDirectCanvasUIView: UIView, UIGestureRecognizerDelegate {
             return
         }
 
-        // When 2-finger pinch is actively tracking, `handlePinch` already folds 2-finger centroid pan + scale into a single atomic step!
+        // When 2-finger pinch is actively tracking (or just ended while one finger is still lifting off),
+        // never inject a single-finger pan jump or launch fling momentum!
         let pinchDriving = pinchRecognizer.state == .began || pinchRecognizer.state == .changed
 
         switch gr.state {
         case .began:
             stopMomentum(notifyEnd: false)
             gr.setTranslation(.zero, in: self)
+            if !pinchDriving && gr.numberOfTouches < 2 {
+                suppressPanUntilAllTouchesUp = false
+            } else {
+                suppressPanUntilAllTouchesUp = true
+            }
             onGestureBegan?()
 
         case .changed:
             let delta = gr.translation(in: self)
             gr.setTranslation(.zero, in: self)
-            if !pinchDriving {
+            if gr.numberOfTouches >= 2 || pinchDriving {
+                suppressPanUntilAllTouchesUp = true
+                return
+            }
+            if !suppressPanUntilAllTouchesUp {
                 onPanDelta?(delta.x, delta.y)
             }
 
         case .ended:
+            let wasSuppressed = pinchDriving || suppressPanUntilAllTouchesUp
+            if !pinchDriving {
+                suppressPanUntilAllTouchesUp = false
+            }
             if pinchDriving {
+                return
+            }
+            if wasSuppressed {
+                onGestureEnded?()
                 return
             }
             let vel = gr.velocity(in: self)
@@ -1683,6 +1702,7 @@ final class IOSDirectCanvasUIView: UIView, UIGestureRecognizerDelegate {
 
         case .cancelled, .failed:
             if !pinchDriving {
+                suppressPanUntilAllTouchesUp = false
                 onGestureEnded?()
             }
 
@@ -1693,22 +1713,52 @@ final class IOSDirectCanvasUIView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func handlePinch(_ gr: UIPinchGestureRecognizer) {
         guard isActive, !isBoxSelectingMode, !isLinkingArrow, draggedNodeID == nil else { return }
-        let centroid = gr.location(in: self)
         switch gr.state {
         case .began:
             stopMomentum(notifyEnd: false)
-            lastPinchCentroid = centroid
+            suppressPanUntilAllTouchesUp = true
+            // Always zero out the initial recognition-threshold scale delta so frame 1 never jumps.
+            gr.scale = 1.0
+            if gr.numberOfTouches >= 2 {
+                lastPinchCentroid = gr.location(in: self)
+                hasValidPinchCentroid = true
+            } else {
+                hasValidPinchCentroid = false
+            }
             onGestureBegan?()
         case .changed:
-            let factor = gr.scale
+            // CRITICAL: When one finger lifts slightly before the other, UIKit emits a final `.changed`
+            // with `numberOfTouches == 1`, teleporting `gr.location(in: self)` from the 2-finger midpoint
+            // to the lone remaining finger! Ignore any frame with fewer than 2 active touches.
+            guard gr.numberOfTouches >= 2 else {
+                gr.scale = 1.0
+                hasValidPinchCentroid = false
+                return
+            }
+            let centroid = gr.location(in: self)
+            let rawFactor = gr.scale
             gr.scale = 1.0
-            onSimultaneousPinchAndPan?(factor, lastPinchCentroid, centroid)
+            guard hasValidPinchCentroid else {
+                lastPinchCentroid = centroid
+                hasValidPinchCentroid = true
+                return
+            }
+            let factor = min(max(rawFactor, 0.5), 2.0)
+            let jumpDist = hypot(centroid.x - lastPinchCentroid.x, centroid.y - lastPinchCentroid.y)
+            if jumpDist > 120 {
+                // Guard against touch-index reassignment spikes: keep scale anchored cleanly without teleporting.
+                onSimultaneousPinchAndPan?(factor, centroid, centroid)
+            } else {
+                onSimultaneousPinchAndPan?(factor, lastPinchCentroid, centroid)
+            }
             lastPinchCentroid = centroid
         case .ended, .cancelled, .failed:
             gr.scale = 1.0
-            if panRecognizer.state != .changed {
-                onGestureEnded?()
+            hasValidPinchCentroid = false
+            if panRecognizer.state != .began && panRecognizer.state != .changed {
+                suppressPanUntilAllTouchesUp = false
             }
+            onGestureEnded?()
         default:
             break
         }

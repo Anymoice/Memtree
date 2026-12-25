@@ -19,11 +19,20 @@ struct ReviewSessionView: View {
     @Bindable var session: ReviewSession
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    private enum ReviewEditField {
+        case content
+        case note
+    }
+
     @State private var editContent = ""
     @State private var editNote = ""
     @State private var prevEditContent = ""
     @State private var prevEditNote = ""
     @State private var editTypedChars = 0
+    @State private var activeEditField: ReviewEditField = .content
+    @State private var editContentSelection: NSRange? = nil
+    @State private var editNoteSelection: NSRange? = nil
+    @State private var showEditWikiLinkPicker = false
     @State private var swipeOffset: CGSize = .zero
     @State private var showScratchpad = false
     @State private var showMnemonicSheet = false
@@ -112,6 +121,8 @@ struct ReviewSessionView: View {
                             fontScale: app.preferences.reviewFontScale,
                             bgPreset: app.preferences.reviewCardBgPreset,
                             textAlignment: app.preferences.reviewTextAlignment,
+                            mnemonic: currentMnemonic,
+                            onTapMnemonic: { showMnemonicSheet = true },
                             onDoubleTap: handleDoubleTapReveal,
                             onRequestReveal: {
                                 if !session.revealed {
@@ -161,36 +172,6 @@ struct ReviewSessionView: View {
                                     }
                                 }
                         )
-
-                        if !currentMnemonic.isEmpty {
-                            Button {
-                                showMnemonicSheet = true
-                            } label: {
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "lightbulb.fill")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.orange)
-                                        .padding(.top, 2)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text("助记")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.orange)
-                                        Text(currentMnemonic)
-                                            .font(.callout)
-                                            .foregroundStyle(.primary)
-                                            .multilineTextAlignment(.leading)
-                                    }
-                                    Spacer(minLength: 4)
-                                }
-                                .padding(12)
-                                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.8)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
 
                         if !session.revealed && session.isScratchpadEnabled {
                             scratchpadInputCard
@@ -414,7 +395,7 @@ struct ReviewSessionView: View {
                 Pill(text: "难点 · 遗忘\(card.lapses)次", tint: .red)
             }
             if let presetKind = p.standalonePayload?.kind {
-                Pill(text: presetKind.title, tint: .indigo)
+                Pill(text: presetKind.title, tint: .primary)
             } else if let card = session.card {
                 Pill(text: card.cardType.label, tint: card.cardType == .cloze ? Theme.clozeOrange : .primary)
             }
@@ -805,7 +786,27 @@ struct ReviewSessionView: View {
         prevEditContent = editContent
         prevEditNote = editNote
         editTypedChars = 0
+        activeEditField = .content
+        editContentSelection = nil
+        editNoteSelection = nil
         session.isEditing = true
+    }
+
+    private var activeEditDraftBinding: Binding<String> {
+        Binding(
+            get: { activeEditField == .content ? editContent : editNote },
+            set: { newValue in
+                if activeEditField == .content {
+                    editContent = newValue
+                } else {
+                    editNote = newValue
+                }
+            }
+        )
+    }
+
+    private var activeEditSelection: NSRange? {
+        activeEditField == .content ? editContentSelection : editNoteSelection
     }
 
     @ViewBuilder
@@ -823,20 +824,56 @@ struct ReviewSessionView: View {
             NavigationStack {
                 Form {
                     Section("节点正文（支持 {{c1::挖空}}、$公式$ 与 #标签）") {
-                        TextField("内容", text: $editContent, axis: .vertical)
-                            .lineLimit(2...8)
-                            .onChange(of: editContent) { _, newValue in
-                                editTypedChars += EditCharacterCounter.typedDelta(from: prevEditContent, to: newValue)
-                                prevEditContent = newValue
+                        MindMapNativeTextEditor(
+                            text: $editContent,
+                            placeholder: "输入节点正文…",
+                            fontSize: 15,
+                            isBold: false,
+                            isSemibold: false,
+                            isItalic: false,
+                            textColor: .primary,
+                            commitsOnReturn: false,
+                            initialSeed: nil,
+                            maxHeight: 160,
+                            autoFocus: true,
+                            selectsAllOnDoubleTap: false,
+                            onTypedDelta: { editTypedChars += $0 },
+                            onCommit: {
+                                session.saveEdit(content: editContent, note: editNote, typedCount: editTypedChars)
+                            },
+                            onCancel: { session.isEditing = false },
+                            onSelectionChange: { editContentSelection = $0 },
+                            onFocusChange: { focused in
+                                if focused { activeEditField = .content }
                             }
+                        )
+                        .frame(minHeight: 48, alignment: .topLeading)
                     }
                     Section("节点备注（在导图及卡片中与正文区分显示）") {
-                        TextField("备注", text: $editNote, axis: .vertical)
-                            .lineLimit(2...10)
-                            .onChange(of: editNote) { _, newValue in
-                                editTypedChars += EditCharacterCounter.typedDelta(from: prevEditNote, to: newValue)
-                                prevEditNote = newValue
+                        MindMapNativeTextEditor(
+                            text: $editNote,
+                            placeholder: "输入节点备注…",
+                            fontSize: 14.5,
+                            isBold: false,
+                            isSemibold: false,
+                            isItalic: false,
+                            textColor: .primary,
+                            commitsOnReturn: false,
+                            initialSeed: nil,
+                            maxHeight: 240,
+                            autoFocus: false,
+                            selectsAllOnDoubleTap: false,
+                            onTypedDelta: { editTypedChars += $0 },
+                            onCommit: {
+                                session.saveEdit(content: editContent, note: editNote, typedCount: editTypedChars)
+                            },
+                            onCancel: { session.isEditing = false },
+                            onSelectionChange: { editNoteSelection = $0 },
+                            onFocusChange: { focused in
+                                if focused { activeEditField = .note }
                             }
+                        )
+                        .frame(minHeight: 88, alignment: .topLeading)
                     }
                     if !session.isCurrentDocumentCardDeck {
                         Section {
@@ -847,6 +884,34 @@ struct ReviewSessionView: View {
                     }
                 }
                 .formStyle(.grouped)
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom) {
+                    HStack(spacing: 8) {
+                        Text(activeEditField == .content ? "正文" : "备注")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            MindMapInlineRichFormatStrip(
+                                draftText: activeEditDraftBinding,
+                                selectionRange: activeEditSelection,
+                                adaptiveLightDark: true,
+                                onOpenWikiLinkPicker: app.database != nil ? { showEditWikiLinkPicker = true } : nil,
+                                onAppliedCloze: {}
+                            )
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+                    .overlay(alignment: .top) {
+                        Divider().opacity(0.6)
+                    }
+                }
                 .navigationTitle(session.isCurrentDocumentCardDeck ? "编辑卡片" : "编辑节点")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -858,9 +923,21 @@ struct ReviewSessionView: View {
                         }
                     }
                 }
+                .sheet(isPresented: $showEditWikiLinkPicker) {
+                    if let database = app.database {
+                        WikiLinkPickerSheet(database: database, excludeNodeID: session.currentNode?.id) { candidate in
+                            let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                            if activeEditField == .content {
+                                editContent += (editContent.isEmpty || editContent.hasSuffix(" ") ? "" : " ") + token
+                            } else {
+                                editNote += (editNote.isEmpty || editNote.hasSuffix(" ") ? "" : " ") + token
+                            }
+                        }
+                    }
+                }
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 360)
+            .frame(minWidth: 500, minHeight: 420)
             #endif
         }
     }
@@ -969,8 +1046,20 @@ struct CardFace: View {
     var fontScale: Double = 1.0
     var bgPreset: ReviewCardBgPreset = .systemDefault
     var textAlignment: ReviewTextAlignment = .leading
+    var mnemonic: String = ""
+    var onTapMnemonic: (() -> Void)? = nil
     var onDoubleTap: (() -> Void)? = nil
     var onRequestReveal: (() -> Void)? = nil
+
+    private var effectiveMnemonic: String {
+        let trimmed = mnemonic.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return MnemonicCodec.extract(from: projection.note)
+    }
+
+    private var cleanParentNote: String {
+        MnemonicCodec.bodyWithoutMnemonic(from: projection.note) ?? ""
+    }
 
     private var scaledTitleFont: Font {
         .system(size: round(20 * fontScale), weight: .semibold)
@@ -980,22 +1069,71 @@ struct CardFace: View {
         .system(size: round(20 * fontScale), weight: .regular)
     }
 
+    @ViewBuilder
+    private var mnemonicCardBanner: some View {
+        let text = effectiveMnemonic
+        if !text.isEmpty {
+            let bannerBody = HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("助记")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text(text)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.8)
+            )
+
+            if let onTapMnemonic {
+                Button(action: onTapMnemonic) {
+                    bannerBody
+                }
+                .buttonStyle(.plain)
+            } else {
+                bannerBody
+            }
+        }
+    }
+
     var body: some View {
         Group {
             if let payload = projection.standalonePayload {
-                StandalonePresetCardFace(
-                    payload: payload,
-                    clozeIndex: projection.clozeIndex,
-                    revealed: revealed,
-                    onRequestReveal: onRequestReveal ?? onDoubleTap
-                )
+                VStack(alignment: .leading, spacing: 12) {
+                    if revealed {
+                        mnemonicCardBanner
+                    }
+                    StandalonePresetCardFace(
+                        payload: payload,
+                        clozeIndex: projection.clozeIndex,
+                        revealed: revealed,
+                        onRequestReveal: onRequestReveal ?? onDoubleTap
+                    )
+                }
                 .padding(22)
             } else if projection.hasRichHTML {
-                RichAnkiCardContainer(
-                    projection: projection,
-                    revealed: revealed,
-                    onDoubleTap: onDoubleTap
-                )
+                VStack(alignment: .leading, spacing: 12) {
+                    if revealed {
+                        mnemonicCardBanner
+                    }
+                    RichAnkiCardContainer(
+                        projection: projection,
+                        revealed: revealed,
+                        onDoubleTap: onDoubleTap
+                    )
+                }
                 .padding(20)
             } else {
                 VStack(alignment: textAlignment.horizontalAlignment, spacing: 18) {
@@ -1015,7 +1153,11 @@ struct CardFace: View {
                     }
                     if revealed {
                         Divider()
-                        back.transition(.opacity.combined(with: .move(edge: .top)))
+                        VStack(alignment: .leading, spacing: 12) {
+                            mnemonicCardBanner
+                            back
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
                 .padding(22)
@@ -1069,17 +1211,17 @@ struct CardFace: View {
     private var back: some View {
         switch projection.cardType {
         case .cloze:
-            if let note = projection.note, !note.isEmpty {
-                NoteCalloutBox(note: note)
-            } else {
+            if !cleanParentNote.isEmpty {
+                NoteCalloutBox(note: cleanParentNote, stripMnemonic: false)
+            } else if effectiveMnemonic.isEmpty {
                 Text("已揭晓挖空答案")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
         case .qaNote:
             VStack(alignment: .leading, spacing: 10) {
-                if let note = projection.note, !note.isEmpty {
-                    NoteCalloutBox(note: note)
+                if !cleanParentNote.isEmpty {
+                    NoteCalloutBox(note: cleanParentNote, stripMnemonic: false)
                 }
                 if !projection.branch.isEmpty {
                     Text("下属分支")
@@ -1089,7 +1231,7 @@ struct CardFace: View {
                         BranchLine(item: item)
                     }
                 }
-                if (projection.note ?? "").isEmpty && projection.branch.isEmpty {
+                if cleanParentNote.isEmpty && projection.branch.isEmpty && effectiveMnemonic.isEmpty {
                     Text("（备注为空——按 E 编辑补充备注答案）")
                         .foregroundStyle(.secondary)
                 }
@@ -1100,8 +1242,8 @@ struct CardFace: View {
             let hiddenCount = max(0, totalCount - shownCount)
 
             VStack(alignment: .leading, spacing: 10) {
-                if let note = projection.note, !note.isEmpty {
-                    NoteCalloutBox(note: note)
+                if !cleanParentNote.isEmpty {
+                    NoteCalloutBox(note: cleanParentNote, stripMnemonic: false)
                 }
                 if !projection.branch.isEmpty {
                     HStack {
@@ -1114,7 +1256,7 @@ struct CardFace: View {
                                 .foregroundStyle(.orange)
                         }
                     }
-                    .padding(.top, projection.note == nil ? 0 : 2)
+                    .padding(.top, cleanParentNote.isEmpty ? 0 : 2)
                 }
                 ForEach(Array(projection.branch.prefix(shownCount).enumerated()), id: \.offset) { _, item in
                     BranchLine(item: item)
@@ -1131,7 +1273,7 @@ struct CardFace: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                if projection.branch.isEmpty && (projection.note ?? "").isEmpty {
+                if projection.branch.isEmpty && cleanParentNote.isEmpty && effectiveMnemonic.isEmpty {
                     Text("（该分支下还没有内容）")
                         .foregroundStyle(.secondary)
                 }

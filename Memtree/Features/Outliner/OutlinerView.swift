@@ -1051,6 +1051,7 @@ private struct OutlinerUnifiedFloatingBar: View {
     let onOpenWikiLinkPicker: () -> Void
 
     @State private var showColorPopover = false
+    @State private var showMarkerPopover = false
 
     var body: some View {
         let node = store.tree[nodeID]
@@ -1125,36 +1126,61 @@ private struct OutlinerUnifiedFloatingBar: View {
 
                 divider
 
-                barBtn("备注", icon: "note.text") {
-                    store.toggleNote(nodeID)
-                }
-                barBtn(
-                    "待办",
-                    icon: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
-                    tint: (node?.isTodo == true) ? Color(hex: 0x38BDF8) : .white
-                ) {
-                    store.toggleNodeTodo(nodeID)
-                }
-
                 Menu {
                     NodeNumberingMenu(store: store, targetID: nodeID)
                 } label: {
                     let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
-                    HStack(spacing: 4) {
-                        Image(systemName: "list.number")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("编号")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                    .foregroundStyle(numbered ? Color(hex: 0x38BDF8) : Color.white)
-                    .padding(.horizontal, 7)
-                    .frame(height: 24)
+                    Image(systemName: "list.number")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(numbered ? Color(hex: 0x38BDF8) : Color.white)
+                        .frame(width: 26, height: 24)
                 }
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
                 .help("同级或下属子主题编号排序")
 
-                barBtn("双链", icon: "link.badge.plus", tint: Color(hex: 0xA5B4FC)) {
+                Button {
+                    showMarkerPopover.toggle()
+                } label: {
+                    let hasMarker = !(node?.markerList.isEmpty ?? true)
+                    Image(systemName: hasMarker ? "face.smiling.inverse" : "face.smiling")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(hasMarker ? Color(hex: 0x38BDF8) : Color.white)
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showMarkerPopover, arrowEdge: .bottom) {
+                    NodeMarkersPopover(store: store, nodeID: nodeID)
+                        .presentationCompactAdaptation(.popover)
+                }
+                .help("符号与趣味贴纸")
+
+                iconOnlyBtn(
+                    icon: "note.text",
+                    tint: !(node?.note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? Color(hex: 0x38BDF8) : .white,
+                    help: "展开或编辑备注"
+                ) {
+                    store.toggleNote(nodeID)
+                }
+
+                iconOnlyBtn(
+                    icon: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
+                    tint: (node?.isTodo == true) ? Color(hex: 0x38BDF8) : .white,
+                    help: "设为待办事项"
+                ) {
+                    store.toggleNodeTodo(nodeID)
+                }
+
+                let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
+                iconOnlyBtn(
+                    icon: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
+                    tint: hasCard ? Color(hex: 0x38BDF8) : .white,
+                    help: hasCard ? "已制卡（点击切换）" : "制作闪卡"
+                ) {
+                    store.toggleBranchCard(nodeID)
+                }
+
+                iconOnlyBtn(icon: "link.badge.plus", tint: .white, help: "插入双向链接") {
                     onOpenWikiLinkPicker()
                 }
             }
@@ -1205,20 +1231,16 @@ private struct OutlinerUnifiedFloatingBar: View {
         .buttonStyle(.plain)
     }
 
-    private func barBtn(_ title: String, icon: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+    private func iconOnlyBtn(icon: String, tint: Color = .white, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-            }
-            .foregroundStyle(tint)
-            .padding(.horizontal, 7)
-            .frame(height: 24)
-            .contentShape(Rectangle())
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(help)
     }
 }
 

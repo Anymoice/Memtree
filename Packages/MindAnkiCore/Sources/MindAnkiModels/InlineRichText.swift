@@ -2,11 +2,15 @@ import Foundation
 
 // MARK: - Inline Rich Text & Bidirectional Wiki-Links (`v0.18.0`)
 
-/// A single styled run inside a node's text (partial bold, highlighter, custom color, wiki-link, or cloze).
+/// A single styled run inside a node's text (partial bold/italic/underline/strike, highlighter, custom color, wiki-link, or cloze).
 public struct InlineRichSpan: Sendable, Hashable {
     public var text: String
     public var isBold: Bool
+    public var isItalic: Bool
+    public var isUnderline: Bool
+    public var isStrike: Bool
     public var isHighlight: Bool
+    public var highlightHexColor: UInt32?
     public var hexColor: UInt32?
     public var wikiLinkTargetNodeID: RowID?
     public var wikiLinkTitle: String?
@@ -15,7 +19,11 @@ public struct InlineRichSpan: Sendable, Hashable {
     public init(
         text: String,
         isBold: Bool = false,
+        isItalic: Bool = false,
+        isUnderline: Bool = false,
+        isStrike: Bool = false,
         isHighlight: Bool = false,
+        highlightHexColor: UInt32? = nil,
         hexColor: UInt32? = nil,
         wikiLinkTargetNodeID: RowID? = nil,
         wikiLinkTitle: String? = nil,
@@ -23,7 +31,11 @@ public struct InlineRichSpan: Sendable, Hashable {
     ) {
         self.text = text
         self.isBold = isBold
+        self.isItalic = isItalic
+        self.isUnderline = isUnderline
+        self.isStrike = isStrike
         self.isHighlight = isHighlight
+        self.highlightHexColor = highlightHexColor
         self.hexColor = hexColor
         self.wikiLinkTargetNodeID = wikiLinkTargetNodeID
         self.wikiLinkTitle = wikiLinkTitle
@@ -31,13 +43,18 @@ public struct InlineRichSpan: Sendable, Hashable {
     }
 }
 
-/// Supported inline partial formatting operations for selected substrings in a node.
+/// Supported inline partial formatting operations for selected substrings in a node or note.
 public enum InlineRichStyleKind: Sendable, Hashable {
     case bold
+    case italic
+    case underline
+    case strikethrough
     case highlight
+    case highlightColor(UInt32)
     case color(UInt32)
     case cloze
     case formula
+    case clearFormatting
 }
 
 /// Lightweight, zero-overhead parser and formatter for inline node rich text, clozes, and `[[...]]` wiki-links.
@@ -45,7 +62,15 @@ public enum InlineRichText {
 
     /// Fast check whether a string contains any inline markup tokens.
     public static func containsInlineMarkup(_ raw: String) -> Bool {
-        raw.contains("**") || raw.contains("==") || raw.contains("<c:#") || raw.contains("[[") || raw.contains("{{c")
+        raw.contains("**")
+            || raw.contains("==")
+            || raw.contains("~~")
+            || raw.contains("<i>")
+            || raw.contains("<u>")
+            || raw.contains("<c:#")
+            || raw.contains("<bg:#")
+            || raw.contains("[[")
+            || raw.contains("{{c")
     }
 
     /// Parses inline markup into an ordered list of styled spans.
@@ -82,7 +107,43 @@ public enum InlineRichText {
                 continue
             }
 
-            // 2. Partial highlight: ==text==
+            // 2. Partial italic: <i>text</i>
+            if remaining.hasPrefix("<i>"),
+               let contentStart = raw.index(idx, offsetBy: 3, limitedBy: raw.endIndex),
+               let closeRange = raw[contentStart...].range(of: "</i>"),
+               closeRange.lowerBound > contentStart {
+                flushPlain()
+                let inner = String(raw[contentStart..<closeRange.lowerBound])
+                spans.append(InlineRichSpan(text: inner, isItalic: true))
+                idx = closeRange.upperBound
+                continue
+            }
+
+            // 3. Partial underline: <u>text</u>
+            if remaining.hasPrefix("<u>"),
+               let contentStart = raw.index(idx, offsetBy: 3, limitedBy: raw.endIndex),
+               let closeRange = raw[contentStart...].range(of: "</u>"),
+               closeRange.lowerBound > contentStart {
+                flushPlain()
+                let inner = String(raw[contentStart..<closeRange.lowerBound])
+                spans.append(InlineRichSpan(text: inner, isUnderline: true))
+                idx = closeRange.upperBound
+                continue
+            }
+
+            // 4. Partial strikethrough: ~~text~~
+            if remaining.hasPrefix("~~"),
+               let contentStart = raw.index(idx, offsetBy: 2, limitedBy: raw.endIndex),
+               let closeRange = raw[contentStart...].range(of: "~~"),
+               closeRange.lowerBound > contentStart {
+                flushPlain()
+                let inner = String(raw[contentStart..<closeRange.lowerBound])
+                spans.append(InlineRichSpan(text: inner, isStrike: true))
+                idx = closeRange.upperBound
+                continue
+            }
+
+            // 5. Partial highlight: ==text==
             if remaining.hasPrefix("=="),
                let contentStart = raw.index(idx, offsetBy: 2, limitedBy: raw.endIndex),
                let closeRange = raw[contentStart...].range(of: "=="),
@@ -94,7 +155,22 @@ public enum InlineRichText {
                 continue
             }
 
-            // 3. Partial foreground color: <c:#RRGGBB>text</c>
+            // 6. Custom highlight background color: <bg:#RRGGBB>text</bg>
+            if remaining.hasPrefix("<bg:#"),
+               let tagEnd = remaining.firstIndex(of: ">"),
+               let closeRange = raw[raw.index(after: tagEnd)...].range(of: "</bg>") {
+                let hexStart = raw.index(idx, offsetBy: 5)
+                let hexStr = String(raw[hexStart..<tagEnd])
+                if hexStr.count == 6, let hexVal = UInt32(hexStr, radix: 16) {
+                    flushPlain()
+                    let inner = String(raw[raw.index(after: tagEnd)..<closeRange.lowerBound])
+                    spans.append(InlineRichSpan(text: inner, isHighlight: true, highlightHexColor: hexVal))
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // 7. Partial foreground color: <c:#RRGGBB>text</c>
             if remaining.hasPrefix("<c:#"),
                let tagEnd = remaining.firstIndex(of: ">"),
                let closeRange = raw[raw.index(after: tagEnd)...].range(of: "</c>") {
@@ -109,7 +185,7 @@ public enum InlineRichText {
                 }
             }
 
-            // 4. Bidirectional wiki-link: [[Title|nodeID]] or [[Title]]
+            // 8. Bidirectional wiki-link: [[Title|nodeID]] or [[Title]]
             if remaining.hasPrefix("[["),
                let contentStart = raw.index(idx, offsetBy: 2, limitedBy: raw.endIndex),
                let closeRange = raw[contentStart...].range(of: "]]"),
@@ -138,7 +214,7 @@ public enum InlineRichText {
                 continue
             }
 
-            // 5. Cloze deletion: {{c1::answer}} or {{c1::answer::hint}}
+            // 9. Cloze deletion: {{c1::answer}} or {{c1::answer::hint}}
             if remaining.hasPrefix("{{c"),
                let sepRange = remaining.range(of: "::"),
                let closeRange = raw[sepRange.upperBound...].range(of: "}}") {
@@ -202,15 +278,38 @@ public enum InlineRichText {
             } else {
                 wrapped = "**\(selected)**"
             }
+        case .italic:
+            if selected.hasPrefix("<i>"), selected.hasSuffix("</i>"), selected.count > 7 {
+                wrapped = String(selected.dropFirst(3).dropLast(4))
+            } else {
+                wrapped = "<i>\(selected)</i>"
+            }
+        case .underline:
+            if selected.hasPrefix("<u>"), selected.hasSuffix("</u>"), selected.count > 7 {
+                wrapped = String(selected.dropFirst(3).dropLast(4))
+            } else {
+                wrapped = "<u>\(selected)</u>"
+            }
+        case .strikethrough:
+            if selected.hasPrefix("~~"), selected.hasSuffix("~~"), selected.count > 4 {
+                wrapped = String(selected.dropFirst(2).dropLast(2))
+            } else {
+                wrapped = "~~\(selected)~~"
+            }
         case .highlight:
             if selected.hasPrefix("=="), selected.hasSuffix("=="), selected.count > 4 {
                 wrapped = String(selected.dropFirst(2).dropLast(2))
             } else {
                 wrapped = "==\(selected)=="
             }
+        case .highlightColor(let hex):
+            let hexCode = String(format: "%06X", hex & 0xFFFFFF)
+            let inner = stripOuterTag(selected, prefix: "<bg:#", suffix: "</bg>")
+            wrapped = "<bg:#\(hexCode)>\(inner)</bg>"
         case .color(let hex):
             let hexCode = String(format: "%06X", hex & 0xFFFFFF)
-            wrapped = "<c:#\(hexCode)>\(selected)</c>"
+            let inner = stripOuterTag(selected, prefix: "<c:#", suffix: "</c>")
+            wrapped = "<c:#\(hexCode)>\(inner)</c>"
         case .cloze:
             let nextOrdinal = nextClozeOrdinal(in: text)
             wrapped = "{{c\(nextOrdinal)::\(selected)}}"
@@ -220,11 +319,24 @@ public enum InlineRichText {
             } else {
                 wrapped = "$\(selected)$"
             }
+        case .clearFormatting:
+            wrapped = plainDisplayText(selected)
         }
 
         let replaced = ns.replacingCharacters(in: targetRange, with: wrapped)
         let newCursor = targetRange.location + (wrapped as NSString).length
         return (replaced, newCursor)
+    }
+
+    private static func stripOuterTag(_ raw: String, prefix: String, suffix: String) -> String {
+        guard raw.hasPrefix(prefix), raw.hasSuffix(suffix),
+              let gt = raw.firstIndex(of: ">") else {
+            return raw
+        }
+        let bodyStart = raw.index(after: gt)
+        let bodyEnd = raw.index(raw.endIndex, offsetBy: -suffix.count)
+        guard bodyStart <= bodyEnd else { return raw }
+        return String(raw[bodyStart..<bodyEnd])
     }
 
     /// Replaces all occurrences of `find` in `text` with `replaceWith` and returns the new string + replacement count.

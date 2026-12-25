@@ -313,6 +313,7 @@ struct MindMapTopicFloatingToolbar: View {
     let onDeleteBranch: (RowID) -> Void
 
     @State private var showColorPopover = false
+    @State private var showMarkerPopover = false
 
     private var node: OutlineNode? {
         nodeID.flatMap { store.tree[$0] }
@@ -338,16 +339,16 @@ struct MindMapTopicFloatingToolbar: View {
             HStack(spacing: 2) {
                 if isVirtualRoot {
                     if store.hoisted != nil {
-                        barButton("返回上级", icon: "arrow.uturn.backward") {
+                        iconOnlyBarButton(icon: "arrow.uturn.backward", help: "返回上级主题") {
                             store.hoist(store.hoisted.flatMap { store.tree.parent(of: $0) })
                         }
                         barDivider
                     }
-                    barButton("编辑", icon: "character.cursor.ibeam") {
+                    iconOnlyBarButton(icon: "character.cursor.ibeam", help: "编辑中心主题") {
                         onEditTitle()
                     }
                     barDivider
-                    barButton("子主题", icon: "plus") {
+                    iconOnlyBarButton(icon: "plus", help: "添加子主题") {
                         onAddChild()
                     }
                 } else if let id = nodeID {
@@ -356,13 +357,19 @@ struct MindMapTopicFloatingToolbar: View {
                     let activeColor = node?.textColor
                     let activeHighlight = node?.highlight
                     let hasStyle = activeColor != nil || activeHighlight != nil
+                    let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
+                    let hasMarker = !(node?.markerList.isEmpty ?? true)
+                    let hasNote = !(node?.note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    let isTodo = node?.isTodo == true
+                    let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
 
                     if hasChildren {
-                        barButton(isCollapsed ? "展开" : "收缩", icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle") {
+                        iconOnlyBarButton(
+                            icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle",
+                            help: isCollapsed ? "展开子节点" : "收缩子节点"
+                        ) {
                             store.toggleCollapsed(id)
                         }
-                        .help(isCollapsed ? "展开子节点" : "收缩子节点")
-
                         barDivider
                     }
 
@@ -437,38 +444,63 @@ struct MindMapTopicFloatingToolbar: View {
 
                     barDivider
 
-                    barButton("备注", icon: "note.text") {
-                        onEditNote(id)
-                    }
-                    .help("编辑节点备注")
-
-                    barButton(
-                        "待办",
-                        icon: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
-                        tint: (node?.isTodo == true) ? Color(hex: 0x38BDF8) : .white
-                    ) {
-                        store.toggleNodeTodo(id)
-                    }
-                    .help("设为待办事项（与首页待办同步）")
-
+                    // 1. 编号 (right after text color button)
                     Menu {
                         NodeNumberingMenu(store: store, targetID: id)
                     } label: {
-                        let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
-                        HStack(spacing: 4) {
-                            Image(systemName: "list.number")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text("编号")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .foregroundStyle(numbered ? Color(hex: 0x38BDF8) : Color.white)
-                        .padding(.horizontal, 7)
-                        .frame(height: 24)
-                        .contentShape(Rectangle())
+                        Image(systemName: "list.number")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(numbered ? Color(hex: 0x38BDF8) : Color.white)
+                            .frame(width: 26, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
                     .help("同级或下属子主题编号排序")
+
+                    // 2. 贴纸 (right after numbering)
+                    Button {
+                        showMarkerPopover.toggle()
+                    } label: {
+                        Image(systemName: hasMarker ? "face.smiling.inverse" : "face.smiling")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(hasMarker ? Color(hex: 0x38BDF8) : Color.white)
+                            .frame(width: 26, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("符号与趣味贴纸")
+                    .popover(isPresented: $showMarkerPopover, arrowEdge: .bottom) {
+                        NodeMarkersPopover(store: store, nodeID: id)
+                            .presentationCompactAdaptation(.popover)
+                    }
+
+                    // 3. 备注
+                    iconOnlyBarButton(
+                        icon: "note.text",
+                        tint: hasNote ? Color(hex: 0x38BDF8) : .white,
+                        help: "编辑节点备注"
+                    ) {
+                        onEditNote(id)
+                    }
+
+                    // 4. 待办
+                    iconOnlyBarButton(
+                        icon: isTodo ? "checkmark.square.fill" : "checkmark.square",
+                        tint: isTodo ? Color(hex: 0x38BDF8) : .white,
+                        help: "设为待办事项（与首页待办同步）"
+                    ) {
+                        store.toggleNodeTodo(id)
+                    }
+
+                    // 5. 制卡 (right after todo)
+                    iconOnlyBarButton(
+                        icon: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
+                        tint: hasCard ? Color(hex: 0x38BDF8) : .white,
+                        help: hasCard ? "已制卡（点击取消或切换）" : "将此节点及分支制作成闪卡 (⌘K)"
+                    ) {
+                        store.toggleBranchCard(id)
+                    }
 
                     barDivider
 
@@ -596,7 +628,25 @@ struct MindMapTopicFloatingToolbar: View {
         }
         .onChange(of: nodeID) { _, _ in
             showColorPopover = false
+            showMarkerPopover = false
         }
+    }
+
+    private func iconOnlyBarButton(
+        icon: String,
+        tint: Color = .white,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private func inlineFmtBtn(
@@ -629,23 +679,6 @@ struct MindMapTopicFloatingToolbar: View {
             .fill(Color.white.opacity(0.16))
             .frame(width: 0.8, height: 14)
             .padding(.horizontal, 2)
-    }
-
-    private func barButton(_ title: String, icon: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3.5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(tint)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -1290,32 +1323,72 @@ struct MindMapCardPreviewPopover: View {
                     }
 
                     if showBack {
+                        let previewMnemonic = MnemonicCodec.extract(from: noteText)
+                        let cleanParentNote = MnemonicCodec.bodyWithoutMnemonic(from: noteText) ?? ""
                         Divider().background(Color.white.opacity(0.2))
                         ScrollView {
                             VStack(alignment: .leading, spacing: 6) {
-                                // 1. Node's own note ALWAYS appears first on the back
-                                if !noteText.isEmpty {
-                                    Text(
-                                        MindMapAttributedTextCache.shared.attributedString(
-                                            for: noteText,
-                                            fontSize: 11.5,
-                                            isBold: false,
-                                            isSemibold: false,
-                                            isItalic: false,
-                                            isUnderline: false,
-                                            isStrike: false,
-                                            baseColor: Color.white.opacity(0.90),
-                                            colorHash: 3,
-                                            isDark: true
-                                        )
+                                // 0. Card mnemonic ALWAYS appears first on the back
+                                if !previewMnemonic.isEmpty {
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Image(systemName: "lightbulb.fill")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(.orange)
+                                            .padding(.top, 1.5)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("助记")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.orange)
+                                            Text(previewMnemonic)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(Color.white.opacity(0.92))
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.8)
                                     )
-                                    .padding(.bottom, branchItems.isEmpty ? 0 : 4)
+                                }
+
+                                // 1. Node's own note framed with monochrome light fill + thin stroke
+                                if !cleanParentNote.isEmpty {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("备注")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(Color.white.opacity(0.60))
+                                        Text(
+                                            MindMapAttributedTextCache.shared.attributedString(
+                                                for: cleanParentNote,
+                                                fontSize: 11.5,
+                                                isBold: false,
+                                                isSemibold: false,
+                                                isItalic: false,
+                                                isUnderline: false,
+                                                isStrike: false,
+                                                baseColor: Color.white.opacity(0.90),
+                                                colorHash: 3,
+                                                isDark: true
+                                            )
+                                        )
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                                    )
                                 }
 
                                 // 2. Followed by Child 1 -> Child 1 note -> Child 2 -> Child 2 note ...
                                 if !branchItems.isEmpty {
                                     ForEach(Array(branchItems.enumerated()), id: \.offset) { _, item in
-                                        VStack(alignment: .leading, spacing: 2) {
+                                        VStack(alignment: .leading, spacing: 3) {
                                             HStack(alignment: .center, spacing: 4) {
                                                 Text("•")
                                                     .font(.system(size: 11, weight: .bold))
@@ -1353,18 +1426,26 @@ struct MindMapCardPreviewPopover: View {
                                                         isItalic: false,
                                                         isUnderline: false,
                                                         isStrike: false,
-                                                        baseColor: Color.white.opacity(0.68),
+                                                        baseColor: Color.white.opacity(0.76),
                                                         colorHash: 2,
                                                         isDark: true
                                                     )
                                                 )
-                                                    .padding(.leading, 14)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 4)
+                                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                                )
+                                                .padding(.leading, 12)
                                             }
                                         }
                                         .padding(.leading, CGFloat(min(item.depth, 4)) * 12)
                                     }
                                 }
-                                if branchItems.isEmpty && noteText.isEmpty {
+                                if branchItems.isEmpty && cleanParentNote.isEmpty && previewMnemonic.isEmpty {
                                     Text("（暂无备注或子分支答案）")
                                         .font(.system(size: 12))
                                         .foregroundStyle(Color.white.opacity(0.6))

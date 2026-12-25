@@ -595,6 +595,18 @@ struct MindMapBottomBar: View {
     let onPickImage: (RowID) -> Void
     var onEditTable: (RowID) -> Void = { _ in }
     let onDelete: (RowID) -> Void
+    // Canvas-level tools migrated from the right vertical sidebar into the bottom fixed control bar
+    var isTagFilterActive: Bool = false
+    var isBookmarksPresented: Bool = false
+    var isStyleBrushActive: Bool = false
+    var isAnnotatingCanvas: Bool = false
+    var isPresenting: Bool = false
+    var onAddFloatingTopic: () -> Void = {}
+    var onToggleTagFilter: () -> Void = {}
+    var onToggleBookmarks: () -> Void = {}
+    var onToggleStyleBrush: () -> Void = {}
+    var onToggleAnnotating: () -> Void = {}
+    var onTogglePresenting: () -> Void = {}
 
     @State private var showStylePopover = false
     @State private var showMarkerPopover = false
@@ -802,43 +814,12 @@ struct MindMapBottomBar: View {
         .padding(.bottom, 10)
     }
 
-    // MARK: Single-Node 2-Row Non-Scrolling Floating Palette (`image7.jpeg`)
+    // MARK: Unified Icon-Only Bottom Fixed Control Bar (Node Tools + Migrated Canvas Tools)
 
     private var singleNodeDock: some View {
         let node = selected.flatMap { store.tree[$0] }
-        let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
-        let hasMarker = !(node?.markerList.isEmpty ?? true)
 
-        let row = HStack(spacing: 5) {
-            uniformActionCapsule(
-                title: hasCard ? "已制卡" : "制卡",
-                symbol: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
-                isActive: hasCard,
-                disabled: selected == nil,
-                help: "将此节点及其下属分支制作成闪卡 (⌘K)"
-            ) {
-                if let selected { store.toggleBranchCard(selected) }
-            }
-
-            Button {
-                showMarkerPopover.toggle()
-            } label: {
-                capsuleSurface(
-                    title: "贴纸",
-                    symbol: hasMarker ? "face.smiling.inverse" : "face.smiling",
-                    isActive: hasMarker,
-                    disabled: selected == nil
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(selected == nil)
-            .popover(isPresented: $showMarkerPopover) {
-                if let selected {
-                    NodeMarkersPopover(store: store, nodeID: selected)
-                }
-            }
-            .help("添加九色旗标、符号与趣味贴纸")
-
+        let row = HStack(spacing: 4) {
             HStack(spacing: 1) {
                 Button {
                     showLinkPopover = true
@@ -891,7 +872,7 @@ struct MindMapBottomBar: View {
                     symbol: "selection.pin.in.out",
                     isActive: isBoxSelecting,
                     disabled: false,
-                    help: "拖拽蓝色选框圈选多个节点（联动外框描述/概要描述/批量制卡）"
+                    help: "拖拽选框圈选多个节点（外框/概要/批量制卡）"
                 ) {
                     onToggleBoxSelect()
                 }
@@ -924,31 +905,96 @@ struct MindMapBottomBar: View {
                 .buttonStyle(.plain)
                 .help("添加外框描述或大括号概要描述")
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 4)
+            .frame(height: Self.capsuleHeight)
+            .background(Capsule().fill(wellBackground))
+            .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
+
+            HStack(spacing: 1) {
+                compactIconTool(
+                    symbol: "pin.circle",
+                    isActive: false,
+                    disabled: false,
+                    help: "新建悬浮主题"
+                ) {
+                    onAddFloatingTopic()
+                }
+
+                compactIconTool(
+                    symbol: "number.circle",
+                    isActive: isTagFilterActive,
+                    disabled: false,
+                    help: "#标签 筛选高亮"
+                ) {
+                    onToggleTagFilter()
+                }
+
+                compactIconTool(
+                    symbol: "bookmark",
+                    isActive: isBookmarksPresented,
+                    disabled: false,
+                    help: "章节书签定位"
+                ) {
+                    onToggleBookmarks()
+                }
+
+                compactIconTool(
+                    symbol: "paintbrush.fill",
+                    isActive: isStyleBrushActive,
+                    disabled: false,
+                    help: "节点格式刷"
+                ) {
+                    onToggleStyleBrush()
+                }
+
+                compactIconTool(
+                    symbol: "pencil.tip.crop.circle",
+                    isActive: isAnnotatingCanvas,
+                    disabled: false,
+                    help: "手写批注层"
+                ) {
+                    onToggleAnnotating()
+                }
+
+                compactIconTool(
+                    symbol: isPresenting ? "stop.circle.fill" : "play.rectangle",
+                    isActive: isPresenting,
+                    disabled: false,
+                    help: "导图演说复盘"
+                ) {
+                    onTogglePresenting()
+                }
+            }
+            .padding(.horizontal, 4)
             .frame(height: Self.capsuleHeight)
             .background(Capsule().fill(wellBackground))
             .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
         }
 
-        return row
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .onChange(of: selected) { _, newValue in
-                if newValue == nil && showStylePopover {
-                    showStylePopover = false
-                }
+        return ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal, showsIndicators: false) {
+                row
             }
-            .nativeGlassSurface(
-                in: Capsule(),
-                interactive: true,
-                overDarkCanvas: isDarkCanvas
-            )
-            .padding(.horizontal, 12)
-            #if os(iOS)
-            .padding(.bottom, 6)
-            #else
-            .padding(.bottom, 10)
-            #endif
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .onChange(of: selected) { _, newValue in
+            if newValue == nil && showStylePopover {
+                showStylePopover = false
+            }
+        }
+        .nativeGlassSurface(
+            in: Capsule(),
+            interactive: true,
+            overDarkCanvas: isDarkCanvas
+        )
+        .padding(.horizontal, 10)
+        #if os(iOS)
+        .padding(.bottom, 6)
+        #else
+        .padding(.bottom, 10)
+        #endif
     }
 
     // MARK: Uniform Geometry Building Blocks

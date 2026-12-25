@@ -55,13 +55,13 @@ final class MindMapAttributedTextCache {
             var part = AttributedString(span.text)
             let spanWeight: Font.Weight = (isBold || span.isBold) ? .bold : (isSemibold ? .semibold : .regular)
             var font = Font.system(size: fontSize, weight: spanWeight)
-            if isItalic { font = font.italic() }
+            if isItalic || span.isItalic { font = font.italic() }
             part.font = font
 
             if let customHex = span.hexColor {
                 part.foregroundColor = Color(hex: customHex)
             } else if span.wikiLinkTitle != nil {
-                part.foregroundColor = isDark ? Color(hex: 0x818CF8) : Color(hex: 0x4F46E5)
+                part.foregroundColor = isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.86)
                 part.underlineStyle = .single
             } else if span.clozeOrdinal != nil {
                 part.foregroundColor = isDark ? Color(hex: 0xFBBF24) : Color(hex: 0xB45309)
@@ -69,15 +69,17 @@ final class MindMapAttributedTextCache {
                 part.foregroundColor = baseColor
             }
 
-            if span.isHighlight {
+            if let bgHex = span.highlightHexColor {
+                part.backgroundColor = Color(hex: bgHex).opacity(isDark ? 0.36 : 0.34)
+            } else if span.isHighlight {
                 if span.clozeOrdinal != nil {
                     part.backgroundColor = Color.orange.opacity(isDark ? 0.28 : 0.18)
                 } else {
                     part.backgroundColor = Color(hex: 0xFACC15).opacity(isDark ? 0.34 : 0.44)
                 }
             }
-            if isUnderline { part.underlineStyle = .single }
-            if isStrike { part.strikethroughStyle = .single }
+            if isUnderline || span.isUnderline { part.underlineStyle = .single }
+            if isStrike || span.isStrike { part.strikethroughStyle = .single }
             result.append(part)
         }
 
@@ -93,71 +95,246 @@ final class MindMapAttributedTextCache {
     }
 }
 
-// MARK: - Inline Partial Rich Text Strip (Shown Above Active Node Editor) (`v0.18.0`)
+// MARK: - Unified Inline Rich Text Formatting Bar (Shared by MindMap Node, Note & Card Editor)
 
 struct MindMapInlineRichFormatStrip: View {
     @Binding var draftText: String
     var selectionRange: NSRange?
-    var onOpenWikiLinkPicker: () -> Void
-    var onAppliedCloze: () -> Void
+    var embeddedInCallout: Bool = false
+    var adaptiveLightDark: Bool = false
+    var onOpenWikiLinkPicker: (() -> Void)? = nil
+    var onAppliedCloze: () -> Void = {}
 
-    var body: some View {
-        HStack(spacing: 4) {
-            stripButton(title: "B", systemImage: nil, tint: .primary, bold: true, help: "局部加粗 (**文字**)") {
-                let res = InlineRichText.applyStyle(.bold, to: draftText, utf16Range: selectionRange)
-                draftText = res.newText
-            }
-            stripButton(title: "高亮", systemImage: "highlighter", tint: Color(hex: 0xD97706), help: "局部荧光高亮 (==文字==)") {
-                let res = InlineRichText.applyStyle(.highlight, to: draftText, utf16Range: selectionRange)
-                draftText = res.newText
-            }
-            stripButton(title: "标红", systemImage: "a.square.fill", tint: Color(hex: 0xE53935), help: "局部关键词标红") {
-                let res = InlineRichText.applyStyle(.color(0xE53935), to: draftText, utf16Range: selectionRange)
-                draftText = res.newText
-            }
-            stripButton(title: "挖空", systemImage: "rectangle.dashed", tint: Color(hex: 0xF59E0B), help: "选中词一键挖空并制卡") {
-                let res = InlineRichText.applyStyle(.cloze, to: draftText, utf16Range: selectionRange)
-                draftText = res.newText
-                onAppliedCloze()
-            }
-            stripButton(title: "公式", systemImage: "function", tint: Color(hex: 0x0EA5E9), help: "包裹为行内 LaTeX 公式 ($公式$)") {
-                let res = InlineRichText.applyStyle(.formula, to: draftText, utf16Range: selectionRange)
-                draftText = res.newText
-            }
-            Divider().frame(height: 14)
-            stripButton(title: "双链", systemImage: "link.badge.plus", tint: Color(hex: 0x4F46E5), help: "插入跨文档双向链接 ([[节点]])") {
-                onOpenWikiLinkPicker()
-            }
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showColorPopover = false
+    @State private var lastPickedTextHex: UInt32? = nil
+    @State private var lastPickedBgHex: UInt32? = nil
+
+    private static let paletteSwatches: [(name: String, hex: UInt32)] = [
+        ("红", 0xE5484D),
+        ("橙", 0xF0883E),
+        ("黄", 0xE2B713),
+        ("绿", 0x3FA56B),
+        ("青", 0x1FA5A5),
+        ("蓝", 0x3B82F6),
+        ("紫", 0x8B5CF6),
+        ("灰", 0x8A8F98),
+    ]
+
+    private var iconTint: Color {
+        if adaptiveLightDark {
+            return colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.86)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+        return Color.white
     }
 
-    @ViewBuilder
-    private func stripButton(
-        title: String,
-        systemImage: String?,
-        tint: Color,
+    private var subtleFill: Color {
+        if adaptiveLightDark {
+            return colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+        }
+        return Color.white.opacity(0.14)
+    }
+
+    private var dividerTint: Color {
+        if adaptiveLightDark {
+            return colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
+        }
+        return Color.white.opacity(0.18)
+    }
+
+    var body: some View {
+        let content = HStack(spacing: 2) {
+            typoButton("B", bold: true, help: "加粗 (**文字**)") {
+                apply(.bold)
+            }
+            typoButton("I", italic: true, help: "斜体 (<i>文字</i>)") {
+                apply(.italic)
+            }
+            typoButton("U", underline: true, help: "下划线 (<u>文字</u>)") {
+                apply(.underline)
+            }
+            typoButton("S", strike: true, help: "删除线 (~~文字~~)") {
+                apply(.strikethrough)
+            }
+
+            Button {
+                showColorPopover.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Circle()
+                        .fill(lastPickedTextHex.map { Color(hex: $0) } ?? iconTint.opacity(0.88))
+                        .frame(width: 11, height: 11)
+                        .overlay(
+                            Circle().strokeBorder(
+                                lastPickedBgHex.map { Color(hex: $0) } ?? iconTint.opacity(0.36),
+                                lineWidth: lastPickedBgHex == nil ? 0.9 : 2.1
+                            )
+                        )
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(iconTint.opacity(0.75))
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(showColorPopover ? subtleFill : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("文字颜色与荧光高亮")
+            .popover(isPresented: $showColorPopover, arrowEdge: .bottom) {
+                inlineColorPalettePopover
+                    .presentationCompactAdaptation(.popover)
+            }
+
+            Rectangle()
+                .fill(dividerTint)
+                .frame(width: 1, height: 14)
+                .padding(.horizontal, 3)
+
+            iconButton("rectangle.dashed", help: "选中词一键挖空 ({{c1::文字}})") {
+                apply(.cloze)
+                onAppliedCloze()
+            }
+            iconButton("function", help: "行内公式 ($公式$)") {
+                apply(.formula)
+            }
+            if let onOpenWikiLinkPicker {
+                iconButton("link.badge.plus", help: "插入双向链接 ([[节点]])") {
+                    onOpenWikiLinkPicker()
+                }
+            }
+            iconButton("eraser", help: "清除选中格式") {
+                apply(.clearFormatting)
+            }
+        }
+
+        if embeddedInCallout {
+            content
+        } else {
+            let bg: Color = adaptiveLightDark
+                ? (colorScheme == .dark ? Color(hex: 0x22242A) : Color.white)
+                : Color(hex: 0x1F2229)
+            let border: Color = adaptiveLightDark
+                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                : Color.white.opacity(0.14)
+            content
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(bg, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).strokeBorder(border, lineWidth: 0.8))
+                .shadow(color: .black.opacity(adaptiveLightDark ? 0.14 : 0.24), radius: 10, y: 4)
+        }
+    }
+
+    private var inlineColorPalettePopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("文字颜色")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(Self.paletteSwatches, id: \.hex) { item in
+                        Button {
+                            lastPickedTextHex = item.hex
+                            apply(.color(item.hex))
+                            showColorPopover = false
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: item.hex))
+                                .frame(width: 22, height: 22)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        lastPickedTextHex == item.hex ? Color.primary : Color.primary.opacity(0.14),
+                                        lineWidth: lastPickedTextHex == item.hex ? 2 : 0.8
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("文字：\(item.name)")
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("荧光高亮")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("默认黄") {
+                        lastPickedBgHex = 0xFACC15
+                        apply(.highlight)
+                        showColorPopover = false
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
+                }
+                HStack(spacing: 8) {
+                    ForEach(Self.paletteSwatches, id: \.hex) { item in
+                        Button {
+                            lastPickedBgHex = item.hex
+                            apply(.highlightColor(item.hex))
+                            showColorPopover = false
+                        } label: {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(hex: item.hex).opacity(0.36))
+                                .frame(width: 22, height: 22)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(Color(hex: item.hex).opacity(0.85), lineWidth: 1.1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("高亮：\(item.name)")
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Theme.cardBackground)
+    }
+
+    private func apply(_ style: InlineRichStyleKind) {
+        let res = InlineRichText.applyStyle(style, to: draftText, utf16Range: selectionRange)
+        draftText = res.newText
+    }
+
+    private func typoButton(
+        _ symbol: String,
         bold: Bool = false,
+        italic: Bool = false,
+        underline: Bool = false,
+        strike: Bool = false,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 3) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: 11, weight: bold ? .heavy : .semibold))
-            }
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .contentShape(Capsule())
+            Text(symbol)
+                .font(.system(size: 12.5, weight: bold ? .black : .semibold, design: italic ? .serif : .rounded))
+                .italic(italic)
+                .underline(underline)
+                .strikethrough(strike)
+                .foregroundStyle(iconTint)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func iconButton(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(iconTint)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)

@@ -25,12 +25,15 @@ struct MindMapNativeTextEditor {
     var commitsOnReturn: Bool
     var initialSeed: String?
     var maxHeight: CGFloat = 132
+    var autoFocus: Bool = true
+    var selectsAllOnDoubleTap: Bool = true
     var onTypedDelta: (Int) -> Void
     var onCommit: () -> Void
     var onCancel: () -> Void
     var onSwitchToNote: (() -> Void)? = nil
     var onDeleteAtStart: (() -> Void)? = nil
     var onSelectionChange: ((NSRange) -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     private var platformFont: PlatformFont {
         let weight: PlatformFont.Weight = isBold ? .bold : (isSemibold ? .semibold : .regular)
@@ -158,14 +161,15 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
             .foregroundColor: platformTextColor,
         ]
         view.string = text
+        view.selectsAllOnDoubleClick = selectsAllOnDoubleTap
         view.onDeleteAtStart = onDeleteAtStart
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let coordinator = context.coordinator
         view.onWindowAttached = { [weak view, weak coordinator] in
-            guard let view, let coordinator, !coordinator.didAutoFocus else { return }
+            guard let view, let coordinator, coordinator.parent.autoFocus, !coordinator.didAutoFocus else { return }
             DispatchQueue.main.async {
-                guard let window = view.window, !coordinator.didAutoFocus else { return }
+                guard let window = view.window, coordinator.parent.autoFocus, !coordinator.didAutoFocus else { return }
                 coordinator.didAutoFocus = true
                 window.makeFirstResponder(view)
                 if let seed = coordinator.parent.initialSeed, !seed.isEmpty {
@@ -184,6 +188,7 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
     func updateNSView(_ view: MindMapInlineNSTextView, context: Context) {
         context.coordinator.parent = self
         view.placeholderString = placeholder
+        view.selectsAllOnDoubleClick = selectsAllOnDoubleTap
         view.onDeleteAtStart = onDeleteAtStart
         let targetFont = platformFont
         let targetColor = platformTextColor
@@ -208,7 +213,7 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
             context.coordinator.isSynchronizing = false
             view.needsDisplay = true
         }
-        if !context.coordinator.didAutoFocus, let window = view.window {
+        if autoFocus, !context.coordinator.didAutoFocus, let window = view.window {
             context.coordinator.didAutoFocus = true
             DispatchQueue.main.async {
                 window.makeFirstResponder(view)
@@ -232,6 +237,14 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
 }
 
 extension MindMapNativeTextEditor.Coordinator: NSTextViewDelegate {
+    func textDidBeginEditing(_ notification: Notification) {
+        parent.onFocusChange?(true)
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+        parent.onFocusChange?(false)
+    }
+
     func textDidChange(_ notification: Notification) {
         guard let view = notification.object as? MindMapInlineNSTextView, !isSynchronizing else { return }
         let wasEmpty = lastCommittedText.isEmpty
@@ -398,6 +411,7 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
         view.textColor = platformTextColor
         view.tintColor = platformTextColor
         view.text = text
+        view.selectsAllOnDoubleTap = selectsAllOnDoubleTap
         view.onDeleteAtStart = onDeleteAtStart
         view.placeholderLabel.text = placeholder
         view.placeholderLabel.font = platformFont
@@ -408,9 +422,9 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
         let coordinator = context.coordinator
 
         view.onWindowAttached = { [weak view, weak coordinator] in
-            guard let view, let coordinator, !coordinator.didAutoFocus else { return }
+            guard let view, let coordinator, coordinator.parent.autoFocus, !coordinator.didAutoFocus else { return }
             DispatchQueue.main.async {
-                guard view.window != nil, !coordinator.didAutoFocus else { return }
+                guard view.window != nil, coordinator.parent.autoFocus, !coordinator.didAutoFocus else { return }
                 coordinator.didAutoFocus = true
                 _ = view.becomeFirstResponder()
                 if let seed = coordinator.parent.initialSeed, !seed.isEmpty {
@@ -427,6 +441,7 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
     func updateUIView(_ view: MindMapInlineUITextView, context: Context) {
         context.coordinator.parent = self
         view.placeholderLabel.text = placeholder
+        view.selectsAllOnDoubleTap = selectsAllOnDoubleTap
         view.onDeleteAtStart = onDeleteAtStart
         let targetFont = platformFont
         let targetColor = platformTextColor
@@ -447,7 +462,7 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
             view.refreshPlaceholder()
             context.coordinator.isSynchronizing = false
         }
-        if !context.coordinator.didAutoFocus, view.window != nil {
+        if autoFocus, !context.coordinator.didAutoFocus, view.window != nil {
             context.coordinator.didAutoFocus = true
             DispatchQueue.main.async {
                 _ = view.becomeFirstResponder()
@@ -471,6 +486,14 @@ extension MindMapNativeTextEditor: UIViewRepresentable {
 }
 
 extension MindMapNativeTextEditor.Coordinator: UITextViewDelegate {
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        parent.onFocusChange?(true)
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        parent.onFocusChange?(false)
+    }
+
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         // Never intercept Return while Chinese/CJK IME composition (`markedTextRange`) is active!
         guard textView.markedTextRange == nil else { return true }

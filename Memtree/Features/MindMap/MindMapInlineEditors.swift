@@ -197,10 +197,12 @@ struct InlineNoteEditorView: View {
                     } label: {
                         Text("完成")
                             .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
-                            .foregroundStyle(isRoot ? Color.black.opacity(0.85) : Color.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(effectiveAccent))
+                            .foregroundStyle((isRoot || isDark) ? Color.black.opacity(0.88) : Color.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule().fill((isRoot || isDark) ? Color.white.opacity(0.90) : Color.black.opacity(0.82))
+                            )
                     }
                     .buttonStyle(.plain)
                 }
