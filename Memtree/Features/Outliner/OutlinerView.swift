@@ -215,7 +215,7 @@ struct OutlineRowView: View {
                         }
                         badges(node)
                     }
-                    if isRowActive && !store.isReadOnly {
+                    if isRowActive && !store.isLocked {
                         MindMapInlineRichFormatStrip(
                             draftText: Binding(
                                 get: { store.tree[id]?.content ?? node.content },
@@ -321,7 +321,7 @@ struct OutlineRowView: View {
                     isUnderline: node.textStyle.contains(.underline),
                     isStrike: isStrike,
                     baseColor: effectiveFg,
-                    colorHash: (node.textColor?.rawValue ?? -1) * 31 + (node.isDone ? 1 : 0),
+                    colorHash: (node.textColor?.rawValue.hashValue ?? 0) &+ (node.isDone ? 1 : 0),
                     isDark: colorScheme == .dark
                 )
                 Text(attr)
