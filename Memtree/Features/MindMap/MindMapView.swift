@@ -4543,8 +4543,20 @@ struct MindMapView: View {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                         .fill(noteAccent.opacity(isRoot ? 0.85 : (palette.isDark ? 0.88 : 0.80)))
                         .frame(width: 2.5)
-                    Text(InlineRichText.attributedString(existingNote, baseSize: max(11, MapNodeStyle.noteFontSize * s), isDark: palette.isDark))
-                        .foregroundStyle(effectiveEditTextColor.opacity(0.84))
+                    Text(
+                        MindMapAttributedTextCache.shared.attributedString(
+                            for: existingNote,
+                            fontSize: max(11, MapNodeStyle.noteFontSize * s),
+                            isBold: false,
+                            isSemibold: false,
+                            isItalic: false,
+                            isUnderline: false,
+                            isStrike: false,
+                            baseColor: effectiveEditTextColor.opacity(0.84),
+                            colorHash: palette.isDark ? 1 : 0,
+                            isDark: palette.isDark
+                        )
+                    )
                         .lineLimit(6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

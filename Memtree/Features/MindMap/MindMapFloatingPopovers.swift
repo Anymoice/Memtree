@@ -631,7 +631,7 @@ struct MindMapTopicFloatingToolbar: View {
             .padding(.horizontal, 2)
     }
 
-    private func barButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func barButton(_ title: String, icon: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 3.5) {
                 Image(systemName: icon)
@@ -640,7 +640,7 @@ struct MindMapTopicFloatingToolbar: View {
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white)
+            .foregroundStyle(tint)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -1308,13 +1308,37 @@ struct MindMapCardPreviewPopover: View {
                                                         }
                                                     }
                                                 }
-                                                Text(InlineRichText.attributedString(item.text, baseSize: 12, isDark: true))
-                                                    .foregroundStyle(Color.white.opacity(0.92))
+                                                Text(
+                                                    MindMapAttributedTextCache.shared.attributedString(
+                                                        for: item.text,
+                                                        fontSize: 12,
+                                                        isBold: false,
+                                                        isSemibold: false,
+                                                        isItalic: false,
+                                                        isUnderline: false,
+                                                        isStrike: false,
+                                                        baseColor: Color.white.opacity(0.92),
+                                                        colorHash: 1,
+                                                        isDark: true
+                                                    )
+                                                )
                                                     .frame(maxWidth: .infinity, alignment: .leading)
                                             }
                                             if let childNote = item.note?.trimmingCharacters(in: .whitespacesAndNewlines), !childNote.isEmpty {
-                                                Text(InlineRichText.attributedString(childNote, baseSize: 11, isDark: true))
-                                                    .foregroundStyle(Color.white.opacity(0.68))
+                                                Text(
+                                                    MindMapAttributedTextCache.shared.attributedString(
+                                                        for: childNote,
+                                                        fontSize: 11,
+                                                        isBold: false,
+                                                        isSemibold: false,
+                                                        isItalic: false,
+                                                        isUnderline: false,
+                                                        isStrike: false,
+                                                        baseColor: Color.white.opacity(0.68),
+                                                        colorHash: 2,
+                                                        isDark: true
+                                                    )
+                                                )
                                                     .padding(.leading, 14)
                                             }
                                         }
@@ -1322,8 +1346,20 @@ struct MindMapCardPreviewPopover: View {
                                     }
                                 }
                                 if !noteText.isEmpty {
-                                    Text(InlineRichText.attributedString(noteText, baseSize: 11.5, isDark: true))
-                                        .foregroundStyle(Color.white.opacity(0.84))
+                                    Text(
+                                        MindMapAttributedTextCache.shared.attributedString(
+                                            for: noteText,
+                                            fontSize: 11.5,
+                                            isBold: false,
+                                            isSemibold: false,
+                                            isItalic: false,
+                                            isUnderline: false,
+                                            isStrike: false,
+                                            baseColor: Color.white.opacity(0.84),
+                                            colorHash: 3,
+                                            isDark: true
+                                        )
+                                    )
                                         .padding(.top, branchItems.isEmpty ? 0 : 4)
                                 }
                                 if branchItems.isEmpty && noteText.isEmpty {

@@ -577,9 +577,9 @@ final class AppModel {
             documentStores[docID]?.stop()
             documentStores.removeValue(forKey: docID)
         }
-        openTabDocumentIDs.removeAll { affectedDocIDs.contains($0) }
+        openDocumentTabIDs.removeAll { affectedDocIDs.contains($0) }
         if let sel = selectedDocumentID, affectedDocIDs.contains(sel) {
-            selectedDocumentID = openTabDocumentIDs.last
+            selectedDocumentID = openDocumentTabIDs.last
         }
         if let rev = pendingReveal, affectedDocIDs.contains(rev.documentID) {
             pendingReveal = nil
@@ -593,9 +593,9 @@ final class AppModel {
     func deleteDocumentNow(_ documentID: RowID) throws {
         documentStores[documentID]?.stop()
         documentStores.removeValue(forKey: documentID)
-        openTabDocumentIDs.removeAll { $0 == documentID }
+        openDocumentTabIDs.removeAll { $0 == documentID }
         if selectedDocumentID == documentID {
-            selectedDocumentID = openTabDocumentIDs.last
+            selectedDocumentID = openDocumentTabIDs.last
         }
         if pendingReveal?.documentID == documentID {
             pendingReveal = nil
@@ -611,9 +611,9 @@ final class AppModel {
     /// lets UIKit/AppKit finish dismissing the confirmation sheet before mutating `List` sections.
     func deleteFolderSafely(_ folderID: RowID) {
         let affectedDocIDs = recursiveDocumentIDs(inFolder: folderID)
-        openTabDocumentIDs.removeAll { affectedDocIDs.contains($0) }
+        openDocumentTabIDs.removeAll { affectedDocIDs.contains($0) }
         if let sel = selectedDocumentID, affectedDocIDs.contains(sel) {
-            selectedDocumentID = openTabDocumentIDs.last
+            selectedDocumentID = openDocumentTabIDs.last
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
@@ -624,9 +624,9 @@ final class AppModel {
 
     /// UI-safe document deletion invoked from confirmation dialogs / swipe actions.
     func deleteDocumentSafely(_ documentID: RowID) {
-        openTabDocumentIDs.removeAll { $0 == documentID }
+        openDocumentTabIDs.removeAll { $0 == documentID }
         if selectedDocumentID == documentID {
-            selectedDocumentID = openTabDocumentIDs.last
+            selectedDocumentID = openDocumentTabIDs.last
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
