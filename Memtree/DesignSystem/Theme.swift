@@ -761,7 +761,7 @@ struct NoteCalloutBox: View {
                 }
                 if !displayNote.isEmpty {
                     RichLine(text: displayNote, font: compact ? .caption : .callout, showImages: false)
-                        .foregroundStyle(compact ? .secondary : .primary.opacity(0.86))
+                        .foregroundStyle(compact ? Color.secondary : Color.primary.opacity(0.86))
                 }
                 if !images.isEmpty {
                     NodeMediaGalleryView(filenames: images, maxHeight: compact ? 64 : 130)
