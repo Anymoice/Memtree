@@ -516,10 +516,19 @@ final class WebDAVSyncController {
 @Observable
 final class FolderSyncController {
     private static let bookmarkKey = "foldersync.bookmarkData"
+    private static let directPathKey = "foldersync.directFolderPath"
+    private static let autoSubfolderKey = "foldersync.useMemtreeSubfolder"
     private static let folderDisplayKey = "foldersync.folderDisplayName"
     private static let autoSyncKey = "foldersync.autoSync"
     private static let lastSyncKey = "foldersync.lastSyncTimestamp"
+    static let defaultFolderName = "Memtree"
     static let snapshotFilename = "memtree-sync-v1.json"
+
+    enum AutoConnectResult: Equatable {
+        case connected(displayName: String)
+        case needsSystemGrant
+        case failed(String)
+    }
 
     private let defaults: UserDefaults
     private var database: AppDatabase?
@@ -545,6 +554,7 @@ final class FolderSyncController {
             self.autoSyncEnabled = defaults.bool(forKey: Self.autoSyncKey)
         }
         let hasData = defaults.data(forKey: Self.bookmarkKey) != nil
+            || !(defaults.string(forKey: Self.directPathKey) ?? "").isEmpty
         self.hasBookmark = hasData
         if hasData {
             let ts = defaults.double(forKey: Self.lastSyncKey)
@@ -561,12 +571,80 @@ final class FolderSyncController {
         }
     }
 
+    /// One-click automated iCloud Drive `Memtree` folder discovery & creation.
+    /// - On macOS: automatically locates or creates `iCloud Drive/Memtree` (with zero file picker).
+    /// - On iOS with iCloud entitlement: automatically locates or creates the container's `Memtree` folder.
+    /// - On unsigned/sideloaded iOS: returns `.needsSystemGrant` so the UI triggers a single system grant
+    ///   and then automatically creates/uses the `Memtree` folder inside the chosen location.
+    func autoConnectICloudMemtreeFolder() -> AutoConnectResult {
+        let fm = FileManager.default
+
+        // 1. Native ubiquity container (works automatically on signed macOS & iOS builds)
+        if let containerRoot = fm.url(forUbiquityContainerIdentifier: nil) {
+            let target = containerRoot
+                .appendingPathComponent("Documents", isDirectory: true)
+                .appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+            do {
+                try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                return bindDirectFolder(target, displayName: "iCloud 云盘 / \(Self.defaultFolderName)")
+            } catch {
+                // Fall through to macOS CloudDocs or system grant
+            }
+        }
+
+        // 2. macOS direct iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/Memtree`)
+        #if os(macOS)
+        let cloudDocs = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        if fm.fileExists(atPath: cloudDocs.path) {
+            let target = cloudDocs.appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+            do {
+                try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                return bindDirectFolder(target, displayName: "iCloud 云盘 / \(Self.defaultFolderName)")
+            } catch {
+                return .needsSystemGrant
+            }
+        }
+        #endif
+
+        return .needsSystemGrant
+    }
+
+    private func bindDirectFolder(_ folderURL: URL, displayName: String) -> AutoConnectResult {
+        defaults.removeObject(forKey: Self.bookmarkKey)
+        defaults.set(folderURL.path, forKey: Self.directPathKey)
+        defaults.set(false, forKey: Self.autoSubfolderKey)
+        defaults.set(displayName, forKey: Self.folderDisplayKey)
+        hasBookmark = true
+        folderDisplayName = displayName
+        status = .idle(nil)
+        Task { await syncNow() }
+        return .connected(displayName: displayName)
+    }
+
     @discardableResult
-    func bindFolder(url: URL) -> Bool {
+    func bindFolder(url rawURL: URL) -> Bool {
+        // If user accidentally picked `memtree-sync-v1.json` directly, resolve its parent folder.
+        var url = rawURL
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue {
+            url = url.deletingLastPathComponent()
+        }
+
+        // Automatically retrieve or create a `Memtree` folder if user selected iCloud Drive root or another parent folder.
+        let alreadyNamedMemtree = url.lastPathComponent.caseInsensitiveCompare(Self.defaultFolderName) == .orderedSame
+        let useSubfolder = !alreadyNamedMemtree
+        let effectiveDir = useSubfolder
+            ? url.appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+            : url
+        if useSubfolder {
+            try? FileManager.default.createDirectory(at: effectiveDir, withIntermediateDirectories: true)
+        }
+
         do {
             #if os(macOS)
             let bookmark = try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -587,21 +665,35 @@ final class FolderSyncController {
             }
             #endif
             defaults.set(bookmark, forKey: Self.bookmarkKey)
+            defaults.set(url.path, forKey: Self.directPathKey)
+            defaults.set(useSubfolder, forKey: Self.autoSubfolderKey)
             hasBookmark = true
-            let name = url.lastPathComponent.isEmpty ? "同步文件夹" : url.lastPathComponent
-            folderDisplayName = name
-            defaults.set(name, forKey: Self.folderDisplayKey)
+            let baseName = url.lastPathComponent.isEmpty ? "iCloud 云盘" : url.lastPathComponent
+            let display = useSubfolder ? "\(baseName) / \(Self.defaultFolderName)" : baseName
+            folderDisplayName = display
+            defaults.set(display, forKey: Self.folderDisplayKey)
             status = .idle(nil)
             Task { await syncNow() }
             return true
         } catch {
-            status = .failed("无法保存文件夹访问授权：\(error.localizedDescription)")
-            return false
+            // Fallback to direct path if bookmark creation fails on some iOS file providers
+            defaults.removeObject(forKey: Self.bookmarkKey)
+            defaults.set(effectiveDir.path, forKey: Self.directPathKey)
+            defaults.set(false, forKey: Self.autoSubfolderKey)
+            hasBookmark = true
+            let display = "iCloud 云盘 / \(Self.defaultFolderName)"
+            folderDisplayName = display
+            defaults.set(display, forKey: Self.folderDisplayKey)
+            status = .idle(nil)
+            Task { await syncNow() }
+            return true
         }
     }
 
     func unbindFolder() {
         defaults.removeObject(forKey: Self.bookmarkKey)
+        defaults.removeObject(forKey: Self.directPathKey)
+        defaults.removeObject(forKey: Self.autoSubfolderKey)
         defaults.removeObject(forKey: Self.folderDisplayKey)
         defaults.removeObject(forKey: Self.lastSyncKey)
         hasBookmark = false
@@ -610,35 +702,49 @@ final class FolderSyncController {
     }
 
     func syncNow() async {
-        guard let db = database,
-              let bookmark = defaults.data(forKey: Self.bookmarkKey),
-              !status.isBusy else { return }
+        guard let db = database, isConfigured, !status.isBusy else { return }
 
-        status = .syncing("正在读写同步文件夹…")
+        status = .syncing("正在同步 iCloud「Memtree」…")
         do {
-            var isStale = false
-            #if os(macOS)
-            let folderURL = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
-            #else
-            let folderURL = try URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
-            #endif
+            let rootURL: URL
+            var needsStopScope = false
 
-            let accessed = folderURL.startAccessingSecurityScopedResource()
-            defer {
-                if accessed { folderURL.stopAccessingSecurityScopedResource() }
-            }
-
-            if isStale {
+            if let bookmark = defaults.data(forKey: Self.bookmarkKey) {
+                var isStale = false
                 #if os(macOS)
-                if let refreshed = try? folderURL.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                    defaults.set(refreshed, forKey: Self.bookmarkKey)
-                }
+                let resolved = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
                 #else
-                if let refreshed = try? folderURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                    defaults.set(refreshed, forKey: Self.bookmarkKey)
-                }
+                let resolved = try URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
                 #endif
+                needsStopScope = resolved.startAccessingSecurityScopedResource()
+                if isStale {
+                    #if os(macOS)
+                    if let refreshed = try? resolved.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                        defaults.set(refreshed, forKey: Self.bookmarkKey)
+                    }
+                    #else
+                    if let refreshed = try? resolved.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                        defaults.set(refreshed, forKey: Self.bookmarkKey)
+                    }
+                    #endif
+                }
+                rootURL = resolved
+            } else if let directPath = defaults.string(forKey: Self.directPathKey), !directPath.isEmpty {
+                rootURL = URL(fileURLWithPath: directPath, isDirectory: true)
+            } else {
+                status = .unconfigured
+                return
             }
+
+            defer {
+                if needsStopScope { rootURL.stopAccessingSecurityScopedResource() }
+            }
+
+            let useSubfolder = defaults.bool(forKey: Self.autoSubfolderKey)
+            let folderURL = useSubfolder
+                ? rootURL.appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+                : rootURL
+            try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
 
             let fileURL = folderURL.appendingPathComponent(Self.snapshotFilename, isDirectory: false)
             #if os(macOS) || os(iOS)

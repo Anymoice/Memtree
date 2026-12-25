@@ -17,6 +17,7 @@ struct PowerToolsAndArchiveSection: View {
     @State private var showPomodoro = false
     @State private var showAudioReview = false
     @State private var showFilteredCram = false
+    @State private var showStudyHeatmap = false
     @State private var showFSRSOptimizer = false
     @State private var showLoadBalancer = false
     @State private var showConflictSnapshots = false
@@ -54,6 +55,11 @@ struct PowerToolsAndArchiveSection: View {
             }
             .buttonStyle(.plain)
 
+            Button { showStudyHeatmap = true } label: {
+                SettingsRowLabel(title: "学习热力图与掌握度看板", systemImage: "flame.fill")
+            }
+            .buttonStyle(.plain)
+
             Button { showFSRSOptimizer = true } label: {
                 SettingsRowLabel(title: "FSRS-5 个人记忆曲线拟合", systemImage: "chart.line.uptrend.xyaxis")
             }
@@ -88,6 +94,7 @@ struct PowerToolsAndArchiveSection: View {
         .sheet(isPresented: $showPomodoro) { FocusPomodoroSheet() }
         .sheet(isPresented: $showAudioReview) { HandsFreeAudioReviewSheet() }
         .sheet(isPresented: $showFilteredCram) { FilteredCramSessionSheet() }
+        .sheet(isPresented: $showStudyHeatmap) { StudyHeatmapAndMasterySheet() }
         .sheet(isPresented: $showFSRSOptimizer) { FSRSOptimizerSheet() }
         .sheet(isPresented: $showLoadBalancer) { ReviewLoadBalancerSheet() }
         .sheet(isPresented: $showConflictSnapshots) { SyncConflictDiffSheet() }

@@ -37,6 +37,7 @@ public enum InlineRichStyleKind: Sendable, Hashable {
     case highlight
     case color(UInt32)
     case cloze
+    case formula
 }
 
 /// Lightweight, zero-overhead parser and formatter for inline node rich text, clozes, and `[[...]]` wiki-links.
@@ -213,11 +214,40 @@ public enum InlineRichText {
         case .cloze:
             let nextOrdinal = nextClozeOrdinal(in: text)
             wrapped = "{{c\(nextOrdinal)::\(selected)}}"
+        case .formula:
+            if selected.hasPrefix("$"), selected.hasSuffix("$"), selected.count > 2 {
+                wrapped = String(selected.dropFirst().dropLast())
+            } else {
+                wrapped = "$\(selected)$"
+            }
         }
 
         let replaced = ns.replacingCharacters(in: targetRange, with: wrapped)
         let newCursor = targetRange.location + (wrapped as NSString).length
         return (replaced, newCursor)
+    }
+
+    /// Replaces all occurrences of `find` in `text` with `replaceWith` and returns the new string + replacement count.
+    public static func replaceAll(
+        in text: String,
+        find: String,
+        replaceWith: String,
+        caseSensitive: Bool = false
+    ) -> (result: String, replacements: Int) {
+        guard !find.isEmpty else { return (text, 0) }
+        let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
+        var output = ""
+        var count = 0
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex,
+              let range = text.range(of: find, options: options, range: searchStart..<text.endIndex) {
+            output += text[searchStart..<range.lowerBound]
+            output += replaceWith
+            count += 1
+            searchStart = range.upperBound
+        }
+        output += text[searchStart..<text.endIndex]
+        return (output, count)
     }
 
     /// Finds the next available cloze ordinal (`c1`, `c2`, ...) in a string.

@@ -671,3 +671,219 @@ struct FilteredCramSessionSheet: View {
     }
 }
 
+// MARK: - Study Calendar Heatmap & Mastery Breakdown Dashboard (`v0.22.0`)
+
+struct StudyHeatmapAndMasterySheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var days: [ReviewAnalyticsSupport.StudyHeatmapDay] = []
+    @State private var breakdown = ReviewAnalyticsSupport.MasteryBreakdown()
+    @State private var selectedDay: ReviewAnalyticsSupport.StudyHeatmapDay? = nil
+
+    private var totalReviews84d: Int {
+        days.reduce(0) { $0 + $1.count }
+    }
+
+    private var activeDays84d: Int {
+        days.filter { $0.count > 0 }.count
+    }
+
+    private var maxDailyCount: Int {
+        max(1, days.map(\.count).max() ?? 1)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    summaryCardsRow
+                    heatmapCard
+                    masteryCard
+                }
+                .padding(18)
+            }
+            .background(Theme.groupedBackground)
+            .navigationTitle("学习热力图与掌握度")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear { reload() }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, minHeight: 500)
+        #endif
+    }
+
+    private var summaryCardsRow: some View {
+        HStack(spacing: 10) {
+            metricTile(title: "近 12 周复习", value: "\(totalReviews84d)", unit: "次", tint: .green)
+            metricTile(title: "活跃学习天数", value: "\(activeDays84d)", unit: "天", tint: .blue)
+            metricTile(title: "顽固错题", value: "\(breakdown.leeches)", unit: "张", tint: .red)
+        }
+    }
+
+    private func metricTile(title: String, value: String, unit: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(.title2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(tint)
+                Text(unit)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var heatmapCard: some View {
+        let weeks = stride(from: 0, to: days.count, by: 7).map { i in
+            Array(days[i..<min(i + 7, days.count)])
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("近 12 周复习热力图", systemImage: "flame.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                if let sel = selectedDay {
+                    Text("\(sel.dayKey)：\(sel.count) 次复习")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("点击色块查看当日详情")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                        VStack(spacing: 4) {
+                            ForEach(week) { day in
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .fill(heatColor(for: day.count))
+                                    .frame(width: 15, height: 15)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                            .strokeBorder(
+                                                selectedDay?.id == day.id ? Color.primary : Color.clear,
+                                                lineWidth: 1.2
+                                            )
+                                    )
+                                    .onTapGesture { selectedDay = day }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            HStack(spacing: 5) {
+                Text("少")
+                ForEach([0, 1, 2, 3, 4], id: \.self) { level in
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(levelColor(level))
+                        .frame(width: 10, height: 10)
+                }
+                Text("多")
+                Spacer()
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var masteryCard: some View {
+        let total = max(1, breakdown.total)
+        let buckets: [(String, Int, Color)] = [
+            ("已熟练", breakdown.mastered, .green),
+            ("学习中", breakdown.learning, .blue),
+            ("记忆薄弱", breakdown.weak, .orange),
+            ("顽固错题", breakdown.leeches, .red),
+            ("未学新卡", breakdown.newCards, .secondary.opacity(0.45))
+        ]
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("全库卡片掌握度分布", systemImage: "chart.bar.xaxis")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("共 \(breakdown.total) 张")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(buckets, id: \.0) { item in
+                        if item.1 > 0 {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(item.2)
+                                .frame(width: max(4, geo.size.width * CGFloat(item.1) / CGFloat(total)))
+                        }
+                    }
+                }
+            }
+            .frame(height: 14)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                ForEach(buckets, id: \.0) { item in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(item.2)
+                            .frame(width: 8, height: 8)
+                        Text(item.0)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(item.1)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+        .padding(14)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func heatColor(for count: Int) -> Color {
+        if count == 0 { return levelColor(0) }
+        let ratio = Double(count) / Double(maxDailyCount)
+        if ratio < 0.25 { return levelColor(1) }
+        if ratio < 0.55 { return levelColor(2) }
+        if ratio < 0.80 { return levelColor(3) }
+        return levelColor(4)
+    }
+
+    private func levelColor(_ level: Int) -> Color {
+        switch level {
+        case 0: return Color.primary.opacity(0.07)
+        case 1: return Color.green.opacity(0.28)
+        case 2: return Color.green.opacity(0.52)
+        case 3: return Color.green.opacity(0.76)
+        default: return Color.green
+        }
+    }
+
+    private func reload() {
+        guard let db = app.database else { return }
+        days = (try? ReviewAnalyticsSupport.studyHeatmap(database: db, days: 84)) ?? []
+        breakdown = (try? ReviewAnalyticsSupport.masteryBreakdown(database: db)) ?? .init()
+    }
+}
+
+

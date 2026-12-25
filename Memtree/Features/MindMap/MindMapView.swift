@@ -983,13 +983,13 @@ struct MindMapCanvas: View {
         let anchorY = isUnderline ? r.maxY : r.midY
         switch frame.direction {
         case .left, .indentLeft:
-            return CGPoint(x: r.minX - (hasCollapse ? 40 : 28), y: anchorY)
+            return CGPoint(x: r.minX - (hasCollapse ? 52 : 28), y: anchorY)
         case .down:
-            return CGPoint(x: r.midX, y: r.maxY + (hasCollapse ? 34 : 20))
+            return CGPoint(x: r.midX, y: r.maxY + (hasCollapse ? 44 : 22))
         case .up:
-            return CGPoint(x: r.midX, y: r.minY - (hasCollapse ? 34 : 20))
+            return CGPoint(x: r.midX, y: r.minY - (hasCollapse ? 44 : 22))
         case .right, .indent:
-            return CGPoint(x: r.maxX + (hasCollapse ? 40 : 28), y: anchorY)
+            return CGPoint(x: r.maxX + (hasCollapse ? 52 : 28), y: anchorY)
         }
     }
 
@@ -2664,6 +2664,8 @@ struct MindMapView: View {
     @State private var springExpandTask: Task<Void, Never>? = nil
     @State private var floatingTopics: [MindMapFloatingTopic] = []
     @State private var showTagFilterBar = false
+    @State private var showMapReplaceRow = false
+    @State private var mapReplaceText = ""
     @State private var activeTagFilter: String? = nil
     @State private var recallWeakOnly = false
     @State private var lastRevealedRecallNodeID: RowID? = nil
@@ -3871,10 +3873,10 @@ struct MindMapView: View {
                     store.setCustomWidth(width, ids: [selID])
                 }
             )
-            .position(x: screenRect.maxX + 7, y: screenRect.midY)
+            .position(x: screenRect.maxX - 1, y: screenRect.maxY + 1)
         }
 
-        // 4. Quick `+` Child & Sibling Handles in Screen Space
+        // 4. Quick `+` Child & Sibling Handles in Screen Space (guaranteed clearance from collapse & resize handles)
         if !store.isLocked,
            !camera.isGestureActive,
            !isAnyInlineEditorActive,
@@ -3888,25 +3890,39 @@ struct MindMapView: View {
                 }
                 .position(camera.stageToScreen(childStage))
             } else if let selID = selected, let selFrame = layout.frames[selID] {
+                let screenRect = camera.stageToScreen(selFrame.rect)
+                let hasCollapse = selFrame.depth > 0 && store.tree.hasChildren(selID)
                 let under = stageCanvas.isUnderline(selFrame, key: selID)
-                let childStage = MindMapCanvas.quickAddChildCenter(
-                    for: selID,
-                    frame: selFrame,
-                    tree: store.tree,
-                    structure: store.mapStructure,
-                    isUnderline: under,
-                    margin: .zero
-                )
+                let anchorY = under ? screenRect.maxY : screenRect.midY
+                let childScreenPt: CGPoint = {
+                    switch selFrame.direction {
+                    case .left, .indentLeft:
+                        let dx = hasCollapse ? max(50, 12 * s + 36) : max(24, 24 * s)
+                        return CGPoint(x: screenRect.minX - dx, y: anchorY)
+                    case .down:
+                        let dy = hasCollapse ? max(44, 12 * s + 32) : max(22, 20 * s)
+                        return CGPoint(x: screenRect.midX, y: screenRect.maxY + dy)
+                    case .up:
+                        let dy = hasCollapse ? max(44, 12 * s + 32) : max(22, 20 * s)
+                        return CGPoint(x: screenRect.midX, y: screenRect.minY - dy)
+                    case .right, .indent:
+                        let dx = hasCollapse ? max(50, 12 * s + 36) : max(24, 24 * s)
+                        return CGPoint(x: screenRect.maxX + dx, y: anchorY)
+                    }
+                }()
                 quickPlusCircleButton(help: "添加子主题 (Tab)") {
                     quickAddChildNode(under: selID)
                 }
-                .position(camera.stageToScreen(childStage))
+                .position(childScreenPt)
 
-                if let sibStage = MindMapCanvas.quickAddSiblingCenter(frame: selFrame, margin: .zero) {
+                if selFrame.depth > 0 {
+                    let sibScreenPt: CGPoint = (selFrame.direction == .down || selFrame.direction == .up)
+                        ? CGPoint(x: screenRect.maxX + max(20, 16 * s), y: screenRect.midY)
+                        : CGPoint(x: screenRect.midX, y: screenRect.maxY + max(20, 16 * s))
                     quickPlusCircleButton(help: "添加同级主题 (Return)") {
                         quickAddSiblingNode(after: selID)
                     }
-                    .position(camera.stageToScreen(sibStage))
+                    .position(sibScreenPt)
                 }
             }
         }
@@ -5497,63 +5513,124 @@ struct MindMapView: View {
     private func mapSearchOverlay(matches: [RowID], isDarkCanvas: Bool) -> some View {
         let count = matches.count
         let currentIndex = count == 0 ? 0 : min(store.mapSearchIndex + 1, count)
-        return HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            TextField("搜索导图节点或备注…", text: $store.mapSearchQuery)
-                .textFieldStyle(.plain)
-                .font(.callout)
-                .frame(minWidth: 130, maxWidth: 220)
-                .focused($isSearchFieldFocused)
-                .onSubmit {
-                    store.stepSearchMatch(1)
-                }
-
-            if !store.mapSearchQuery.isEmpty {
-                Text("\(currentIndex)/\(count)")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(count == 0 ? Color.red : Color.secondary)
-            }
-
-            Button {
-                store.stepSearchMatch(-1)
-            } label: {
-                Image(systemName: "chevron.up")
-                    .font(.caption.weight(.bold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .disabled(count == 0)
-            .help("上一个匹配")
-
-            Button {
-                store.stepSearchMatch(1)
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.bold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .disabled(count == 0)
-            .help("下一个匹配")
-
-            Button {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    store.isSearchingMap = false
-                }
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.callout)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+
+                TextField("搜索导图节点或备注…", text: $store.mapSearchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .frame(minWidth: 120, maxWidth: 210)
+                    .focused($isSearchFieldFocused)
+                    .onSubmit {
+                        store.stepSearchMatch(1)
+                    }
+
+                if !store.mapSearchQuery.isEmpty {
+                    Text("\(currentIndex)/\(count)")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(count == 0 ? Color.red : Color.secondary)
+                }
+
+                Button {
+                    store.stepSearchMatch(-1)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption.weight(.bold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .disabled(count == 0)
+                .help("上一个匹配")
+
+                Button {
+                    store.stepSearchMatch(1)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .disabled(count == 0)
+                .help("下一个匹配")
+
+                if !store.isLocked {
+                    Button {
+                        withAnimation(.snappy(duration: 0.16)) {
+                            showMapReplaceRow.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.2.squarepath")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(showMapReplaceRow ? Color.accentColor : Color.secondary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help("展开/收起批量查找替换")
+                }
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        showMapReplaceRow = false
+                        store.isSearchingMap = false
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("关闭搜索")
             }
-            .buttonStyle(.plain)
-            .help("关闭搜索")
+
+            if showMapReplaceRow && !store.isLocked {
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.2.squarepath")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    TextField("替换为…", text: $mapReplaceText)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                        .frame(minWidth: 110, maxWidth: 180)
+
+                    Button("替换全部") {
+                        let query = store.mapSearchQuery
+                        guard !query.isEmpty, !matches.isEmpty else { return }
+                        var totalReplaced = 0
+                        var nodesUpdated = 0
+                        for nid in matches {
+                            guard let node = store.tree[nid] else { continue }
+                            let res = InlineRichText.replaceAll(in: node.content, find: query, replaceWith: mapReplaceText)
+                            if res.replacements > 0 {
+                                store.setContent(nid, res.result)
+                                totalReplaced += res.replacements
+                                nodesUpdated += 1
+                            }
+                        }
+                        if totalReplaced > 0 {
+                            app.info("已在 \(nodesUpdated) 个节点中替换 \(totalReplaced) 处（支持 ⌘Z 撤销）")
+                        } else {
+                            app.info("当前命中节点正文中无可替换项")
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .disabled(store.mapSearchQuery.isEmpty || count == 0)
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
-        .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
+        .nativeGlassSurface(
+            in: RoundedRectangle(cornerRadius: showMapReplaceRow ? 16 : 24, style: .continuous),
+            interactive: true,
+            overDarkCanvas: isDarkCanvas
+        )
     }
 
     private func recallModeBanner(isDarkCanvas: Bool) -> some View {
@@ -5658,7 +5735,8 @@ struct MindMapView: View {
         isDarkCanvas: Bool
     ) -> some View {
         let centerAnchor = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
-        return HStack(spacing: 2) {
+        let maxPillWidth = max(220, viewportSize.width - 28)
+        let content = HStack(spacing: 2) {
             Button {
                 applyButtonFocalZoom(factor: 1 / 1.15, anchorInViewport: centerAnchor, viewportSize: viewportSize)
             } label: {
@@ -5714,6 +5792,19 @@ struct MindMapView: View {
                     .contentShape(Circle())
             }
             .help("一键适应屏幕完整显示全部节点")
+
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    store.showMinimap.toggle()
+                }
+            } label: {
+                Image(systemName: "map")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(store.showMinimap ? Color.accentColor : Color.primary)
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("显示/隐藏全局缩略导航小地图")
 
             Divider().frame(height: 12)
 
@@ -5825,7 +5916,19 @@ struct MindMapView: View {
             .help("导图演说 / 逐层复盘模式")
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 6)
+
+        return Group {
+            if viewportSize.width < 520 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    content
+                }
+                .frame(maxWidth: maxPillWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                content
+            }
+        }
         .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
     }
 

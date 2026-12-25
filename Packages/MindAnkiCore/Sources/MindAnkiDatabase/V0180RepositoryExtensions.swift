@@ -236,10 +236,13 @@ public enum ReviewAnalyticsSupport {
 
     public static func dueDatesNext30Days(database: AppDatabase, startOfToday: Date) throws -> [Date] {
         try database.reader.read { db in
-            try Date.fetchAll(db, sql: """
+            let startEpoch = startOfToday.timeIntervalSince1970
+            let endEpoch = startOfToday.addingTimeInterval(30 * 86_400).timeIntervalSince1970
+            let epochs = try Double.fetchAll(db, sql: """
                 SELECT due_at FROM flashcards
                 WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review' AND due_at >= ? AND due_at < ?
-                """, arguments: [startOfToday, startOfToday.addingTimeInterval(30 * 86_400)])
+                """, arguments: [startEpoch, endEpoch])
+            return epochs.map { Date(timeIntervalSince1970: $0) }
         }
     }
 
@@ -257,11 +260,11 @@ public enum ReviewAnalyticsSupport {
                     SELECT id FROM flashcards
                     WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review' AND due_at >= ? AND due_at < ?
                     LIMIT ?
-                    """, arguments: [dayStart, dayEnd, max(1, excess / 2)])
+                    """, arguments: [dayStart.timeIntervalSince1970, dayEnd.timeIntervalSince1970, max(1, excess / 2)])
                 for (i, cid) in ids.enumerated() {
                     let deltaDays: Double = (i % 2 == 0) ? 1 : -1
                     let newDue = dayStart.addingTimeInterval(deltaDays * 86_400 + 3600 * 9)
-                    try db.execute(sql: "UPDATE flashcards SET due_at = ?, updated_at = ? WHERE id = ?", arguments: [newDue, Date.now, cid])
+                    try db.execute(sql: "UPDATE flashcards SET due_at = ?, updated_at = ? WHERE id = ?", arguments: [newDue.timeIntervalSince1970, Date.now.timeIntervalSince1970, cid])
                     shifted += 1
                 }
             }
@@ -371,6 +374,96 @@ public enum ReviewAnalyticsSupport {
             try RowID.fetchOne(db, sql: """
                 SELECT id FROM flashcards WHERE node_id = ? AND is_suspended = 0 ORDER BY id ASC LIMIT 1
                 """, arguments: [nodeID])
+        }
+    }
+
+    // MARK: - Study Calendar Heatmap & Mastery Breakdown (`v0.22.0`)
+
+    public struct StudyHeatmapDay: Sendable, Hashable, Identifiable {
+        public var id: String { dayKey }
+        public var dayKey: String
+        public var date: Date
+        public var count: Int
+    }
+
+    public struct MasteryBreakdown: Sendable, Hashable {
+        public var newCards: Int = 0
+        public var learning: Int = 0
+        public var weak: Int = 0
+        public var mastered: Int = 0
+        public var leeches: Int = 0
+        public var total: Int { newCards + learning + weak + mastered + leeches }
+    }
+
+    /// Computes daily review counts over the trailing `days` calendar days (default 84 days = 12 weeks).
+    public static func studyHeatmap(
+        database: AppDatabase,
+        days: Int = 84,
+        endDate: Date = .now,
+        calendar: Calendar = .current
+    ) throws -> [StudyHeatmapDay] {
+        let clampedDays = max(7, min(days, 365))
+        let endDayStart = calendar.startOfDay(for: endDate)
+        let startDay = calendar.date(byAdding: .day, value: -(clampedDays - 1), to: endDayStart) ?? endDayStart
+
+        let timestamps: [Date] = try database.reader.read { db in
+            let epochs = try Double.fetchAll(db, sql: """
+                SELECT reviewed_at FROM review_logs WHERE reviewed_at >= ? ORDER BY reviewed_at ASC
+                """, arguments: [startDay.timeIntervalSince1970])
+            return epochs.map { Date(timeIntervalSince1970: $0) }
+        }
+
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+
+        var buckets: [String: Int] = [:]
+        for ts in timestamps {
+            let key = formatter.string(from: ts)
+            buckets[key, default: 0] += 1
+        }
+
+        var result: [StudyHeatmapDay] = []
+        result.reserveCapacity(clampedDays)
+        for offset in 0..<clampedDays {
+            let d = calendar.date(byAdding: .day, value: offset, to: startDay) ?? startDay
+            let key = formatter.string(from: d)
+            result.append(StudyHeatmapDay(dayKey: key, date: d, count: buckets[key] ?? 0))
+        }
+        return result
+    }
+
+    /// Computes a 5-bucket mastery breakdown across all active (non-suspended, non-deleted) flashcards.
+    public static func masteryBreakdown(database: AppDatabase) throws -> MasteryBreakdown {
+        try database.reader.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT c.state, c.is_familiar, c.lapses, c.stability
+                FROM flashcards c
+                JOIN documents d ON d.id = c.document_id
+                WHERE c.is_suspended = 0 AND d.deleted_at IS NULL
+                """)
+            var out = MasteryBreakdown()
+            for r in rows {
+                let state: String = r["state"] ?? "new"
+                let familiar: Bool = (r["is_familiar"] as Int? ?? 0) != 0
+                let lapses: Int = r["lapses"] ?? 0
+                let stability: Double = r["stability"] ?? 0
+                if familiar || (state == "review" && stability >= 14.0 && lapses < 2) {
+                    out.mastered += 1
+                } else if lapses >= 2 {
+                    out.leeches += 1
+                } else if state == "new" {
+                    out.newCards += 1
+                } else if state == "learning" || state == "relearning" {
+                    out.learning += 1
+                } else if stability < 7.0 {
+                    out.weak += 1
+                } else {
+                    out.mastered += 1
+                }
+            }
+            return out
         }
     }
 }

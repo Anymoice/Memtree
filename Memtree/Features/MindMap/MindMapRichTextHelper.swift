@@ -120,6 +120,10 @@ struct MindMapInlineRichFormatStrip: View {
                 draftText = res.newText
                 onAppliedCloze()
             }
+            stripButton(title: "公式", systemImage: "function", tint: Color(hex: 0x0EA5E9), help: "包裹为行内 LaTeX 公式 ($公式$)") {
+                let res = InlineRichText.applyStyle(.formula, to: draftText, utf16Range: selectionRange)
+                draftText = res.newText
+            }
             Divider().frame(height: 14)
             stripButton(title: "双链", systemImage: "link.badge.plus", tint: Color(hex: 0x4F46E5), help: "插入跨文档双向链接 ([[节点]])") {
                 onOpenWikiLinkPicker()

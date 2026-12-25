@@ -18,6 +18,7 @@ struct CardsView: View {
     @State private var cramUpdatesSchedule = false
     @State private var showCardSettings = false
     @State private var showFilteredCram = false
+    @State private var showStudyHeatmap = false
 
     private struct ObservationKey: Equatable {
         var filter: BrowserFilter
@@ -63,6 +64,10 @@ struct CardsView: View {
         }
         .sheet(isPresented: $showFilteredCram) {
             FilteredCramSessionSheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showStudyHeatmap) {
+            StudyHeatmapAndMasterySheet()
                 .environment(app)
         }
         .task(id: ObservationKey(filter: filter, library: app.library)) {
@@ -912,6 +917,13 @@ struct CardsView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                showStudyHeatmap = true
+            } label: {
+                Label("学习热力图与掌握度", systemImage: "flame.fill")
+            }
+            .help("查看近 12 周复习热力图与掌握度分布")
+
             Button {
                 showFilteredCram = true
             } label: {

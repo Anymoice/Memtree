@@ -370,10 +370,27 @@ struct ICloudSyncSubpage: View {
                 }
 
                 Button {
+                    switch folderSync.autoConnectICloudMemtreeFolder() {
+                    case .connected(let name):
+                        app.info("已自动连接并同步「\(name)」")
+                    case .needsSystemGrant:
+                        isPickingFolder = true
+                    case .failed(let msg):
+                        app.info(msg)
+                    }
+                } label: {
+                    SettingsRowLabel(
+                        title: folderSync.isConfigured ? "重新自动连接 iCloud「Memtree」" : "一键开启 iCloud「Memtree」自动同步",
+                        systemImage: "icloud.and.arrow.up"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
                     isPickingFolder = true
                 } label: {
                     SettingsRowLabel(
-                        title: folderSync.isConfigured ? "更换 iCloud Drive / 云盘文件夹…" : "选择 iCloud Drive 同步文件夹…",
+                        title: "手动指定同步目录…",
                         systemImage: "folder.badge.plus"
                     )
                 }
@@ -388,9 +405,9 @@ struct ICloudSyncSubpage: View {
                     .buttonStyle(.plain)
                 }
             } header: {
-                Text("iCloud Drive / 系统「文件」同步（免开发者账号）")
+                Text("iCloud Drive「Memtree」一键同步")
             } footer: {
-                Text("无需付费 Apple 开发者签名：在弹出的系统选择器中，在 iCloud 云盘（或已挂载到「文件」App 的 OneDrive / Google Drive / Dropbox）内新建并选中同一个文件夹，多台设备指向该文件夹即可自动合并同步。")
+                Text("点击「一键开启」将自动在 iCloud 云盘中检索或创建「Memtree」文件夹并实时同步全部导图、卡片、待办与签到数据。若 iOS 侧载版首次弹出系统授权窗口，只需点选「iCloud 云盘」或「Memtree」后点右上角「打开」即可自动完成。")
             }
 
             Section {
@@ -424,7 +441,7 @@ struct ICloudSyncSubpage: View {
                 Text(
                     CloudSyncController.isCapable
                         ? "当前构建已包含 CloudKit 容器权限，可直接开启后台推送同步。"
-                        : "当前安装包未使用付费 Apple 开发者账号签名 CloudKit 容器，请直接使用上方「iCloud Drive 文件夹同步」。"
+                        : "当前安装包未使用付费 Apple 开发者账号签名 CloudKit 容器，请直接使用上方「iCloud Drive 一键同步」。"
                 )
             }
         }
@@ -438,7 +455,7 @@ struct ICloudSyncSubpage: View {
                 isPickingFolder = false
                 if let url {
                     if folderSync.bindFolder(url: url) {
-                        app.info("已绑定同步文件夹「\(url.lastPathComponent)」")
+                        app.info("已自动连接并同步「\(folderSync.folderDisplayName)」")
                     }
                 }
             }
@@ -453,7 +470,7 @@ struct ICloudSyncSubpage: View {
             case .success(let urls):
                 if let first = urls.first {
                     if folderSync.bindFolder(url: first) {
-                        app.info("已绑定同步文件夹「\(first.lastPathComponent)」")
+                        app.info("已自动连接并同步「\(folderSync.folderDisplayName)」")
                     }
                 }
             case .failure(let error):
@@ -471,12 +488,14 @@ struct ICloudSyncSubpage: View {
 
 #if os(iOS)
 /// Presents `UIDocumentPickerViewController(forOpeningContentTypes: [.folder])` directly on the
-/// topmost UIViewController instead of wrapping it inside a SwiftUI `.sheet`, avoiding the iOS 17+/26
-/// remote-VC bug where tapping "Open / 选择" silently drops the callback or fails to dismiss.
+/// topmost UIViewController. Critically, does NOT call `controller.dismiss(animated:)` inside
+/// `didPickDocumentsAt` because UIKit already dismisses the picker automatically (calling dismiss
+/// twice on iOS 18/26 can drop the callback or stall the UI).
 @MainActor
 private final class IOSFolderPickerPresenter: NSObject, UIDocumentPickerDelegate {
     static let shared = IOSFolderPickerPresenter()
     private var completion: ((URL?) -> Void)?
+    private var activePicker: UIDocumentPickerViewController?
 
     func present(completion: @escaping (URL?) -> Void) {
         self.completion = completion
@@ -489,6 +508,10 @@ private final class IOSFolderPickerPresenter: NSObject, UIDocumentPickerDelegate
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
         picker.delegate = self
+        if let iCloudURL = FileManager.default.url(forUbiquityContainerIdentifier: nil) {
+            picker.directoryURL = iCloudURL
+        }
+        self.activePicker = picker
         topVC.present(picker, animated: true)
     }
 
@@ -496,15 +519,19 @@ private final class IOSFolderPickerPresenter: NSObject, UIDocumentPickerDelegate
         let picked = urls.first
         let cb = completion
         completion = nil
-        cb?(picked)
-        controller.dismiss(animated: true)
+        activePicker = nil
+        DispatchQueue.main.async {
+            cb?(picked)
+        }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         let cb = completion
         completion = nil
-        cb?(nil)
-        controller.dismiss(animated: true)
+        activePicker = nil
+        DispatchQueue.main.async {
+            cb?(nil)
+        }
     }
 
     private static func topViewController() -> UIViewController? {
