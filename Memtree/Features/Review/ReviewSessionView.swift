@@ -1051,8 +1051,17 @@ struct CardFace: View {
             )
             .lineSpacing(6)
         case .qaNote, .qaChildren:
-            RichLine(text: ClozeRenderer.plainText(projection.source), font: scaledTitleFont)
-                .lineSpacing(5)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if !projection.frontMarkers.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(projection.frontMarkers, id: \.self) { m in
+                            NodeMarkerBadgeView(marker: m, size: 18)
+                        }
+                    }
+                }
+                RichLine(text: ClozeRenderer.plainText(projection.source), font: scaledTitleFont)
+                    .lineSpacing(5)
+            }
         }
     }
 
@@ -1068,11 +1077,22 @@ struct CardFace: View {
                     .foregroundStyle(.secondary)
             }
         case .qaNote:
-            if let note = projection.note, !note.isEmpty {
-                NoteCalloutBox(note: note)
-            } else {
-                Text("（备注为空——按 E 编辑补充备注答案）")
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                if let note = projection.note, !note.isEmpty {
+                    NoteCalloutBox(note: note)
+                }
+                if !projection.branch.isEmpty {
+                    Text("下属分支")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(projection.branch.enumerated()), id: \.offset) { _, item in
+                        BranchLine(item: item)
+                    }
+                }
+                if (projection.note ?? "").isEmpty && projection.branch.isEmpty {
+                    Text("（备注为空——按 E 编辑补充备注答案）")
+                        .foregroundStyle(.secondary)
+                }
             }
         case .qaChildren:
             let totalCount = projection.branch.count
@@ -1148,9 +1168,18 @@ struct BranchLine: View {
             .frame(width: 14)
             .padding(.trailing, 8)
             VStack(alignment: .leading, spacing: 4) {
-                RichLine(text: item.text, font: item.depth == 0 ? .body.weight(.medium) : .callout)
-                    .strikethrough(item.isDone)
-                    .foregroundStyle(item.isDone ? .secondary : .primary)
+                HStack(alignment: .center, spacing: 5) {
+                    if !item.markers.isEmpty {
+                        HStack(spacing: 3) {
+                            ForEach(item.markers, id: \.self) { m in
+                                NodeMarkerBadgeView(marker: m, size: 15)
+                            }
+                        }
+                    }
+                    RichLine(text: item.text, font: item.depth == 0 ? .body.weight(.medium) : .callout)
+                        .strikethrough(item.isDone)
+                        .foregroundStyle(item.isDone ? .secondary : .primary)
+                }
                 if let note = item.note, !note.isEmpty {
                     NoteCalloutBox(note: note, compact: true)
                 }

@@ -25,7 +25,7 @@ public struct UserProfile: Codable, Equatable, Sendable {
 }
 
 /// 12-level check-in progression reaching Lv.12 (max level) at 356 cumulative check-in days,
-/// styled after 12 iconic Chinese university signature colours.
+/// styled with a fresh 12-step botanical-to-aurora palette.
 public struct CheckInLevel: Equatable, Sendable, Identifiable {
     public var id: Int { level }
     public let level: Int
@@ -34,18 +34,18 @@ public struct CheckInLevel: Equatable, Sendable, Identifiable {
     public let hexColor: UInt32
 
     public static let ladder: [CheckInLevel] = [
-        CheckInLevel(level: 1, title: "厦大蓝", requiredDays: 0, hexColor: 0x1E6FB8),
-        CheckInLevel(level: 2, title: "武大樱", requiredDays: 3, hexColor: 0xE87A90),
-        CheckInLevel(level: 3, title: "中大绿", requiredDays: 7, hexColor: 0x005826),
-        CheckInLevel(level: 4, title: "同济青", requiredDays: 15, hexColor: 0x007A87),
-        CheckInLevel(level: 5, title: "浙大蓝", requiredDays: 30, hexColor: 0x003F88),
-        CheckInLevel(level: 6, title: "交大红", requiredDays: 60, hexColor: 0xC8161D),
-        CheckInLevel(level: 7, title: "复旦蓝", requiredDays: 100, hexColor: 0x004098),
-        CheckInLevel(level: 8, title: "科大蓝", requiredDays: 150, hexColor: 0x004A99),
-        CheckInLevel(level: 9, title: "南大紫", requiredDays: 200, hexColor: 0x6A005F),
-        CheckInLevel(level: 10, title: "人大红", requiredDays: 250, hexColor: 0xA6192E),
-        CheckInLevel(level: 11, title: "清华紫", requiredDays: 300, hexColor: 0x660874),
-        CheckInLevel(level: 12, title: "北大红", requiredDays: 356, hexColor: 0x8C0000)
+        CheckInLevel(level: 1, title: "Lv.1", requiredDays: 0, hexColor: 0x5BB5F0),
+        CheckInLevel(level: 2, title: "Lv.2", requiredDays: 3, hexColor: 0x38C6D9),
+        CheckInLevel(level: 3, title: "Lv.3", requiredDays: 7, hexColor: 0x2EC49A),
+        CheckInLevel(level: 4, title: "Lv.4", requiredDays: 15, hexColor: 0x57C96B),
+        CheckInLevel(level: 5, title: "Lv.5", requiredDays: 30, hexColor: 0x8CD147),
+        CheckInLevel(level: 6, title: "Lv.6", requiredDays: 60, hexColor: 0xF2B830),
+        CheckInLevel(level: 7, title: "Lv.7", requiredDays: 100, hexColor: 0xFA9438),
+        CheckInLevel(level: 8, title: "Lv.8", requiredDays: 150, hexColor: 0xF77265),
+        CheckInLevel(level: 9, title: "Lv.9", requiredDays: 200, hexColor: 0xEE6496),
+        CheckInLevel(level: 10, title: "Lv.10", requiredDays: 250, hexColor: 0xC06CF0),
+        CheckInLevel(level: 11, title: "Lv.11", requiredDays: 300, hexColor: 0x8A76F5),
+        CheckInLevel(level: 12, title: "Lv.12", requiredDays: 356, hexColor: 0x5B6BF5)
     ]
 
     public static let maxLevelDays = 356

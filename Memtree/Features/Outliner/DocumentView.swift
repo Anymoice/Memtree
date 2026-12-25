@@ -388,10 +388,11 @@ struct DocumentView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                lockToggleButton
-                expandLevelToolbarMenu
-                searchToolbarButton
+                if store.isLocked {
+                    lockToggleButton
+                }
                 appearanceToolbarButton
+                searchToolbarButton
                 moreOverflowMenu
             }
         } else {
@@ -416,9 +417,9 @@ struct DocumentView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 undoRedoButtons
                 modeSwitchToolbarItem
-                lockToggleButton
-                expandLevelToolbarMenu
-                searchToolbarButton
+                if store.isLocked {
+                    lockToggleButton
+                }
                 appearanceToolbarButton
                 moreOverflowMenu
             }
@@ -445,22 +446,12 @@ struct DocumentView: View {
         Button {
             store.toggleLocked()
         } label: {
-            Label(
-                store.isLocked ? "解除只读锁定" : "只读锁定",
-                systemImage: store.isLocked ? "lock.fill" : "lock.open"
-            )
-            .foregroundStyle(store.isLocked ? Color.orange : Color.primary)
+            Image(systemName: store.isLocked ? "lock.fill" : "lock.open")
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(store.isLocked ? Color.orange : Color.primary)
         }
+        .accessibilityLabel(store.isLocked ? "解除只读锁定" : "只读锁定")
         .help(store.isLocked ? "当前为只读锁定状态，点击解锁编辑" : "开启只读锁定，防止误修改")
-    }
-
-    private var expandLevelToolbarMenu: some View {
-        Menu {
-            ExpandLevelMenu(store: store)
-        } label: {
-            Label("展开层级与备注", systemImage: "line.3.horizontal.decrease.circle")
-        }
-        .help("展开指定层级与切换备注显示")
     }
 
     private var searchToolbarButton: some View {
@@ -472,8 +463,10 @@ struct DocumentView: View {
                 store.isSearchingMap.toggle()
             }
         } label: {
-            Label("搜索", systemImage: "magnifyingglass")
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14.5, weight: .medium))
         }
+        .accessibilityLabel("搜索")
         .keyboardShortcut("f", modifiers: .command)
         .help("在思维导图中搜索并定位节点 (⌘F)")
     }
@@ -482,9 +475,11 @@ struct DocumentView: View {
         Button {
             showAppearanceInspector.toggle()
         } label: {
-            Label("样式工作台", systemImage: "paintpalette")
+            Image(systemName: "paintpalette")
+                .font(.system(size: 14.5, weight: .medium))
         }
-        .help("打开导图样式工作台")
+        .accessibilityLabel("样式与显示")
+        .help("打开导图「样式与显示」面板")
     }
 
     @ViewBuilder
@@ -538,8 +533,10 @@ struct DocumentView: View {
         Button {
             store.undo()
         } label: {
-            Label("撤销", systemImage: "arrow.uturn.backward")
+            Image(systemName: "arrow.uturn.backward")
+                .font(.system(size: 14.5, weight: .medium))
         }
+        .accessibilityLabel("撤销")
         .disabled(!store.canUndo || store.isLocked)
         .keyboardShortcut("z", modifiers: .command)
         .help("撤销上一步修改 (⌘Z)")
@@ -547,8 +544,10 @@ struct DocumentView: View {
         Button {
             store.redo()
         } label: {
-            Label("重做", systemImage: "arrow.uturn.forward")
+            Image(systemName: "arrow.uturn.forward")
+                .font(.system(size: 14.5, weight: .medium))
         }
+        .accessibilityLabel("重做")
         .disabled(!store.canRedo || store.isLocked)
         .keyboardShortcut("z", modifiers: [.command, .shift])
         .help("重做修改 (⇧⌘Z)")
@@ -558,6 +557,34 @@ struct DocumentView: View {
 
     private var moreOverflowMenu: some View {
         Menu {
+            Section("快捷控制") {
+                Button {
+                    if effectiveMode == .outline {
+                        effectiveModeBinding.wrappedValue = .mindMap
+                    }
+                    withAnimation(.spring(duration: 0.22)) {
+                        store.isSearchingMap.toggle()
+                    }
+                } label: {
+                    Label("搜索节点", systemImage: "magnifyingglass")
+                }
+
+                Menu {
+                    ExpandLevelMenu(store: store)
+                } label: {
+                    Label("展开层级与备注", systemImage: "line.3.horizontal.decrease.circle")
+                }
+
+                Button {
+                    store.toggleLocked()
+                } label: {
+                    Label(
+                        store.isLocked ? "解除只读锁定" : "开启只读锁定",
+                        systemImage: store.isLocked ? "lock.open" : "lock.fill"
+                    )
+                }
+            }
+
             if store.hoisted != nil {
                 Button {
                     store.hoist(nil)

@@ -604,21 +604,8 @@ struct LibraryView: View {
                     Label(order.title, systemImage: order.systemImage).tag(order)
                 }
             }
-            Divider()
-            Button {
-                Task { await app.pullToRefreshSync() }
-            } label: {
-                Label("与百度网盘同步", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(app.baiduPan.status.isBusy)
-            Button {
-                app.transfer.beginExport(documentIDs: app.library.documents.compactMap(\.id))
-            } label: {
-                Label("导出全库备份 (.apkg)…", systemImage: "externaldrive.badge.timemachine")
-            }
-            .disabled(app.library.documents.isEmpty)
         } label: {
-            Label("更多", systemImage: "ellipsis.circle")
+            Label("排序", systemImage: "arrow.up.arrow.down.circle")
         }
     }
 

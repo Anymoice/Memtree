@@ -378,7 +378,7 @@ public struct SharedWidgetSnapshot: Sendable, Codable, Hashable {
         streakDays: Int = 0,
         totalCheckInDays: Int = 0,
         levelNumber: Int = 1,
-        levelTitle: String = "厦大蓝",
+        levelTitle: String = "Lv.1",
         levelHexColor: UInt32 = 0x1E6FB8,
         countdownTitle: String? = nil,
         countdownDaysLeft: Int? = nil,

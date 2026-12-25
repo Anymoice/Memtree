@@ -178,6 +178,81 @@ public enum NodeMarker: String, Codable, Sendable, CaseIterable, Hashable, Ident
             return false
         }
     }
+
+    /// Compact Unicode/emoji glyph representing this marker/sticker/symbol in plain text cards.
+    public var displayGlyph: String {
+        switch self {
+        case .dotRed: "🔴"
+        case .dotOrange: "🟠"
+        case .dotYellow: "🟡"
+        case .dotGreen: "🟢"
+        case .dotTeal: "🩵"
+        case .dotBlue: "🔵"
+        case .dotIndigo: "🟣"
+        case .dotPurple: "💜"
+        case .dotGray: "⚪️"
+        case .p1: "1️⃣"
+        case .p2: "2️⃣"
+        case .p3: "3️⃣"
+        case .p4: "4️⃣"
+        case .p5: "5️⃣"
+        case .p6: "6️⃣"
+        case .p7: "7️⃣"
+        case .p8: "8️⃣"
+        case .p9: "9️⃣"
+        case .prog0: "○"
+        case .prog25: "◔"
+        case .prog50: "◑"
+        case .prog75: "◕"
+        case .prog100: "●"
+        case .progPause: "⏸"
+        case .progReview: "🔍"
+        case .progBlocked: "🚧"
+        case .progCancel: "❌"
+        case .flagRed, .flagOrange, .flagYellow, .flagGreen, .flagTeal, .flagBlue, .flagIndigo, .flagPurple, .flagGray: "🚩"
+        case .star: "⭐"
+        case .fire: "🔥"
+        case .heart: "❤️"
+        case .idea: "💡"
+        case .question: "❓"
+        case .warning: "⚠️"
+        case .pin: "📌"
+        case .book: "📖"
+        case .bolt: "⚡"
+        case .tag: "🏷️"
+        case .bell: "🔔"
+        case .clock: "⏰"
+        case .target: "🎯"
+        case .crown: "👑"
+        case .key: "🔑"
+        case .link: "🔗"
+        case .thumbsUp: "👍"
+        case .brain: "🧠"
+        case .bookmark: "🔖"
+        case .formula: "∑"
+        case .stickerTrophy: "🏆"
+        case .stickerRocket: "🚀"
+        case .stickerTarget: "🎯"
+        case .stickerBulb: "💡"
+        case .stickerMedal: "🏅"
+        case .stickerFire: "🔥"
+        case .stickerSparkles: "✨"
+        case .stickerBook: "📚"
+        case .stickerPencil: "✏️"
+        case .stickerMagnifier: "🔍"
+        case .stickerPuzzle: "🧩"
+        case .stickerCompass: "🧭"
+        case .stickerAlarm: "⏰"
+        case .stickerClover: "🍀"
+        case .stickerGem: "💎"
+        case .stickerCheck: "✅"
+        }
+    }
+
+    public static func prefixString(for markers: [NodeMarker]) -> String {
+        guard !markers.isEmpty else { return "" }
+        return markers.map(\.displayGlyph).joined(separator: " ") + " "
+    }
 }
 
 /// Permitted custom width clamp for resizable mind-map nodes.

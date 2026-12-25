@@ -564,28 +564,61 @@ final class OutlineUITextView: UITextView {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
-    /// Keyboard accessory toolbar — the outliner/card-making shortcuts for touch.
+    /// Compact unified capsule keyboard accessory bar matching MindMap's bottom toolbar style.
     func installAccessoryToolbar() {
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        func item(_ symbol: String, _ label: String, _ action: Selector) -> UIBarButtonItem {
-            let b = UIBarButtonItem(image: UIImage(systemName: symbol), style: .plain, target: self, action: action)
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 48))
+        container.backgroundColor = .clear
+
+        let pill = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.layer.cornerRadius = 18
+        pill.clipsToBounds = true
+        pill.layer.borderWidth = 0.7
+        pill.layer.borderColor = UIColor.label.withAlphaComponent(0.12).cgColor
+        container.addSubview(pill)
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.distribution = .equalSpacing
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        pill.contentView.addSubview(stack)
+
+        func button(_ symbol: String, _ label: String, _ action: Selector, prominent: Bool = false) -> UIButton {
+            var cfg = UIButton.Configuration.plain()
+            cfg.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold))
+            cfg.baseForegroundColor = prominent ? .systemOrange : .label
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 7, bottom: 5, trailing: 7)
+            let b = UIButton(configuration: cfg)
             b.accessibilityLabel = label
+            b.addTarget(self, action: action, for: .touchUpInside)
             return b
         }
-        func flex() -> UIBarButtonItem { UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil) }
-        bar.items = [
-            item("increase.indent", "缩进", #selector(kIndent)), flex(),
-            item("decrease.indent", "反缩进", #selector(kOutdent)), flex(),
-            item("arrow.up", "上移", #selector(kMoveUp)), flex(),
-            item("arrow.down", "下移", #selector(kMoveDown)), flex(),
-            item("note.text", "备注", #selector(kNote)), flex(),
-            item("rectangle.dashed", "划词挖空", #selector(kCloze)), flex(),
-            item("rectangle.stack.badge.plus", "制卡（本节点及分支）", #selector(kQA)), flex(),
-            item("chevron.down.circle", "折叠", #selector(kCollapse)), flex(),
-            item("keyboard.chevron.compact.down", "收起键盘", #selector(kDismiss)),
+
+        let buttons: [UIButton] = [
+            button("rectangle.stack.badge.plus", "制卡", #selector(kQA), prominent: true),
+            button("increase.indent", "缩进", #selector(kIndent)),
+            button("decrease.indent", "反缩进", #selector(kOutdent)),
+            button("arrow.up", "上移", #selector(kMoveUp)),
+            button("arrow.down", "下移", #selector(kMoveDown)),
+            button("note.text", "备注", #selector(kNote)),
+            button("rectangle.dashed", "挖空", #selector(kCloze)),
+            button("keyboard.chevron.compact.down", "收起键盘", #selector(kDismiss)),
         ]
-        bar.sizeToFit()
-        inputAccessoryView = bar
+        buttons.forEach { stack.addArrangedSubview($0) }
+
+        NSLayoutConstraint.activate([
+            pill.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
+            pill.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            pill.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
+            pill.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: pill.contentView.centerYAnchor),
+        ])
+
+        inputAccessoryView = container
     }
 
     @objc func kDismiss() { _ = resignFirstResponder() }

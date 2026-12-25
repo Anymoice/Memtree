@@ -7,22 +7,22 @@ import Testing
 @Suite("v0.16.0 Features & Schema V12")
 struct V0160FeatureTests {
 
-    @Test("12-level check-in uses university signature color names and valid hex colors")
-    func checkInUniversityColors() {
+    @Test("12-level check-in uses fresh 12-step palette with unique valid hex colors")
+    func checkInFreshColorPalette() {
         let levels = CheckInLevel.ladder
         #expect(levels.count == 12)
         #expect(levels.first?.level == 1)
-        #expect(levels.first?.title == "厦大蓝")
-        #expect(levels.first?.hexColor == 0x1E6FB8)
+        #expect(levels.first?.title == "Lv.1")
+        #expect(levels.first?.hexColor == 0x5BB5F0)
 
         #expect(levels[10].level == 11)
-        #expect(levels[10].title == "清华紫")
-        #expect(levels[10].hexColor == 0x660874)
+        #expect(levels[10].title == "Lv.11")
+        #expect(levels[10].hexColor == 0x8A76F5)
 
         #expect(levels.last?.level == 12)
-        #expect(levels.last?.title == "北大红")
+        #expect(levels.last?.title == "Lv.12")
         #expect(levels.last?.requiredDays == 356)
-        #expect(levels.last?.hexColor == 0x8C0000)
+        #expect(levels.last?.hexColor == 0x5B6BF5)
 
         let uniqueTitles = Set(levels.map(\.title))
         let uniqueHexes = Set(levels.map(\.hexColor))

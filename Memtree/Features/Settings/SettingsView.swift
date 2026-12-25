@@ -94,7 +94,7 @@ private struct UserProfileAndCheckInSection: View {
                         Button {
                             showLevelLadder = true
                         } label: {
-                            Text("Lv.\(level.level) \(level.title)")
+                            Text("Lv.\(level.level)")
                                 .font(.system(size: 11, weight: .bold, design: .rounded))
                                 .foregroundStyle(Color.white)
                                 .padding(.horizontal, 8.5)
@@ -318,17 +318,12 @@ private struct CheckInLevelLadderSheet: View {
                             Text("Lv.\(item.level)")
                                 .font(.caption.weight(.bold).monospacedDigit())
                                 .foregroundStyle(.white)
-                                .frame(width: 42, height: 22)
+                                .frame(width: 46, height: 22)
                                 .background(badgeColor, in: Capsule())
 
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(badgeColor)
-                                    .frame(width: 8, height: 8)
-                                Text(item.title)
-                                    .font(.subheadline.weight(item.level == currentLevel.level ? .bold : .medium))
-                                    .foregroundStyle(item.level == currentLevel.level ? badgeColor : .primary)
-                            }
+                            Circle()
+                                .fill(badgeColor)
+                                .frame(width: 9, height: 9)
 
                             Spacer()
 
@@ -340,9 +335,9 @@ private struct CheckInLevelLadderSheet: View {
                         }
                     }
                 } header: {
-                    Text("12 级名校色系成长体系（满级 356 天）")
+                    Text("12 级成长体系（满级 356 天）")
                 } footer: {
-                    Text("每日复习满 5 张卡片或使用软件满 10 分钟即可达成当日签到，签到记录与等级自动随坚果云多端同步。")
+                    Text("每日复习满 5 张卡片或使用软件满 10 分钟即可达成当日签到，签到记录与等级自动随云端多端同步。")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

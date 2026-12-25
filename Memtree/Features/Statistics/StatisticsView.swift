@@ -229,6 +229,14 @@ struct StatisticsView: View {
                 systemImage: "brain.head.profile",
                 tint: .purple
             )
+            let mapCount = app.library.documents.filter { !$0.isCardDeck }.count
+            StatTile(
+                title: "思维导图",
+                value: "\(mapCount) 份",
+                detail: "\(app.library.folders.count) 个文件夹 · 待复习 \(app.totalDue) 张",
+                systemImage: "point.3.connected.trianglepath.dotted",
+                tint: .teal
+            )
         }
     }
 

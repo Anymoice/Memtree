@@ -518,9 +518,10 @@ struct ICloudSyncSubpage: View {
                 let tempURL = try folderSync.prepareExportableSyncFile()
                 IOSDocumentSyncPickerPresenter.shared.presentExportSyncFile(tempURL: tempURL) { exportedURL in
                     isExportingSyncFile = false
-                    if let exportedURL {
-                        if folderSync.bindSyncFile(url: exportedURL) {
-                            app.info("已在 iCloud 创建并绑定「\(exportedURL.lastPathComponent)」")
+                    if exportedURL != nil {
+                        app.info("已创建「memtree-sync-v1.json」，请轻点该文件完成持久读写授权")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            isPickingSyncFile = true
                         }
                     }
                 }

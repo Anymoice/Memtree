@@ -840,15 +840,6 @@ struct MindMapBottomBar: View {
             .help("添加九色旗标、符号与趣味贴纸")
 
             HStack(spacing: 1) {
-                compactIconTool(
-                    symbol: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
-                    isActive: node?.isTodo == true,
-                    disabled: selected == nil,
-                    help: "将此节点设为待办事项（与首页待办清单双向同步）"
-                ) {
-                    if let selected { store.toggleNodeTodo(selected) }
-                }
-
                 Button {
                     showLinkPopover = true
                 } label: {
@@ -887,16 +878,6 @@ struct MindMapBottomBar: View {
                 ) {
                     if let selected { onPickImage(selected) }
                 }
-
-                Menu {
-                    NodeNumberingMenu(store: store, targetID: selected ?? store.hoisted)
-                } label: {
-                    let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
-                    iconCircle(symbol: "list.number", isActive: numbered, disabled: false)
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .help("同级或下属子主题编号")
 
                 compactIconTool(
                     symbol: "point.topleft.down.curvedto.point.bottomright.up",
@@ -947,34 +928,11 @@ struct MindMapBottomBar: View {
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
                 .help("添加外框描述或大括号概要描述")
-
-                compactIconTool(
-                    symbol: "trash",
-                    isActive: false,
-                    disabled: selected == nil,
-                    help: "删除选中节点及其子节点 (Delete)"
-                ) {
-                    if let selected { onDelete(selected) }
-                }
             }
             .padding(.horizontal, 5)
             .frame(height: Self.capsuleHeight)
             .background(Capsule().fill(wellBackground))
             .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
-
-            Button {
-                store.isPresentingAppearanceInspector.toggle()
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(store.isPresentingAppearanceInspector ? activeOnInk : Color.primary)
-                    .frame(width: Self.capsuleHeight, height: Self.capsuleHeight)
-                    .background(Circle().fill(store.isPresentingAppearanceInspector ? activeInk : wellBackground))
-                    .overlay(Circle().strokeBorder(uniformBorderColor, lineWidth: 0.95))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("展开或收起导图「结构 / 配色」面板")
         }
 
         return Group {

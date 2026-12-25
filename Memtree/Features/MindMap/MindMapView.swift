@@ -340,7 +340,7 @@ final class MindMapMeasurer {
                     context: nil
                 )
             contentWidth = max(contentWidth, 210)
-            contentHeight += 8 + max(56, min(ceil(noteRect.height) + 32, 148))
+            contentHeight += 8 + max(68, min(ceil(noteRect.height) + 34, 168))
         } else if let note = style.noteText, !note.isEmpty {
             let noteAvailWidth = max(56, availableContentWidth - 14)
             let noteRect = NSAttributedString(string: note, attributes: [.font: MapNodeStyle.notePlatformFont])
@@ -508,58 +508,30 @@ private struct InlineNodeEditorView: View {
 
 private struct InlineNoteEditorView: View {
     let nodeID: RowID
-    let initialNote: String
+    @Binding var draft: String
+    @Binding var selectionRange: NSRange?
     let fontSize: CGFloat
+    let maxEditorHeight: CGFloat
     let isRoot: Bool
     let isDark: Bool
     let accentColor: Color
     let textColor: Color
-    var database: AppDatabase? = nil
     let onCommit: (RowID, String, Int) -> Void
     let onCancel: () -> Void
     let onSwitchToTitle: () -> Void
 
-    @State private var draft: String
     @State private var typedCount = 0
     @State private var didFinish = false
-    @State private var selectionRange: NSRange? = nil
-    @State private var showWikiLinkPicker = false
-
-    init(
-        nodeID: RowID,
-        initialNote: String,
-        fontSize: CGFloat,
-        isRoot: Bool,
-        isDark: Bool,
-        accentColor: Color,
-        textColor: Color,
-        database: AppDatabase? = nil,
-        onCommit: @escaping (RowID, String, Int) -> Void,
-        onCancel: @escaping () -> Void,
-        onSwitchToTitle: @escaping () -> Void
-    ) {
-        self.nodeID = nodeID
-        self.initialNote = initialNote
-        self.fontSize = fontSize
-        self.isRoot = isRoot
-        self.isDark = isDark
-        self.accentColor = accentColor
-        self.textColor = textColor
-        self.database = database
-        self.onCommit = onCommit
-        self.onCancel = onCancel
-        self.onSwitchToTitle = onSwitchToTitle
-        _draft = State(initialValue: initialNote)
-    }
 
     var body: some View {
         let effectiveAccent = isRoot ? Color.white : accentColor
+        let cappedMaxH = max(44, min(maxEditorHeight, 138))
         HStack(alignment: .top, spacing: 6) {
             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                 .fill(effectiveAccent.opacity(isRoot ? 0.88 : (isDark ? 0.90 : 0.85)))
                 .frame(width: 2.5)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
                     Text("备注")
                         .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
@@ -589,16 +561,6 @@ private struct InlineNoteEditorView: View {
                     .buttonStyle(.plain)
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    MindMapInlineRichFormatStrip(
-                        draftText: $draft,
-                        selectionRange: selectionRange,
-                        onOpenWikiLinkPicker: { showWikiLinkPicker = true },
-                        onAppliedCloze: {}
-                    )
-                }
-
-                let editorMaxH = max(96, min(190, fontSize * 10.5))
                 MindMapNativeTextEditor(
                     text: $draft,
                     placeholder: "直接在此输入备注…",
@@ -609,7 +571,7 @@ private struct InlineNoteEditorView: View {
                     textColor: textColor,
                     commitsOnReturn: false,
                     initialSeed: nil,
-                    maxHeight: editorMaxH,
+                    maxHeight: cappedMaxH,
                     onTypedDelta: { typedCount += $0 },
                     onCommit: { finishCommit() },
                     onCancel: {
@@ -622,7 +584,7 @@ private struct InlineNoteEditorView: View {
                     },
                     onSelectionChange: { selectionRange = $0 }
                 )
-                .frame(minWidth: 140, maxWidth: .infinity, minHeight: max(36, fontSize * 2.6), maxHeight: editorMaxH, alignment: .topLeading)
+                .frame(minWidth: 140, maxWidth: .infinity, minHeight: max(30, min(cappedMaxH, fontSize * 2.2)), maxHeight: cappedMaxH, alignment: .topLeading)
                 .clipped()
             }
         }
@@ -639,20 +601,6 @@ private struct InlineNoteEditorView: View {
                 .strokeBorder(effectiveAccent.opacity(isRoot ? 0.45 : 0.48), lineWidth: 1)
         )
         .clipped()
-        .sheet(isPresented: $showWikiLinkPicker) {
-            if let database {
-                WikiLinkPickerSheet(database: database, excludeNodeID: nodeID > 0 ? nodeID : nil) { candidate in
-                    let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
-                    if let r = selectionRange,
-                       r.location >= 0,
-                       r.location + r.length <= (draft as NSString).length {
-                        draft = (draft as NSString).replacingCharacters(in: r, with: token)
-                    } else {
-                        draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + token
-                    }
-                }
-            }
-        }
         .onDisappear {
             if !didFinish {
                 didFinish = true
@@ -2737,6 +2685,9 @@ struct MindMapView: View {
     @State private var editing: RowID?
     @State private var isEditingRootTitle = false
     @State private var noteEditing: RowID?
+    @State private var inlineNoteDraft: String = ""
+    @State private var inlineNoteSelection: NSRange? = nil
+    @State private var showNoteWikiLinkPicker = false
     @State private var previewNoteNodeID: RowID?
     @State private var previewCardNodeID: RowID?
     @State private var editingTableNodeID: RowID?
@@ -2883,9 +2834,9 @@ struct MindMapView: View {
         let searchQueryTrimmed = store.mapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let searchMatchesList = store.mapSearchMatches
 
-        // Auto-hide bottom dock whenever document is locked or an inline text editor / IME keyboard is active!
-        let showEditingBar = !store.isLocked && !isAnyInlineEditorActive
-            && (selected != nil || isRootSelected || !multiSelected.isEmpty || isBoxSelecting || arrowSourceID != nil)
+        // Keep editing bar accessible even when editing node text/note (hidden only when locked)
+        let showEditingBar = !store.isLocked
+            && (selected != nil || isRootSelected || !multiSelected.isEmpty || isBoxSelecting || arrowSourceID != nil || editing != nil || noteEditing != nil)
         let safeBottomForPopovers: CGFloat = showEditingBar ? 132 : 56
 
         let tagFilteredMatches: Set<RowID> = {
@@ -3489,6 +3440,20 @@ struct MindMapView: View {
                     NodeTableEditorPopover(store: store, nodeID: tid)
                 }
             }
+            .sheet(isPresented: $showNoteWikiLinkPicker) {
+                if let database = app.database {
+                    WikiLinkPickerSheet(database: database, excludeNodeID: noteEditing) { candidate in
+                        let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                        if let r = inlineNoteSelection,
+                           r.location >= 0,
+                           r.location + r.length <= (inlineNoteDraft as NSString).length {
+                            inlineNoteDraft = (inlineNoteDraft as NSString).replacingCharacters(in: r, with: token)
+                        } else {
+                            inlineNoteDraft += (inlineNoteDraft.isEmpty || inlineNoteDraft.hasSuffix(" ") ? "" : " ") + token
+                        }
+                    }
+                }
+            }
             .sheet(item: $inspectedImageTarget) { target in
                 NodeImageInspectorSheet(
                     nodeID: target.nodeID,
@@ -3926,6 +3891,11 @@ struct MindMapView: View {
            let selID = selected,
            let selFrame = layout.frames[selID] {
             let screenRect = camera.stageToScreen(selFrame.rect)
+            let resizeTargetIDs: [RowID] = {
+                guard store.mapUniformWidth else { return [selID] }
+                let sibs = store.tree.children(of: store.tree[selID]?.parentID)
+                return sibs.isEmpty ? [selID] : sibs
+            }()
             NodeWidthResizeHandle(
                 nodeID: selID,
                 currentWidth: selFrame.rect.width,
@@ -3934,14 +3904,14 @@ struct MindMapView: View {
                 tint: MindMapCanvas.selectionSkyBlue,
                 onLiveWidth: { width in
                     if let width {
-                        liveWidths[selID] = width
+                        for tid in resizeTargetIDs { liveWidths[tid] = width }
                     } else {
-                        liveWidths.removeValue(forKey: selID)
+                        for tid in resizeTargetIDs { liveWidths.removeValue(forKey: tid) }
                     }
                 },
                 onCommitWidth: { width in
-                    liveWidths.removeValue(forKey: selID)
-                    store.setCustomWidth(width, ids: [selID])
+                    for tid in resizeTargetIDs { liveWidths.removeValue(forKey: tid) }
+                    store.setCustomWidth(width, ids: resizeTargetIDs)
                 }
             )
             .position(x: screenRect.maxX + 1.5, y: screenRect.midY)
@@ -3996,20 +3966,22 @@ struct MindMapView: View {
                     let style = stageCanvas.style(for: nid, depth: frame.depth)
                     let badgeStage = exactNoteBadgeStageRect(for: nid, node: node, frame: frame, style: style)
                     let screenPt = camera.stageToScreen(CGPoint(x: badgeStage.midX, y: badgeStage.midY))
-                    let badgeHitSize = max(26, 26 * s)
-                    Button {
-                        previewCardNodeID = nil
-                        withAnimation(.snappy(duration: 0.16)) {
-                            previewNoteNodeID = (previewNoteNodeID == nid) ? nil : nid
-                        }
-                    } label: {
-                        Color.clear
-                            .frame(width: badgeHitSize, height: badgeHitSize)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .position(screenPt)
-                    .help("点击预览节点备注")
+                    let badgeHitSize = max(30, 30 * s)
+                    Color.clear
+                        .frame(width: badgeHitSize, height: badgeHitSize)
+                        .contentShape(Circle())
+                        .position(screenPt)
+                        .help("点击预览节点备注")
+                        .highPriorityGesture(
+                            TapGesture().onEnded {
+                                previewCardNodeID = nil
+                                selected = nid
+                                camera.armPopoverFilter()
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    previewNoteNodeID = (previewNoteNodeID == nid) ? nil : nid
+                                }
+                            }
+                        )
                 }
             }
         }
@@ -4114,20 +4086,14 @@ struct MindMapView: View {
             let screenRect = camera.stageToScreen(cardFrame.rect)
             if screenRect.intersects(CGRect(origin: .zero, size: viewportSize).insetBy(dx: -40, dy: -40)) {
                 let front = InlineRichText.plainDisplayText(cardNode.content)
-                let back: String = {
-                    if cardNode.isBranchCard {
-                        let kids = store.tree.children(of: cardNodeID)
-                            .compactMap { store.tree[$0] }
-                            .map { "• \(InlineRichText.plainDisplayText($0.content))" }
-                        let notePart = cardNode.note.map { InlineRichText.plainDisplayText($0) } ?? ""
-                        return ([kids.joined(separator: "\n"), notePart].filter { !$0.isEmpty }).joined(separator: "\n\n")
-                    }
-                    return InlineRichText.plainDisplayText(cardNode.note ?? "")
-                }()
+                let (branchItems, _) = CardProjection.branch(of: cardNodeID, in: store.tree, limit: 80)
+                let notePart = cardNode.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 MindMapCardPreviewPopover(
                     frontText: front,
-                    backText: back,
-                    isBranchCard: cardNode.isBranchCard,
+                    frontMarkers: cardNode.markerList,
+                    branchItems: branchItems,
+                    noteText: notePart,
+                    isBranchCard: cardNode.isBranchCard || !branchItems.isEmpty,
                     masteryLevel: store.mastery[cardNodeID] ?? .fresh,
                     triggerScreenRect: screenRect,
                     viewportSize: viewportSize,
@@ -4145,8 +4111,7 @@ struct MindMapView: View {
         }
 
         // 0b. Active Inline Text Editing Floating Format Bar (`T / B / I / U / S / 颜色`)
-        if basePopoverReady,
-           !store.isLocked,
+        if !store.isLocked,
            let editID = editing,
            let editFrame = layout.frames[editID] {
             let screenRect = camera.stageToScreen(editFrame.rect)
@@ -4160,6 +4125,32 @@ struct MindMapView: View {
                     preferredPlacement: .top,
                     isDarkCanvas: isDarkCanvas
                 )
+            }
+        }
+
+        // 0c. Active Inline Note Editing Floating Rich-Format Strip (outside node frame so never clipped)
+        if !store.isLocked,
+           let noteEditID = noteEditing,
+           let noteFrame = layout.frames[noteEditID] {
+            let screenRect = camera.stageToScreen(noteFrame.rect)
+            if screenRect.intersects(CGRect(origin: .zero, size: viewportSize).insetBy(dx: -40, dy: -40)) {
+                MindMapAnchoredFloatingCallout(
+                    triggerScreenRect: screenRect,
+                    viewportSize: viewportSize,
+                    safeBottom: safeBottom,
+                    preferredPlacement: .top,
+                    isDarkCanvas: isDarkCanvas,
+                    cornerRadius: 12
+                ) {
+                    MindMapInlineRichFormatStrip(
+                        draftText: $inlineNoteDraft,
+                        selectionRange: inlineNoteSelection,
+                        onOpenWikiLinkPicker: { showNoteWikiLinkPicker = true },
+                        onAppliedCloze: {}
+                    )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                }
             }
         }
 
@@ -4522,15 +4513,17 @@ struct MindMapView: View {
             }
 
             if isEditingNote {
+                let reservedNoteH = max(56, screenRect.height - max(32, style.fontSize * s * 1.5) - max(12, style.padding.height * s * 2) - 34)
                 InlineNoteEditorView(
                     nodeID: id,
-                    initialNote: node?.note ?? "",
+                    draft: $inlineNoteDraft,
+                    selectionRange: $inlineNoteSelection,
                     fontSize: max(11, MapNodeStyle.noteFontSize * s),
+                    maxEditorHeight: reservedNoteH,
                     isRoot: isRoot || (rainbow != nil && store.mapBranchColorMode == .tinted && frame.depth == 1),
                     isDark: palette.isDark,
                     accentColor: rainbow?.line ?? branch,
                     textColor: isRoot ? palette.rootText : (rainbow?.text ?? palette.text),
-                    database: app.database,
                     onCommit: commitInlineNoteEdit,
                     onCancel: {
                         noteEditing = nil
@@ -4550,14 +4543,15 @@ struct MindMapView: View {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                         .fill(noteAccent.opacity(isRoot ? 0.85 : (palette.isDark ? 0.88 : 0.80)))
                         .frame(width: 2.5)
-                    Text(existingNote)
-                        .font(.system(size: max(11, MapNodeStyle.noteFontSize * s)))
+                    Text(InlineRichText.attributedString(existingNote, baseSize: max(11, MapNodeStyle.noteFontSize * s), isDark: palette.isDark))
                         .foregroundStyle(effectiveEditTextColor.opacity(0.84))
-                        .lineLimit(8)
+                        .lineLimit(6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.vertical, 5)
+                .frame(maxHeight: max(60, 152 * s), alignment: .topLeading)
+                .clipped()
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(noteAccent.opacity(isRoot ? 0.14 : (palette.isDark ? 0.14 : 0.08)))
@@ -5271,33 +5265,6 @@ struct MindMapView: View {
             }
 
             if let node = store.tree[id],
-               node.hasNote,
-               !store.mapShowNotes {
-                let style = MapNodeStyle(
-                    depth: frame.depth,
-                    node: node,
-                    structure: store.mapStructure,
-                    theme: store.mapTheme,
-                    nodeShape: store.mapNodeShape,
-                    rainbowScheme: store.mapRainbowScheme,
-                    branchColorMode: store.mapBranchColorMode,
-                    showNotes: false,
-                    compact: store.mapCompact,
-                    numberPrefix: frame.depth == 0 ? nil : store.tree.numberPrefix(for: id)
-                )
-                let badgeRect = exactNoteBadgeStageRect(for: id, node: node, frame: frame, style: style)
-                if badgeRect.insetBy(dx: -10, dy: -10).contains(pt) {
-                    lastTapTarget = .node(id)
-                    lastTapTimestamp = now
-                    selectNodeInstant(id)
-                    withAnimation(.snappy(duration: 0.16)) {
-                        previewNoteNodeID = (previewNoteNodeID == id) ? nil : id
-                    }
-                    return
-                }
-            }
-
-            if let node = store.tree[id],
                let table = node.nodeTable,
                !table.isEmpty,
                !store.isLocked,
@@ -5369,6 +5336,8 @@ struct MindMapView: View {
         editingRelationLabelID = nil
         selectedGroupID = nil
         editingGroupID = nil
+        previewNoteNodeID = nil
+        previewCardNodeID = nil
         multiSelected.removeAll()
         selectNodeInstant(nil)
     }
@@ -5380,6 +5349,12 @@ struct MindMapView: View {
         }
         if noteEditing != nil && noteEditing != id {
             noteEditing = nil
+        }
+        if previewNoteNodeID != nil && previewNoteNodeID != id {
+            previewNoteNodeID = nil
+        }
+        if previewCardNodeID != nil && previewCardNodeID != id {
+            previewCardNodeID = nil
         }
         if id != nil {
             isRootSelected = false
@@ -5425,7 +5400,7 @@ struct MindMapView: View {
     }
 
     private func beginInlineNoteEditing(_ id: RowID) {
-        guard store.tree[id] != nil else { return }
+        guard let node = store.tree[id] else { return }
         arrowSourceID = nil
         arrowHoverStagePoint = nil
         isBoxSelecting = false
@@ -5434,12 +5409,17 @@ struct MindMapView: View {
         selectedRelationID = nil
         editingRelationLabelID = nil
         selectedGroupID = nil
+        previewNoteNodeID = nil
+        previewCardNodeID = nil
         multiSelected.removeAll()
         initialEditSeed = nil
         editing = nil
         selected = id
         store.focusedNodeID = id
         focused = false
+        inlineNoteDraft = node.note ?? ""
+        inlineNoteSelection = nil
+        camera.armPopoverFilter()
         noteEditing = id
     }
 
@@ -5463,12 +5443,15 @@ struct MindMapView: View {
         selectedRelationID = nil
         editingRelationLabelID = nil
         selectedGroupID = nil
+        previewNoteNodeID = nil
+        previewCardNodeID = nil
         multiSelected.removeAll()
         noteEditing = nil
         selected = id
         store.focusedNodeID = id
         initialEditSeed = seed
         focused = false
+        camera.armPopoverFilter()
         editing = id
     }
 

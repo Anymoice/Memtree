@@ -442,6 +442,34 @@ struct MindMapTopicFloatingToolbar: View {
                     }
                     .help("编辑节点备注")
 
+                    barButton(
+                        "待办",
+                        icon: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
+                        tint: (node?.isTodo == true) ? Color(hex: 0x38BDF8) : .white
+                    ) {
+                        store.toggleNodeTodo(id)
+                    }
+                    .help("设为待办事项（与首页待办同步）")
+
+                    Menu {
+                        NodeNumberingMenu(store: store, targetID: id)
+                    } label: {
+                        let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
+                        HStack(spacing: 4) {
+                            Image(systemName: "list.number")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text("编号")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(numbered ? Color(hex: 0x38BDF8) : Color.white)
+                        .padding(.horizontal, 7)
+                        .frame(height: 24)
+                        .contentShape(Rectangle())
+                    }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .help("同级或下属子主题编号排序")
+
                     barDivider
 
                     // Native `•••` menu exposing command-filtered node operations
@@ -1190,7 +1218,9 @@ struct MindMapNotePreviewPopover: View {
 
 struct MindMapCardPreviewPopover: View {
     let frontText: String
-    let backText: String
+    let frontMarkers: [NodeMarker]
+    let branchItems: [BranchItem]
+    let noteText: String
     let isBranchCard: Bool
     let masteryLevel: MasteryLevel
     let triggerScreenRect: CGRect
@@ -1224,10 +1254,10 @@ struct MindMapCardPreviewPopover: View {
         ) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
-                    Image(systemName: isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle.fill")
+                    Image(systemName: (isBranchCard || !branchItems.isEmpty) ? "rectangle.stack.fill" : "rectangle.on.rectangle.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color(hex: 0xFF6B2B))
-                    Text(isBranchCard ? "分支卡片预览" : "卡片预览")
+                    Text((isBranchCard || !branchItems.isEmpty) ? "分支卡片预览" : "卡片预览")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.85))
                     Text(badge.0)
@@ -1246,20 +1276,65 @@ struct MindMapCardPreviewPopover: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(frontText.isEmpty ? "（无题干）" : frontText)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .center, spacing: 5) {
+                        if !frontMarkers.isEmpty {
+                            HStack(spacing: 3) {
+                                ForEach(frontMarkers, id: \.self) { m in
+                                    NodeMarkerBadgeView(marker: m, size: 15)
+                                }
+                            }
+                        }
+                        Text(frontText.isEmpty ? "（无题干）" : frontText)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
                     if showBack {
                         Divider().background(Color.white.opacity(0.2))
                         ScrollView {
-                            Text(backText.isEmpty ? "（暂无备注或子分支答案）" : backText)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.white.opacity(0.88))
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 6) {
+                                if !branchItems.isEmpty {
+                                    ForEach(Array(branchItems.enumerated()), id: \.offset) { _, item in
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(alignment: .center, spacing: 4) {
+                                                Text("•")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundStyle(Color.white.opacity(0.55))
+                                                if !item.markers.isEmpty {
+                                                    HStack(spacing: 3) {
+                                                        ForEach(item.markers, id: \.self) { m in
+                                                            NodeMarkerBadgeView(marker: m, size: 13)
+                                                        }
+                                                    }
+                                                }
+                                                Text(InlineRichText.attributedString(item.text, baseSize: 12, isDark: true))
+                                                    .foregroundStyle(Color.white.opacity(0.92))
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                            if let childNote = item.note?.trimmingCharacters(in: .whitespacesAndNewlines), !childNote.isEmpty {
+                                                Text(InlineRichText.attributedString(childNote, baseSize: 11, isDark: true))
+                                                    .foregroundStyle(Color.white.opacity(0.68))
+                                                    .padding(.leading, 14)
+                                            }
+                                        }
+                                        .padding(.leading, CGFloat(min(item.depth, 4)) * 12)
+                                    }
+                                }
+                                if !noteText.isEmpty {
+                                    Text(InlineRichText.attributedString(noteText, baseSize: 11.5, isDark: true))
+                                        .foregroundStyle(Color.white.opacity(0.84))
+                                        .padding(.top, branchItems.isEmpty ? 0 : 4)
+                                }
+                                if branchItems.isEmpty && noteText.isEmpty {
+                                    Text("（暂无备注或子分支答案）")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.white.opacity(0.6))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxHeight: 120)
+                        .frame(maxHeight: 168)
                     }
                 }
                 .padding(10)
@@ -1291,7 +1366,7 @@ struct MindMapCardPreviewPopover: View {
                     .buttonStyle(.plain)
                 }
             }
-            .frame(width: 276, alignment: .leading)
+            .frame(width: 292, alignment: .leading)
         }
     }
 }

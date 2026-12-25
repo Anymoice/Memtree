@@ -216,16 +216,12 @@ struct OutlineRowView: View {
                         badges(node)
                     }
                     if isRowActive && !store.isLocked {
-                        MindMapInlineRichFormatStrip(
-                            draftText: Binding(
-                                get: { store.tree[id]?.content ?? node.content },
-                                set: { store.setContent(id, $0) }
-                            ),
-                            selectionRange: nil,
-                            onOpenWikiLinkPicker: { showWikiLinkPicker = true },
-                            onAppliedCloze: {}
+                        OutlinerUnifiedFloatingBar(
+                            store: store,
+                            nodeID: id,
+                            onOpenWikiLinkPicker: { showWikiLinkPicker = true }
                         )
-                        .padding(.top, 3)
+                        .padding(.top, 4)
                     }
                     let wikiLinks = InlineRichText.extractWikiLinks(node.content + "\n" + (node.note ?? ""))
                     if !wikiLinks.isEmpty {
@@ -1025,6 +1021,184 @@ private struct OutlineParagraphPopover: View {
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .help(help)
+    }
+}
+
+/// Dark floating action bar for Outliner matching `MindMapSelectionActionPopover` 1:1.
+private struct OutlinerUnifiedFloatingBar: View {
+    let store: DocumentStore
+    let nodeID: RowID
+    let onOpenWikiLinkPicker: () -> Void
+
+    @State private var showColorPopover = false
+
+    var body: some View {
+        let node = store.tree[nodeID]
+        let heading = node?.heading ?? 0
+        let style = node?.textStyle ?? []
+        let activeColor = node?.textColor
+        let activeHighlight = node?.highlight
+        let hasStyle = activeColor != nil || activeHighlight != nil
+
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                Menu {
+                    ForEach(Array(NodeHeading.range), id: \.self) { level in
+                        Button {
+                            store.setHeading(level, ids: [nodeID])
+                        } label: {
+                            if heading == level {
+                                Label(NodeHeading.title(level), systemImage: "checkmark")
+                            } else {
+                                Text(NodeHeading.title(level))
+                            }
+                        }
+                    }
+                } label: {
+                    Text(heading > 0 ? "H\(heading)" : "T")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(heading > 0 ? Color(hex: 0x38BDF8) : Color.white)
+                        .frame(width: 24, height: 24)
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help("标题字号 (H1-H4 / 正文)")
+
+                fmtBtn("B", bold: true, active: style.contains(.bold)) { store.toggleStyle(.bold, ids: [nodeID]) }
+                fmtBtn("I", italic: true, active: style.contains(.italic)) { store.toggleStyle(.italic, ids: [nodeID]) }
+                fmtBtn("U", underline: true, active: style.contains(.underline)) { store.toggleStyle(.underline, ids: [nodeID]) }
+                fmtBtn("S", strike: true, active: style.contains(.strikethrough)) { store.toggleStyle(.strikethrough, ids: [nodeID]) }
+
+                Button {
+                    showColorPopover.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Circle()
+                            .fill(activeColor?.color ?? Color.white.opacity(0.88))
+                            .frame(width: 11, height: 11)
+                            .overlay(
+                                Circle().strokeBorder(
+                                    activeHighlight?.color ?? Color.white.opacity(0.36),
+                                    lineWidth: activeHighlight == nil ? 0.9 : 2.1
+                                )
+                            )
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill((showColorPopover || hasStyle) ? Color.white.opacity(0.16) : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showColorPopover, arrowEdge: .bottom) {
+                    InlineNodeStyleDrawer(store: store, nodeIDs: [nodeID], isDarkCanvas: false)
+                        .padding(14)
+                        .frame(width: 344)
+                        .background(Theme.cardBackground)
+                        .presentationCompactAdaptation(.popover)
+                }
+                .help("文字颜色与背景高亮")
+
+                divider
+
+                barBtn("备注", icon: "note.text") {
+                    store.toggleNote(nodeID)
+                }
+                barBtn(
+                    "待办",
+                    icon: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
+                    tint: (node?.isTodo == true) ? Color(hex: 0x38BDF8) : .white
+                ) {
+                    store.toggleNodeTodo(nodeID)
+                }
+
+                Menu {
+                    NodeNumberingMenu(store: store, targetID: nodeID)
+                } label: {
+                    let numbered = (node?.numbering ?? NodeNumbering.none) != NodeNumbering.none
+                    HStack(spacing: 4) {
+                        Image(systemName: "list.number")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("编号")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(numbered ? Color(hex: 0x38BDF8) : Color.white)
+                    .padding(.horizontal, 7)
+                    .frame(height: 24)
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help("同级或下属子主题编号排序")
+
+                barBtn("双链", icon: "link.badge.plus", tint: Color(hex: 0xA5B4FC)) {
+                    onOpenWikiLinkPicker()
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            Capsule()
+                .fill(Color(red: 0.11, green: 0.12, blue: 0.15).opacity(0.96))
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+        )
+        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 1, height: 14)
+            .padding(.horizontal, 3)
+    }
+
+    private func fmtBtn(
+        _ glyph: String,
+        bold: Bool = false,
+        italic: Bool = false,
+        underline: Bool = false,
+        strike: Bool = false,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(glyph)
+                .font(.system(size: 12, weight: bold ? .heavy : .semibold, design: .serif))
+                .italic(italic)
+                .underline(underline)
+                .strikethrough(strike)
+                .foregroundStyle(active ? Color(hex: 0x38BDF8) : Color.white)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(active ? Color.white.opacity(0.16) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func barBtn(_ title: String, icon: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

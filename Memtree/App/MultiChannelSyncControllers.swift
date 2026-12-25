@@ -533,6 +533,8 @@ final class FolderSyncController {
 
     private let defaults: UserDefaults
     private var database: AppDatabase?
+    /// Retained security-scoped URL for the current session so iOS single-file access stays live without re-resolving.
+    private var activeSecurityScopedURL: URL?
 
     private(set) var folderDisplayName: String
     private(set) var status: SyncChannelState = .unconfigured
@@ -575,14 +577,9 @@ final class FolderSyncController {
     }
 
     /// One-click automated iCloud Drive `Memtree` folder discovery & creation.
-    /// - On macOS: automatically locates or creates `iCloud Drive/Memtree` (with zero file picker).
-    /// - On iOS with iCloud entitlement: automatically locates or creates the container's `Memtree` folder.
-    /// - On unsigned/sideloaded iOS: returns `.needsSystemGrant` so the UI triggers a single system grant
-    ///   and then automatically creates/uses the `Memtree` folder inside the chosen location.
     func autoConnectICloudMemtreeFolder() -> AutoConnectResult {
         let fm = FileManager.default
 
-        // 1. Native ubiquity container (works automatically on signed macOS & iOS builds)
         if let containerRoot = fm.url(forUbiquityContainerIdentifier: nil) {
             let target = containerRoot
                 .appendingPathComponent("Documents", isDirectory: true)
@@ -591,11 +588,10 @@ final class FolderSyncController {
                 try fm.createDirectory(at: target, withIntermediateDirectories: true)
                 return bindDirectFolder(target, displayName: "iCloud 云盘 / \(Self.defaultFolderName)")
             } catch {
-                // Fall through to macOS CloudDocs or system grant
+                // Fall through
             }
         }
 
-        // 2. macOS direct iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/Memtree`)
         #if os(macOS)
         let cloudDocs = fm.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
@@ -614,6 +610,7 @@ final class FolderSyncController {
     }
 
     private func bindDirectFolder(_ folderURL: URL, displayName: String) -> AutoConnectResult {
+        releaseActiveScopedURL()
         defaults.removeObject(forKey: Self.bookmarkKey)
         defaults.set(folderURL.path, forKey: Self.directPathKey)
         defaults.set(false, forKey: Self.autoSubfolderKey)
@@ -627,15 +624,19 @@ final class FolderSyncController {
         return .connected(displayName: displayName)
     }
 
-    /// Binds a single `memtree-sync-v1.json` file directly in iCloud Drive.
-    /// This bypasses iOS 18/26 sideloaded `.folder` picker restrictions while staying 100% compatible
-    /// with macOS's `iCloud Drive/Memtree/memtree-sync-v1.json` folder sync.
+    private func releaseActiveScopedURL() {
+        if let prev = activeSecurityScopedURL {
+            prev.stopAccessingSecurityScopedResource()
+            activeSecurityScopedURL = nil
+        }
+    }
+
+    /// Binds a single `memtree-sync-v1.json` file picked via `forOpeningContentTypes(..., asCopy: false)`.
+    /// Keeps the security-scoped resource active in memory AND stores a full (non-minimal) bookmark.
     @discardableResult
     func bindSyncFile(url: URL) -> Bool {
+        releaseActiveScopedURL()
         let accessed = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed { url.stopAccessingSecurityScopedResource() }
-        }
 
         do {
             #if os(macOS)
@@ -645,17 +646,13 @@ final class FolderSyncController {
             var coordError: NSError?
             let coordinator = NSFileCoordinator()
             coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
-                bookmarkData = (try? coordinatedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
-                    ?? (try? coordinatedURL.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil))
+                bookmarkData = try? coordinatedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             }
-            let bookmark: Data
-            if let data = bookmarkData {
-                bookmark = data
-            } else {
-                bookmark = try (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
-                    ?? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
-            }
+            let bookmark = try bookmarkData ?? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             #endif
+            if accessed {
+                activeSecurityScopedURL = url
+            }
             defaults.set(bookmark, forKey: Self.bookmarkKey)
             defaults.set(url.path, forKey: Self.directPathKey)
             defaults.set(false, forKey: Self.autoSubfolderKey)
@@ -669,6 +666,7 @@ final class FolderSyncController {
             Task { await syncNow() }
             return true
         } catch {
+            if accessed { url.stopAccessingSecurityScopedResource() }
             status = .failed("无法保存 iCloud 同步文件权限：\(error.localizedDescription)")
             return false
         }
@@ -696,7 +694,6 @@ final class FolderSyncController {
 
     @discardableResult
     func bindFolder(url rawURL: URL) -> Bool {
-        // If user picked `memtree-sync-v1.json` directly on iOS, switch to single-file mode automatically.
         var url = rawURL
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
@@ -711,7 +708,6 @@ final class FolderSyncController {
             #endif
         }
 
-        // Automatically retrieve or create a `Memtree` folder if user selected iCloud Drive root or another parent folder.
         let alreadyNamedMemtree = url.lastPathComponent.caseInsensitiveCompare(Self.defaultFolderName) == .orderedSame
         let useSubfolder = !alreadyNamedMemtree
         let effectiveDir = useSubfolder
@@ -729,17 +725,11 @@ final class FolderSyncController {
             var coordError: NSError?
             let coordinator = NSFileCoordinator()
             coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
-                bookmarkData = (try? coordinatedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
-                    ?? (try? coordinatedURL.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil))
+                bookmarkData = try? coordinatedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             }
-            let bookmark: Data
-            if let data = bookmarkData {
-                bookmark = data
-            } else {
-                bookmark = try (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
-                    ?? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
-            }
+            let bookmark = try bookmarkData ?? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             #endif
+            releaseActiveScopedURL()
             defaults.set(bookmark, forKey: Self.bookmarkKey)
             defaults.set(url.path, forKey: Self.directPathKey)
             defaults.set(useSubfolder, forKey: Self.autoSubfolderKey)
@@ -754,7 +744,7 @@ final class FolderSyncController {
             Task { await syncNow() }
             return true
         } catch {
-            // Fallback to direct path if bookmark creation fails on some iOS file providers
+            releaseActiveScopedURL()
             defaults.removeObject(forKey: Self.bookmarkKey)
             defaults.set(effectiveDir.path, forKey: Self.directPathKey)
             defaults.set(false, forKey: Self.autoSubfolderKey)
@@ -771,6 +761,7 @@ final class FolderSyncController {
     }
 
     func unbindFolder() {
+        releaseActiveScopedURL()
         defaults.removeObject(forKey: Self.bookmarkKey)
         defaults.removeObject(forKey: Self.directPathKey)
         defaults.removeObject(forKey: Self.autoSubfolderKey)
@@ -791,7 +782,9 @@ final class FolderSyncController {
             let rootURL: URL
             var needsStopScope = false
 
-            if let bookmark = defaults.data(forKey: Self.bookmarkKey) {
+            if let liveURL = activeSecurityScopedURL {
+                rootURL = liveURL
+            } else if let bookmark = defaults.data(forKey: Self.bookmarkKey) {
                 var isStale = false
                 #if os(macOS)
                 let resolved = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
@@ -846,12 +839,12 @@ final class FolderSyncController {
             var readThrowError: Error?
             let readCoordinator = NSFileCoordinator()
             readCoordinator.coordinate(readingItemAt: fileURL, options: [], error: &readCoordError) { coordURL in
-                if FileManager.default.fileExists(atPath: coordURL.path) {
-                    do {
-                        remoteData = try Data(contentsOf: coordURL)
-                    } catch {
-                        readThrowError = error
-                    }
+                do {
+                    remoteData = try Data(contentsOf: coordURL)
+                } catch let nsErr as NSError where nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSFileReadNoSuchFileError {
+                    remoteData = nil
+                } catch {
+                    readThrowError = error
                 }
             }
             if let readCoordError { throw readCoordError }
@@ -911,9 +904,16 @@ final class FolderSyncController {
             var writeCoordError: NSError?
             var writeThrowError: Error?
             let writeCoordinator = NSFileCoordinator()
-            writeCoordinator.coordinate(writingItemAt: fileURL, options: .forReplacing, error: &writeCoordError) { coordURL in
+            // CRITICAL for iOS single-file security-scoped URLs:
+            // Do NOT use `.forReplacing` or `.atomic` because both require parent-directory write
+            // permission to create a temporary sibling file. In-place coordinated write succeeds!
+            writeCoordinator.coordinate(
+                writingItemAt: fileURL,
+                options: singleFile ? [] : .forReplacing,
+                error: &writeCoordError
+            ) { coordURL in
                 do {
-                    try mergedData.write(to: coordURL, options: .atomic)
+                    try mergedData.write(to: coordURL, options: singleFile ? [] : .atomic)
                 } catch {
                     writeThrowError = error
                 }

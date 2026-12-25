@@ -159,12 +159,15 @@ public struct BranchItem: Sendable, Hashable {
     /// Plain note of that descendant, if any.
     public var note: String?
     public var isDone: Bool
+    /// Stickers, priority badges, symbols, and colour dots attached to this descendant.
+    public var markers: [NodeMarker]
 
-    public init(text: String, depth: Int, note: String? = nil, isDone: Bool = false) {
+    public init(text: String, depth: Int, note: String? = nil, isDone: Bool = false, markers: [NodeMarker] = []) {
         self.text = text
         self.depth = depth
         self.note = note
         self.isDone = isDone
+        self.markers = markers
     }
 }
 
@@ -178,9 +181,11 @@ public struct CardProjection: Sendable, Hashable {
     /// Raw node content (with cloze markup) – used for cloze rendering.
     public var source: String
     public var note: String?
+    /// Stickers, priority badges, symbols, and colour dots attached to the card's own node.
+    public var frontMarkers: [NodeMarker]
     /// Plain text of the direct children.
     public var childItems: [String]
-    /// The whole subtree below the card node in pre-order (branch cards).
+    /// The whole subtree below the card node in pre-order (branch cards & QA nodes with children).
     public var branch: [BranchItem]
     /// `true` when `branch` was cut at `maxBranchItems`.
     public var branchTruncated: Bool
@@ -203,6 +208,7 @@ public struct CardProjection: Sendable, Hashable {
         clozeIndex: Int,
         source: String,
         note: String?,
+        frontMarkers: [NodeMarker] = [],
         childItems: [String],
         branch: [BranchItem]? = nil,
         branchTruncated: Bool = false,
@@ -216,6 +222,7 @@ public struct CardProjection: Sendable, Hashable {
         self.clozeIndex = clozeIndex
         self.source = source
         self.note = note
+        self.frontMarkers = frontMarkers
         self.childItems = childItems
         self.branch = branch ?? childItems.map { BranchItem(text: $0, depth: 0) }
         self.branchTruncated = branchTruncated
@@ -243,6 +250,7 @@ public struct CardProjection: Sendable, Hashable {
             clozeIndex: card.clozeIndex,
             source: node.content,
             note: node.hasNote ? node.note : nil,
+            frontMarkers: node.markerList,
             childItems: tree.children(of: card.nodeID).compactMap { tree[$0].map { ClozeRenderer.plainText($0.content) } },
             branch: branch,
             branchTruncated: truncated,
@@ -255,7 +263,7 @@ public struct CardProjection: Sendable, Hashable {
     }
 
     /// Pre-order descendants of `id` (collapse state is ignored: a card always
-    /// shows the full branch).
+    /// shows the full branch including markers, stickers, icons, and notes).
     public static func branch(of id: RowID, in tree: OutlineTree, limit: Int = maxBranchItems) -> ([BranchItem], Bool) {
         var items: [BranchItem] = []
         var truncated = false
@@ -267,7 +275,8 @@ public struct CardProjection: Sendable, Hashable {
                     text: ClozeRenderer.plainText(n.content),
                     depth: depth,
                     note: n.hasNote ? n.note : nil,
-                    isDone: n.isDone
+                    isDone: n.isDone,
+                    markers: n.markerList
                 ))
                 walk(child, depth: depth + 1)
                 if truncated { return }
@@ -277,26 +286,40 @@ public struct CardProjection: Sendable, Hashable {
         return (items, truncated)
     }
 
-    /// Question side as plain text.
+    /// Question side as plain text (with any node markers/stickers prefixed).
     public var frontText: String {
+        let prefix = NodeMarker.prefixString(for: frontMarkers)
         switch cardType {
-        case .cloze: ClozeRenderer.plainText(source, activeIndex: clozeIndex, side: .front)
-        case .qaNote, .qaChildren: ClozeRenderer.plainText(source)
+        case .cloze: return prefix + ClozeRenderer.plainText(source, activeIndex: clozeIndex, side: .front)
+        case .qaNote, .qaChildren: return prefix + ClozeRenderer.plainText(source)
         }
     }
 
-    /// Answer side as plain text (lines). Branch cards render the subtree as an
-    /// indented bullet list (two spaces per level).
+    /// Answer side as plain text (lines). Includes descendant subtree (with markers & child notes)
+    /// whenever children exist, plus the node's own note.
     public var backText: String {
+        func formattedBranchList() -> String {
+            var lines: [String] = []
+            for item in branch {
+                let indent = String(repeating: "  ", count: item.depth)
+                let markerPrefix = NodeMarker.prefixString(for: item.markers)
+                lines.append("\(indent)• \(markerPrefix)\(item.text)")
+                if let childNote = item.note?.trimmingCharacters(in: .whitespacesAndNewlines), !childNote.isEmpty {
+                    lines.append("\(indent)  \(childNote)")
+                }
+            }
+            if branchTruncated { lines.append("…") }
+            return lines.joined(separator: "\n")
+        }
+
         switch cardType {
         case .cloze:
             return [ClozeRenderer.plainText(source, activeIndex: clozeIndex, side: .back), note].compactMap { $0 }.joined(separator: "\n\n")
         case .qaNote:
-            return note ?? ""
+            let list = branch.isEmpty ? nil : formattedBranchList()
+            return [note, list].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         case .qaChildren:
-            var lines = branch.map { String(repeating: "  ", count: $0.depth) + "• " + $0.text }
-            if branchTruncated { lines.append("…") }
-            let list = lines.joined(separator: "\n")
+            let list = formattedBranchList()
             return [list, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
     }

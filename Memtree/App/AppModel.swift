@@ -577,64 +577,46 @@ final class AppModel {
             documentStores[docID]?.stop()
             documentStores.removeValue(forKey: docID)
         }
+        openTabDocumentIDs.removeAll { affectedDocIDs.contains($0) }
         if let sel = selectedDocumentID, affectedDocIDs.contains(sel) {
-            selectedDocumentID = nil
+            selectedDocumentID = openTabDocumentIDs.last
         }
         if let rev = pendingReveal, affectedDocIDs.contains(rev.documentID) {
             pendingReveal = nil
-        }
-
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            library.folders.removeAll { f in
-                guard let fid = f.id else { return false }
-                return folderIDs.contains(fid)
-            }
-            library.documents.removeAll { d in
-                guard let did = d.id else { return false }
-                return affectedDocIDs.contains(did)
-            }
-            for docID in affectedDocIDs {
-                library.counts.removeValue(forKey: docID)
-            }
         }
 
         try outline.softDeleteFolder(folderID)
         info("已移入最近删除（30 天内可恢复）")
     }
 
-    /// Evicts active store, clears selection/reveal references, and soft-deletes a document into 30-day Trash.
+    /// Evicts active store, clears selection/tab/reveal references, and soft-deletes a document into 30-day Trash.
     func deleteDocumentNow(_ documentID: RowID) throws {
         documentStores[documentID]?.stop()
         documentStores.removeValue(forKey: documentID)
+        openTabDocumentIDs.removeAll { $0 == documentID }
         if selectedDocumentID == documentID {
-            selectedDocumentID = nil
+            selectedDocumentID = openTabDocumentIDs.last
         }
         if pendingReveal?.documentID == documentID {
             pendingReveal = nil
         }
 
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            library.documents.removeAll { $0.id == documentID }
-            library.counts.removeValue(forKey: documentID)
-        }
-
+        // Perform DB soft-delete first; GRDB ValueObservation emits a single consistent library update
+        // without double-mutating SwiftUI List sections mid-animation on iOS.
         try outline.softDeleteDocument(documentID)
         info("已移入最近删除（30 天内可恢复）")
     }
 
     /// UI-safe folder deletion invoked from confirmation dialogs / swipe actions:
-    /// lets UIKit/AppKit finish dismissing the sheet/menu cell before mutating `List` sections.
+    /// lets UIKit/AppKit finish dismissing the confirmation sheet before mutating `List` sections.
     func deleteFolderSafely(_ folderID: RowID) {
         let affectedDocIDs = recursiveDocumentIDs(inFolder: folderID)
+        openTabDocumentIDs.removeAll { affectedDocIDs.contains($0) }
         if let sel = selectedDocumentID, affectedDocIDs.contains(sel) {
-            selectedDocumentID = nil
+            selectedDocumentID = openTabDocumentIDs.last
         }
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(90))
+            try? await Task.sleep(for: .milliseconds(300))
             guard let self else { return }
             self.perform { try self.deleteFolderNow(folderID) }
         }
@@ -642,11 +624,12 @@ final class AppModel {
 
     /// UI-safe document deletion invoked from confirmation dialogs / swipe actions.
     func deleteDocumentSafely(_ documentID: RowID) {
+        openTabDocumentIDs.removeAll { $0 == documentID }
         if selectedDocumentID == documentID {
-            selectedDocumentID = nil
+            selectedDocumentID = openTabDocumentIDs.last
         }
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(90))
+            try? await Task.sleep(for: .milliseconds(300))
             guard let self else { return }
             self.perform { try self.deleteDocumentNow(documentID) }
         }
@@ -771,7 +754,7 @@ final class AppModel {
         } else if !syncedChannels.isEmpty {
             info("已完成同步：\(syncedChannels.joined(separator: " · "))")
         } else {
-            info("前往「设置 → 同步」开启局域网、WebDAV、iCloud 或百度网盘后即可下拉同步")
+            info("前往「我的 → 同步」开启坚果云 WebDAV 或 iCloud 后即可下拉同步")
         }
     }
 
