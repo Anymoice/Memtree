@@ -126,8 +126,8 @@ struct ReviewSettingsSheet: View {
                                                 .overlay(
                                                     Circle()
                                                         .strokeBorder(
-                                                            selected ? Color.accentColor : Color.primary.opacity(0.16),
-                                                            lineWidth: selected ? 2.4 : 0.8
+                                                            selected ? Color.primary : Color.primary.opacity(0.16),
+                                                            lineWidth: selected ? 2.2 : 0.8
                                                         )
                                                 )
                                             Text(preset.title)

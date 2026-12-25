@@ -1250,7 +1250,7 @@ struct NodeTableEditorPopover: View {
                                     .frame(width: 90)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.2)
+                                            .strokeBorder(isSelected ? Color.primary : Color.clear, lineWidth: 1.2)
                                     )
                                     .onTapGesture {
                                         activeCell = (r, c)

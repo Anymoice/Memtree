@@ -58,13 +58,13 @@ final class AppModel {
     private(set) var scheduler = FSRSScheduler()
     private var observationTask: Task<Void, Never>?
     private var clockTask: Task<Void, Never>?
+    private var spotlightDebounceTask: Task<Void, Never>?
     private var documentStores: [RowID: DocumentStore] = [:]
     private var lastAppliedSyncedPrefsTimestamp: TimeInterval = 0
 
     let preferences = AppPreferences()
     let updater = UpdateChecker()
     let cloud = CloudSyncController()
-    let baiduPan = BaiduPanSyncController()
     let webdav = WebDAVSyncController()
     let folderSync = FolderSyncController()
     let lanSync = LanPeerSyncController()
@@ -73,6 +73,8 @@ final class AppModel {
     let reminders = ReviewReminderController()
     let systemReminders = SystemRemindersSyncController()
     let snapshots = LocalSnapshotManager()
+    /// Becomes `true` once the first SQLite library snapshot has been published, preventing cold-start empty-state flicker.
+    private(set) var isLibraryReady = false
 
     /// Global presentation state for standalone「新建卡片」sheet (pure card decks only, never mind map).
     var isPresentingNewStandaloneCard = false
@@ -136,7 +138,7 @@ final class AppModel {
             _ = try? OutlineRepository(db).purgeExpiredTrash(olderThanDays: 30)
             attach(db)
             snapshots.createAutomaticDailySnapshotIfNeeded(database: db)
-            SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
+            scheduleSpotlightReindex(delayMs: 300)
             cloud.start(database: db)
             webdav.start(database: db)
             folderSync.start(database: db)
@@ -148,8 +150,30 @@ final class AppModel {
     }
 
     func refreshSpotlightIndex() {
+        scheduleSpotlightReindex(delayMs: 150)
+    }
+
+    /// Debounces Spotlight indexing so rapid node/document edits never block the UI or flood CoreSpotlight.
+    func scheduleSpotlightReindex(delayMs: Int = 1500) {
         guard let db = database else { return }
-        SpotlightIndexer.reindex(database: db, enabled: preferences.enableSpotlightIndexing)
+        let enabled = preferences.enableSpotlightIndexing
+        spotlightDebounceTask?.cancel()
+        spotlightDebounceTask = Task { [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+            guard !Task.isCancelled, self != nil else { return }
+            SpotlightIndexer.reindex(database: db, enabled: enabled)
+        }
+    }
+
+    /// Runs FTS node/tag search off the main thread to keep search typing at locked 120Hz.
+    func searchAsync(_ query: String, limit: Int = 100) async -> [SearchHit] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let db = database else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            (try? SearchRepository(db).search(trimmed, limit: limit)) ?? []
+        }.value
     }
 
     func handleSpotlightActivity(_ identifier: String) {
@@ -317,6 +341,7 @@ final class AppModel {
                             self.pendingReveal = nil
                         }
                         self.library = snapshot
+                        if !self.isLibraryReady { self.isLibraryReady = true }
                         self.reminders.reschedule(dueCount: self.totalDue)
                         if hasReceivedInitial && !self.webdav.status.isBusy {
                             self.webdav.notifyLocalChange()
@@ -325,7 +350,7 @@ final class AppModel {
                             self.lanSync.notifyLocalChange()
                         }
                         if docsChanged {
-                            SpotlightIndexer.reindex(database: db, enabled: self.preferences.enableSpotlightIndexing)
+                            self.scheduleSpotlightReindex(delayMs: 1500)
                         }
                     }
                     hasReceivedInitial = true
@@ -335,22 +360,32 @@ final class AppModel {
             }
         }
         // Refresh due counts & accumulate foreground usage time for the 10-minute daily check-in rule.
+        // Only publish checkInState changes when displayed minutes actually advance (and stop once checked in & >= 10 min)
+        // so active views are never unnecessarily invalidated mid-scroll.
         clockTask?.cancel()
         clockTask = Task { [weak self] in
+            var pendingForegroundSeconds = 0
             var tickCount = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard let self, let db = self.database else { return }
                 tickCount += 1
                 if self.isAppInForeground {
-                    var next = self.checkInState
-                    next.recordUsage(seconds: 30, now: .now)
-                    self.checkInState = next
-                    if tickCount % 2 == 0 || next.usageSeconds(on: .now) >= CheckInState.requiredDailySeconds {
-                        try? self.settings.setCheckInState(next)
-                    }
-                    if next.canCheckInToday(todayReviews: self.todayReviewCount, now: .now) {
-                        self.performCheckIn(silent: false)
+                    let alreadySatisfied = self.checkInState.isCheckedIn(on: .now)
+                        && self.checkInState.usageSeconds(on: .now) >= CheckInState.requiredDailySeconds
+                    if !alreadySatisfied {
+                        pendingForegroundSeconds += 30
+                        if pendingForegroundSeconds >= 60
+                            || (self.checkInState.usageSeconds(on: .now) + pendingForegroundSeconds) >= CheckInState.requiredDailySeconds {
+                            var next = self.checkInState
+                            next.recordUsage(seconds: pendingForegroundSeconds, now: .now)
+                            pendingForegroundSeconds = 0
+                            self.checkInState = next
+                            try? self.settings.setCheckInState(next)
+                            if next.canCheckInToday(todayReviews: self.todayReviewCount, now: .now) {
+                                self.performCheckIn(silent: false)
+                            }
+                        }
                     }
                 }
                 if tickCount % 2 == 0 {

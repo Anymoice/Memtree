@@ -1267,6 +1267,7 @@ private struct GradePillPressStyle: ButtonStyle {
 // MARK: - Standalone Preset Card Face (问答题 · 填空题 · 选择题 · 单面卡 · 单词卡)
 
 private struct StandalonePresetCardFace: View {
+    @Environment(\.colorScheme) private var colorScheme
     let payload: StandaloneCardPayload
     let clozeIndex: Int
     let revealed: Bool
@@ -1400,10 +1401,10 @@ private struct StandalonePresetCardFace: View {
                 } label: {
                     Text("确认所选答案（已选 \(selectedOptionIDs.count) 项）")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.monoOnInk(colorScheme))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(Capsule().fill(Color.indigo))
+                        .background(Capsule().fill(Theme.monoInk(colorScheme)))
                 }
                 .buttonStyle(.plain)
             }
@@ -1425,7 +1426,7 @@ private struct StandalonePresetCardFace: View {
             else if isChosen { .red }
             else { Color.primary.opacity(0.10) }
         } else {
-            isChosen ? Color.indigo : Color.primary.opacity(0.10)
+            isChosen ? Color.primary : Color.primary.opacity(0.10)
         }
 
         let fillTint: Color = if revealed {
@@ -1433,7 +1434,7 @@ private struct StandalonePresetCardFace: View {
             else if isChosen { Color.red.opacity(0.11) }
             else { Color.primary.opacity(0.03) }
         } else {
-            isChosen ? Color.indigo.opacity(0.12) : Color.primary.opacity(0.035)
+            isChosen ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08) : Color.primary.opacity(0.035)
         }
 
         return Button {
@@ -1452,10 +1453,10 @@ private struct StandalonePresetCardFace: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(letter)
                     .font(.subheadline.weight(.bold).monospaced())
-                    .foregroundStyle(revealed && option.isCorrect ? .green : (revealed && isChosen ? .red : (isChosen ? .indigo : .secondary)))
+                    .foregroundStyle(revealed && option.isCorrect ? .green : (revealed && isChosen ? .red : (isChosen ? Color.primary : .secondary)))
                     .frame(width: 24, height: 24)
                     .background(
-                        Circle().fill(Color.primary.opacity(0.06))
+                        Circle().fill(Color.primary.opacity(isChosen ? 0.14 : 0.06))
                     )
 
                 Text(option.text)
@@ -1521,9 +1522,9 @@ private struct StandalonePresetCardFace: View {
                 } label: {
                     Image(systemName: "speaker.wave.2.fill")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(Color.primary)
                         .frame(width: 36, height: 36)
-                        .background(Color.indigo.opacity(0.12), in: Circle())
+                        .background(Color.primary.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("朗读词条发音")

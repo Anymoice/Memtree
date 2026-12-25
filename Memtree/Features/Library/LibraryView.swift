@@ -552,7 +552,7 @@ struct LibraryView: View {
                     }
                 }
                 Section {
-                    if docs.isEmpty && folders.isEmpty {
+                    if app.isLibraryReady && docs.isEmpty && folders.isEmpty {
                         ContentUnavailableView {
                             Label("暂无文件", systemImage: "folder")
                         } description: {
@@ -587,7 +587,16 @@ struct LibraryView: View {
         }
         .navigationTitle(folderTitle ?? "文件")
         .searchable(text: $query, prompt: "搜索文件节点或 #标签")
-        .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
+        .task(id: query) {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                hits = []
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            hits = await app.searchAsync(trimmed)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 NewAndImportMenu(folderID: folderID, prompt: $prompt)
@@ -756,7 +765,7 @@ struct TodayTodoDashboardCard: View {
                     HStack(spacing: 6) {
                         Image(systemName: "calendar")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(Color.primary)
                         Text(Self.dateFormatter.string(from: now))
                             .font(compactSidebar ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                             .foregroundStyle(Color.primary)
@@ -838,7 +847,7 @@ struct TodayTodoDashboardCard: View {
                                 }
                                 .font(.caption2.weight(.semibold))
                                 .buttonStyle(.plain)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(Color.primary)
                             }
                         }
                     }
@@ -851,7 +860,7 @@ struct TodayTodoDashboardCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "plus.circle.fill")
                     .font(.body)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.primary)
                 TextField("添加今日待办…", text: $newTodoText)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
@@ -911,10 +920,10 @@ struct TodayTodoDashboardCard: View {
                                         Text("导图")
                                             .font(.caption2.weight(.medium))
                                     }
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(Color.primary)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    .background(Color.primary.opacity(0.08), in: Capsule())
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)

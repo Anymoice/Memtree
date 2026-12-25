@@ -1,3 +1,4 @@
+import ImageIO
 import MindAnkiCore
 import SwiftUI
 #if os(macOS)
@@ -526,7 +527,8 @@ final class MediaImageCache {
         thumbnails[filename] ?? cache[filename]
     }
 
-    /// Asynchronously decodes a downsampled thumbnail off the main thread ONLY when a node enters the viewport (`loadImagesNearViewPort`).
+    /// Asynchronously decodes a 480px downsampled thumbnail 100% off the main thread via ImageIO
+    /// so opening large multi-image mind maps stays locked at 120Hz with minimal RAM.
     func warmThumbnailNearViewport(named filename: String, isInteracting: Bool = false, onDecoded: @escaping @MainActor () -> Void) {
         guard !isInteracting,
               !filename.isEmpty,
@@ -543,32 +545,74 @@ final class MediaImageCache {
         inflightThumbnails.insert(filename)
 
         Task { @MainActor [weak self] in
-            let decodedData: Data? = await Task.detached(priority: .utility) {
-                try? Data(contentsOf: url, options: .mappedIfSafe)
+            let cgThumb: CGImage? = await Task.detached(priority: .utility) {
+                Self.decodeDownsampledCGImage(at: url, maxPixelSize: 480)
             }.value
             guard let self else { return }
             self.inflightThumbnails.remove(filename)
-            guard let decodedData else {
+            guard let cgThumb else {
                 self.missingFilenames.insert(filename)
                 return
             }
             #if os(macOS)
-            guard let img = NSImage(data: decodedData) else {
-                self.missingFilenames.insert(filename)
-                return
-            }
+            let img = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
             #else
-            guard let img = UIImage(data: decodedData) else {
-                self.missingFilenames.insert(filename)
-                return
-            }
+            let img = UIImage(cgImage: cgThumb)
             #endif
-            if self.thumbnails.count > 320 {
+            if self.thumbnails.count > 240 {
                 self.thumbnails.removeAll(keepingCapacity: true)
             }
             self.thumbnails[filename] = img
             onDecoded()
         }
+    }
+
+    nonisolated private static func decodeDownsampledCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    nonisolated private static func optimizeImportedImageData(_ data: Data, preferredExtension ext: String) -> (data: Data, ext: String) {
+        // Keep animated GIFs and small WebP/SVG assets untouched.
+        if ext == "gif" || ext == "svg" || data.count < 350_000 {
+            return (data, ext)
+        }
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int else {
+            return (data, ext)
+        }
+        let maxEdge = max(w, h)
+        guard maxEdge > 2048 || data.count > 1_800_000 else {
+            return (data, ext)
+        }
+        let targetEdge = min(maxEdge, 2048)
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetEdge,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+            return (data, ext)
+        }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, "public.jpeg" as CFString, 1, nil) else {
+            return (data, ext)
+        }
+        CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.84] as CFDictionary)
+        guard CGImageDestinationFinalize(dest), outData.length > 0, outData.length < data.count else {
+            return (data, ext)
+        }
+        return (outData as Data, "jpg")
     }
 
     func platformImage(named filename: String) -> PlatformImage? {
@@ -582,7 +626,7 @@ final class MediaImageCache {
         #else
         guard let img = UIImage(contentsOfFile: url.path) else { return nil }
         #endif
-        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
+        if cache.count > 160 { cache.removeAll(keepingCapacity: true) }
         cache[filename] = img
         return img
     }
@@ -596,15 +640,17 @@ final class MediaImageCache {
         #endif
     }
 
-    /// Saves imported image data into `AppPaths.mediaDirectory()` and returns its safe filename.
+    /// Saves imported image data into `AppPaths.mediaDirectory()`, automatically downscaling >2048px images
+    /// to keep RAM usage and multi-device sync payloads lean while preserving Retina sharpness.
     func saveImportedImageData(_ data: Data, preferredExtension ext: String = "png") throws -> String {
         let cleanExt = ext.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        let finalExt = cleanExt.isEmpty ? "png" : cleanExt
+        let baseExt = cleanExt.isEmpty ? "png" : cleanExt
+        let optimized = Self.optimizeImportedImageData(data, preferredExtension: baseExt)
         let shortID = UUID().uuidString.prefix(10).lowercased()
-        let filename = "img-\(shortID).\(finalExt)"
+        let filename = "img-\(shortID).\(optimized.ext)"
         let dir = try AppPaths.mediaDirectory()
         let url = dir.appendingPathComponent(filename)
-        try data.write(to: url, options: .atomic)
+        try optimized.data.write(to: url, options: .atomic)
         cache.removeValue(forKey: filename)
         thumbnails.removeValue(forKey: filename)
         missingFilenames.remove(filename)
@@ -616,6 +662,13 @@ final class MediaImageCache {
         cache.removeValue(forKey: filename)
         thumbnails.removeValue(forKey: filename)
         missingFilenames.remove(filename)
+    }
+
+    /// Releases decoded full-size and thumbnail image caches under memory pressure.
+    func purgeMemoryCaches() {
+        cache.removeAll(keepingCapacity: false)
+        thumbnails.removeAll(keepingCapacity: false)
+        missingFilenames.removeAll(keepingCapacity: false)
     }
 }
 

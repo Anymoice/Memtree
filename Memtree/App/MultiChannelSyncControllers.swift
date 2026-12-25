@@ -850,18 +850,18 @@ final class FolderSyncController {
             if let readCoordError { throw readCoordError }
             if let readThrowError { throw readThrowError }
 
-            let remoteSnapshot: SyncSnapshot?
-            if let remoteData, !remoteData.isEmpty {
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .secondsSince1970
-                remoteSnapshot = try decoder.decode(SyncSnapshot.self, from: remoteData)
-            } else {
-                remoteSnapshot = nil
-            }
-
             let mediaDir = try AppPaths.mediaDirectory()
             let remoteMediaDir = folderURL.appendingPathComponent("media", isDirectory: true)
+            let existingRemoteBytes = remoteData
             let mergedData = try await Task.detached(priority: .userInitiated) {
+                let remoteSnapshot: SyncSnapshot?
+                if let existingRemoteBytes, !existingRemoteBytes.isEmpty {
+                    let decoder = JSONDecoder()
+                    decoder.dateDecodingStrategy = .secondsSince1970
+                    remoteSnapshot = try decoder.decode(SyncSnapshot.self, from: existingRemoteBytes)
+                } else {
+                    remoteSnapshot = nil
+                }
                 let repo = SyncRepository(db)
                 if let remoteSnapshot {
                     PreSyncConflictBackup.saveBeforeMerge(repo: repo, remote: remoteSnapshot, channel: singleFile ? "icloud-file" : "folder")
@@ -901,25 +901,35 @@ final class FolderSyncController {
                 return try encoder.encode(unified)
             }.value
 
-            var writeCoordError: NSError?
-            var writeThrowError: Error?
-            let writeCoordinator = NSFileCoordinator()
-            // CRITICAL for iOS single-file security-scoped URLs:
-            // Do NOT use `.forReplacing` or `.atomic` because both require parent-directory write
-            // permission to create a temporary sibling file. In-place coordinated write succeeds!
-            writeCoordinator.coordinate(
-                writingItemAt: fileURL,
-                options: singleFile ? [] : .forReplacing,
-                error: &writeCoordError
-            ) { coordURL in
-                do {
-                    try mergedData.write(to: coordURL, options: singleFile ? [] : .atomic)
-                } catch {
-                    writeThrowError = error
+            // Fingerprint skip: if the merged snapshot is byte-identical to what iCloud already holds,
+            // skip the coordinated disk write to avoid unnecessary iCloud Drive re-upload churn.
+            let shouldWriteToCloud: Bool = {
+                guard let existingRemoteBytes else { return true }
+                guard existingRemoteBytes.count == mergedData.count else { return true }
+                return SHA256.hash(data: existingRemoteBytes) != SHA256.hash(data: mergedData)
+            }()
+
+            if shouldWriteToCloud {
+                var writeCoordError: NSError?
+                var writeThrowError: Error?
+                let writeCoordinator = NSFileCoordinator()
+                // CRITICAL for iOS single-file security-scoped URLs:
+                // Do NOT use `.forReplacing` or `.atomic` because both require parent-directory write
+                // permission to create a temporary sibling file. In-place coordinated write succeeds!
+                writeCoordinator.coordinate(
+                    writingItemAt: fileURL,
+                    options: singleFile ? [] : .forReplacing,
+                    error: &writeCoordError
+                ) { coordURL in
+                    do {
+                        try mergedData.write(to: coordURL, options: singleFile ? [] : .atomic)
+                    } catch {
+                        writeThrowError = error
+                    }
                 }
+                if let writeCoordError { throw writeCoordError }
+                if let writeThrowError { throw writeThrowError }
             }
-            if let writeCoordError { throw writeCoordError }
-            if let writeThrowError { throw writeThrowError }
 
             let now = Date.now
             defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncKey)
@@ -963,6 +973,8 @@ final class LanPeerSyncController {
     private var database: AppDatabase?
     private var listener: NWListener?
     private var browser: NWBrowser?
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathSatisfied: Bool?
     private var realtimeDebounceTask: Task<Void, Never>?
 
     let localPeerID: String
@@ -1071,6 +1083,14 @@ final class LanPeerSyncController {
         return length
     }
 
+    /// Called when the app returns to foreground after sleep/background so Bonjour discovery recovers seamlessly.
+    func handleAppDidBecomeActive() {
+        guard isEnabled, database != nil, !status.isBusy else { return }
+        if listener == nil || browser == nil || status.isError {
+            startNetworking()
+        }
+    }
+
     // MARK: Bonjour Listener & Browser
 
     private func startNetworking() {
@@ -1112,6 +1132,21 @@ final class LanPeerSyncController {
             }
             newBrowser.start(queue: .main)
             self.browser = newBrowser
+
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                let isSatisfied = (path.status == .satisfied)
+                Task { @MainActor [weak self] in
+                    guard let self, self.isEnabled else { return }
+                    let prev = self.lastPathSatisfied
+                    self.lastPathSatisfied = isSatisfied
+                    if let prev, !prev && isSatisfied && !self.status.isBusy {
+                        self.startNetworking()
+                    }
+                }
+            }
+            monitor.start(queue: .global(qos: .utility))
+            self.pathMonitor = monitor
         } catch {
             status = .failed("无法启动局域网发现：\(error.localizedDescription)")
         }
@@ -1120,6 +1155,9 @@ final class LanPeerSyncController {
     private func stopNetworking(keepStatus: Bool = false) {
         realtimeDebounceTask?.cancel()
         realtimeDebounceTask = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        lastPathSatisfied = nil
         listener?.cancel()
         listener = nil
         browser?.cancel()
@@ -1287,39 +1325,54 @@ final class LanPeerSyncController {
         case passcodeMismatch
         case connectionClosed
         case invalidFrame
+        case timedOut
 
         var message: String {
             switch self {
             case .passcodeMismatch: "两台设备的局域网配对口令不一致，请保持相同口令或同时留空"
             case .connectionClosed: "对端设备连接已断开"
             case .invalidFrame: "接收到无效的局域网同步数据包"
+            case .timedOut: "连接对端设备超时，请确认两台设备处于同一局域网并保持屏幕常亮"
             }
         }
     }
 
     // MARK: Async NWConnection Primitives
 
-    nonisolated private static func waitForReady(_ conn: NWConnection) async throws {
+    nonisolated private static func waitForReady(_ conn: NWConnection, timeoutSeconds: TimeInterval = 15) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-            final class Gate: @unchecked Sendable { var resumed = false }
+            final class Gate: @unchecked Sendable {
+                private let lock = NSLock()
+                private var resumed = false
+                func claim() -> Bool {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard !resumed else { return false }
+                    resumed = true
+                    return true
+                }
+            }
             let gate = Gate()
+            let queue = DispatchQueue.global(qos: .userInitiated)
             conn.stateUpdateHandler = { state in
-                guard !gate.resumed else { return }
                 switch state {
                 case .ready:
-                    gate.resumed = true
-                    cont.resume()
+                    if gate.claim() { cont.resume() }
                 case .failed(let err):
-                    gate.resumed = true
-                    cont.resume(throwing: err)
+                    if gate.claim() { cont.resume(throwing: err) }
                 case .cancelled:
-                    gate.resumed = true
-                    cont.resume(throwing: LanSyncError.connectionClosed)
+                    if gate.claim() { cont.resume(throwing: LanSyncError.connectionClosed) }
                 default:
                     break
                 }
             }
-            conn.start(queue: .global(qos: .userInitiated))
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                if gate.claim() {
+                    conn.cancel()
+                    cont.resume(throwing: LanSyncError.timedOut)
+                }
+            }
         }
     }
 

@@ -61,6 +61,7 @@ struct RootView: View {
             case .active:
                 app.isAppInForeground = true
                 app.biometricLock.handleSceneActive()
+                app.lanSync.handleAppDidBecomeActive()
                 Task {
                     await app.webdav.checkRemoteAndSyncIfChanged()
                     await app.syncSystemReminders(requestPermission: false)
@@ -411,7 +412,16 @@ struct MacSidebarShellView: View {
                 }
                 .listStyle(.sidebar)
             }
-            .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
+            .task(id: query) {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    hits = []
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                hits = await app.searchAsync(trimmed)
+            }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
             .navigationTitle("Memtree")
             .toolbar {
@@ -648,7 +658,16 @@ struct MindMapSplitWorkspace: View {
             }
             .listStyle(.sidebar)
             .searchable(text: $query, placement: .sidebar, prompt: "搜索文件节点或 #标签")
-            .onChange(of: query) { _, q in hits = (try? app.search.search(q)) ?? [] }
+            .task(id: query) {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    hits = []
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                hits = await app.searchAsync(trimmed)
+            }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
             .navigationTitle("文件")
             .toolbar {

@@ -284,6 +284,11 @@ private struct RichAnkiCardWebView {
         func loadHTMLIfNeeded(_ html: String, into webView: WKWebView) {
             guard html != lastLoadedHTML else { return }
             lastLoadedHTML = html
+            let cacheKey = html.hashValue
+            if let cachedH = RichAnkiHeightCache.shared.height(for: cacheKey),
+               abs(parent.dynamicHeight - cachedH) > 1.5 {
+                parent.dynamicHeight = cachedH
+            }
             if let mediaDir = try? AppPaths.mediaDirectory() {
                 let fileURL = mediaDir.appendingPathComponent(scratchFilename)
                 if (try? Data(html.utf8).write(to: fileURL, options: .atomic)) != nil {
@@ -310,6 +315,7 @@ private struct RichAnkiCardWebView {
             }
             if let h = rawHeight, h.isFinite, h > 20 {
                 let clamped = min(max(ceil(h), 80), 20_000)
+                RichAnkiHeightCache.shared.store(clamped, for: lastLoadedHTML.hashValue)
                 if abs(parent.dynamicHeight - clamped) > 1.5 {
                     parent.dynamicHeight = clamped
                 }
@@ -406,3 +412,20 @@ extension RichAnkiCardWebView: UIViewRepresentable {
     }
 }
 #endif
+
+@MainActor
+private final class RichAnkiHeightCache {
+    static let shared = RichAnkiHeightCache()
+    private var heights: [Int: CGFloat] = [:]
+
+    func height(for key: Int) -> CGFloat? {
+        heights[key]
+    }
+
+    func store(_ height: CGFloat, for key: Int) {
+        if heights.count > 400 {
+            heights.removeAll(keepingCapacity: true)
+        }
+        heights[key] = height
+    }
+}

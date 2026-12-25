@@ -1,6 +1,9 @@
 import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#endif
 
 /// UTF-8 text document wrapper for exporting `.md` and `.opml` outlines via native `.fileExporter`.
 struct TextExportDocument: FileDocument {
@@ -310,9 +313,15 @@ struct DocumentView: View {
 
     // MARK: - Main Workspace Content (Zero-Rebuild Instant Mode & Multi-Tab Switching)
 
+    @State private var trimInactiveWarmTabs = false
+
     /// Keeps up to 6 opened mind-map tabs warm in memory so switching between tabs is 0ms instant
     /// with preserved camera zoom, pan, and scene graph without triggering teardown/rebuild.
+    /// Automatically trims inactive tabs under iOS memory pressure or backgrounding.
     private var warmMindMapTabIDs: [RowID] {
+        if trimInactiveWarmTabs {
+            return [store.documentID]
+        }
         var ids = app.openDocumentTabIDs.filter { id in
             guard let doc = app.document(id) else { return false }
             return !doc.isCardDeck
@@ -354,6 +363,23 @@ struct DocumentView: View {
                     }
                 }
                 .transaction { $0.animation = nil }
+                .onChange(of: store.documentID) { _, _ in
+                    if trimInactiveWarmTabs {
+                        trimInactiveWarmTabs = false
+                    }
+                }
+                #if os(iOS)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    trimInactiveWarmTabs = true
+                    MediaImageCache.shared.purgeMemoryCaches()
+                    MindMapMeasurer.shared.purgeMemoryCaches()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                    if app.openDocumentTabIDs.count > 2 {
+                        trimInactiveWarmTabs = true
+                    }
+                }
+                #endif
             }
         }
     }

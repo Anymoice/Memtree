@@ -164,6 +164,7 @@ private struct FloatingTopicEditorPopover: View {
 // MARK: - 2. Mind Map `#Tag` Filter Bar (`#6`)
 
 struct MindMapTagFilterBar: View {
+    @Environment(\.colorScheme) private var colorScheme
     let availableTags: [String]
     @Binding var activeTag: String?
     let hasSelectedNode: Bool
@@ -184,11 +185,11 @@ struct MindMapTagFilterBar: View {
                 } label: {
                     Text("全部")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(activeTag == nil ? Color.white : Color.primary)
+                        .foregroundStyle(activeTag == nil ? Theme.monoOnInk(colorScheme) : Color.primary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(
-                            Capsule().fill(activeTag == nil ? Color.accentColor : Color.primary.opacity(0.08))
+                            Capsule().fill(activeTag == nil ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
                         )
                 }
                 .buttonStyle(.plain)
@@ -200,11 +201,11 @@ struct MindMapTagFilterBar: View {
                     } label: {
                         Text("#\(tag)")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(isSelected ? Color.white : Color(hex: 0x4F46E5))
+                            .foregroundStyle(isSelected ? Theme.monoOnInk(colorScheme) : Color.primary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(
-                                Capsule().fill(isSelected ? Color(hex: 0x4F46E5) : Color(hex: 0x4F46E5).opacity(0.12))
+                                Capsule().fill(isSelected ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08))
                             )
                     }
                     .buttonStyle(.plain)

@@ -231,24 +231,56 @@ final class DocumentStore {
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
-        if let current = try? repo.captureUndoSnapshot(documentID) {
+        let current = try? repo.captureUndoSnapshot(documentID)
+        if let current {
             redoStack.append(current)
         }
+        let targetNodeID = Self.firstChangedNodeID(from: current, to: previous)
         lastTypingCheckpointNodeID = nil
         app.perform {
             try repo.restoreUndoSnapshot(previous)
+        }
+        if let targetNodeID {
+            focusedNodeID = targetNodeID
+            scrollToNodeToken = targetNodeID
         }
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        if let current = try? repo.captureUndoSnapshot(documentID) {
+        let current = try? repo.captureUndoSnapshot(documentID)
+        if let current {
             undoStack.append(current)
         }
+        let targetNodeID = Self.firstChangedNodeID(from: current, to: next)
         lastTypingCheckpointNodeID = nil
         app.perform {
             try repo.restoreUndoSnapshot(next)
         }
+        if let targetNodeID {
+            focusedNodeID = targetNodeID
+            scrollToNodeToken = targetNodeID
+        }
+    }
+
+    private static func firstChangedNodeID(from before: DocumentUndoSnapshot?, to after: DocumentUndoSnapshot) -> RowID? {
+        guard let before else { return after.nodes.first?.id }
+        let beforeMap = Dictionary(uniqueKeysWithValues: before.nodes.compactMap { n in n.id.map { ($0, n) } })
+        for node in after.nodes {
+            guard let id = node.id else { continue }
+            guard let old = beforeMap[id] else { return id }
+            if old.content != node.content
+                || old.note != node.note
+                || old.parentID != node.parentID
+                || old.sortOrder != node.sortOrder
+                || old.textColor != node.textColor
+                || old.highlight != node.highlight
+                || old.markers != node.markers
+                || old.isDone != node.isDone {
+                return id
+            }
+        }
+        return nil
     }
 
     // MARK: In-Map Search & Recall Mode Helpers

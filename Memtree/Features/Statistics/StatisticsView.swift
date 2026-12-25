@@ -262,13 +262,13 @@ struct StatisticsView: View {
                         x: .value("日期", stat.day, unit: .day),
                         y: .value("编辑字数", stat.typedChars)
                     )
-                    .foregroundStyle(Color.indigo.gradient)
-                    .opacity(activeWritingPoint == nil || activeWritingPoint?.day == stat.day ? 1.0 : 0.42)
+                    .foregroundStyle(Color.primary.opacity(0.80).gradient)
+                    .opacity(activeWritingPoint == nil || activeWritingPoint?.day == stat.day ? 1.0 : 0.36)
                     .cornerRadius(4)
                 }
                 if let pt = activeWritingPoint {
                     RuleMark(x: .value("选中日期", pt.day, unit: .day))
-                        .foregroundStyle(Color.indigo.opacity(0.65))
+                        .foregroundStyle(Color.primary.opacity(0.50))
                         .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
             }

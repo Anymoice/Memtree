@@ -9,6 +9,7 @@ struct CardsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var filter = BrowserFilter()
     @State private var rows: [BrowserRow] = []
+    @State private var hasLoadedRows = false
     @State private var displayLimit = 100
     @State private var summary = BrowserSummary()
     @State private var tags: [TagCount] = []
@@ -180,6 +181,7 @@ struct CardsView: View {
                 withTransaction(tx) {
                     rows = r
                     summary = s
+                    hasLoadedRows = true
                     selection.formIntersection(r.map(\.id))
                 }
             }
@@ -600,7 +602,9 @@ struct CardsView: View {
         Section {
             gradeTabsBar
             if rows.isEmpty {
-                emptyState
+                if hasLoadedRows {
+                    emptyState
+                }
             } else {
                 let visibleRows = rows.prefix(displayLimit)
                 ForEach(visibleRows) { row in

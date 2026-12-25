@@ -224,9 +224,12 @@ final class ReviewSession: Identifiable {
 
     // MARK: Flow
 
+    private var revealedAt: Date = .distantPast
+
     func reveal() {
         guard card != nil, !revealed else { return }
         revealed = true
+        revealedAt = Date()
         if projection?.cardType == .qaChildren,
            app.preferences.progressiveBranchReveal,
            totalBranchItems > 1 {
@@ -252,6 +255,8 @@ final class ReviewSession: Identifiable {
     /// Grades the current card using one of the 3 choices ("困难", "一般", "简单").
     func grade(_ choice: CardGrade) {
         guard let card, let cardID = card.id, revealed else { return }
+        // Guard against accidental double-tap on Space/Return/button right as the answer flips open.
+        guard Date().timeIntervalSince(revealedAt) >= 0.18 else { return }
         let fsrsRating = rating(for: choice)
         let duration = Int(min(Date().timeIntervalSince(shownAt), 600) * 1000)
         var entry = UndoEntry(
