@@ -398,3 +398,161 @@ public struct SharedInboxItem: Sendable, Codable, Hashable, Identifiable {
         self.createdAt = createdAt
     }
 }
+
+// MARK: - Hashtag Extraction for Mind Map Filter View (`v0.21.0`)
+
+extension InlineRichText {
+    /// Extracts unique `#tag` labels (CJK/alphanumeric/underscore/hyphen) from node content or notes.
+    public static func extractHashtags(_ raw: String) -> [String] {
+        guard raw.contains("#") else { return [] }
+        let pattern = #"(?:^|\s)#([\p{L}\p{N}_\-]{1,24})"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = raw as NSString
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for m in regex.matches(in: raw, range: NSRange(location: 0, length: ns.length)) where m.numberOfRanges > 1 {
+            let tag = ns.substring(with: m.range(at: 1))
+            if !tag.isEmpty, seen.insert(tag).inserted {
+                ordered.append(tag)
+            }
+        }
+        return ordered
+    }
+}
+
+// MARK: - Free-Floating Canvas Topics (`v0.21.0`)
+
+public struct MindMapFloatingTopic: Sendable, Codable, Hashable, Identifiable {
+    public var id: String
+    public var documentID: RowID
+    public var title: String
+    public var note: String
+    public var stageX: Double
+    public var stageY: Double
+    public var colorHex: UInt32
+    public var updatedAt: TimeInterval
+
+    public init(
+        id: String = UUID().uuidString,
+        documentID: RowID,
+        title: String = "悬浮主题",
+        note: String = "",
+        stageX: Double,
+        stageY: Double,
+        colorHex: UInt32 = 0x4F46E5,
+        updatedAt: TimeInterval = Date().timeIntervalSince1970
+    ) {
+        self.id = id
+        self.documentID = documentID
+        self.title = title
+        self.note = note
+        self.stageX = stageX
+        self.stageY = stageY
+        self.colorHex = colorHex
+        self.updatedAt = updatedAt
+    }
+}
+
+// MARK: - Active Recall Type-in Answer Character-Level Diff Engine (`v0.21.0`)
+
+public struct AnswerDiffSegment: Sendable, Hashable, Identifiable {
+    public enum Kind: String, Sendable, Hashable {
+        case matched
+        case extra   // typed by user but not in expected answer (red strikethrough)
+        case missing // expected in answer but missed by user (amber/green hint)
+    }
+
+    public var id: Int
+    public var kind: Kind
+    public var text: String
+
+    public init(id: Int, kind: Kind, text: String) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+    }
+}
+
+public struct AnswerDiffResult: Sendable, Hashable {
+    public var segments: [AnswerDiffSegment]
+    public var accuracy: Double // 0.0 ... 1.0
+    public var isExactMatch: Bool
+
+    public init(segments: [AnswerDiffSegment], accuracy: Double, isExactMatch: Bool) {
+        self.segments = segments
+        self.accuracy = accuracy
+        self.isExactMatch = isExactMatch
+    }
+}
+
+public enum AnswerDiffEngine {
+    /// Computes a character-level LCS diff between the user's typed answer and the expected answer,
+    /// ignoring leading/trailing whitespace and case differences for Latin letters.
+    public static func compare(typed rawTyped: String, expected rawExpected: String) -> AnswerDiffResult {
+        let typedNorm = rawTyped.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expNorm = rawExpected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expNorm.isEmpty else {
+            return AnswerDiffResult(segments: [], accuracy: typedNorm.isEmpty ? 1.0 : 0.0, isExactMatch: typedNorm.isEmpty)
+        }
+        if typedNorm.lowercased() == expNorm.lowercased() {
+            return AnswerDiffResult(
+                segments: [AnswerDiffSegment(id: 0, kind: .matched, text: expNorm)],
+                accuracy: 1.0,
+                isExactMatch: true
+            )
+        }
+
+        // Cap character arrays at 220 chars so O(N*M) LCS stays sub-millisecond even on long essays.
+        let a = Array(typedNorm.prefix(220))
+        let b = Array(expNorm.prefix(220))
+        let n = a.count
+        let m = b.count
+
+        var dp = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            let ca = String(a[i]).lowercased()
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                if ca == String(b[j]).lowercased() {
+                    dp[i][j] = dp[i + 1][j + 1] + 1
+                } else {
+                    dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+
+        var rawRuns: [(AnswerDiffSegment.Kind, Character)] = []
+        var i = 0
+        var j = 0
+        var matchedCount = 0
+        while i < n && j < m {
+            if String(a[i]).lowercased() == String(b[j]).lowercased() {
+                rawRuns.append((.matched, b[j]))
+                matchedCount += 1
+                i += 1
+                j += 1
+            } else if dp[i + 1][j] >= dp[i][j + 1] {
+                rawRuns.append((.extra, a[i]))
+                i += 1
+            } else {
+                rawRuns.append((.missing, b[j]))
+                j += 1
+            }
+        }
+        while i < n { rawRuns.append((.extra, a[i])); i += 1 }
+        while j < m { rawRuns.append((.missing, b[j])); j += 1 }
+
+        // Coalesce adjacent runs of the same kind
+        var segments: [AnswerDiffSegment] = []
+        for (kind, ch) in rawRuns {
+            if let last = segments.last, last.kind == kind {
+                segments[segments.count - 1].text.append(ch)
+            } else {
+                segments.append(AnswerDiffSegment(id: segments.count, kind: kind, text: String(ch)))
+            }
+        }
+        let denom = max(1, max(n, m))
+        let accuracy = Double(matchedCount) / Double(denom)
+        return AnswerDiffResult(segments: segments, accuracy: accuracy, isExactMatch: false)
+    }
+}
+

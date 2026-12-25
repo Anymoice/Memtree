@@ -740,6 +740,7 @@ struct MindMapCanvas: View {
     var searchMatches: Set<RowID> = []
     var activeSearchMatch: RowID? = nil
     var isRecallMode = false
+    var recallWeakOnly = false
     var revealedRecallNodes: Set<RowID> = []
     var editing: RowID?
     var isEditingRootTitle = false
@@ -1672,7 +1673,8 @@ struct MindMapCanvas: View {
             let isMatched = id.map { searchMatches.contains($0) } ?? false
             let isActiveMatch = (id != nil && id == activeSearchMatch)
             let dimmedBySearch = isSearchActive && !searchMatches.isEmpty && !isMatched
-            let isMaskedByRecall = isRecallMode && !isRoot && (id.map { !revealedRecallNodes.contains($0) } ?? false)
+            let shouldMaskForLevel = !recallWeakOnly || (level != .mastered)
+            let isMaskedByRecall = isRecallMode && !isRoot && shouldMaskForLevel && (id.map { !revealedRecallNodes.contains($0) } ?? false)
             let branch = palette.branchColor(frame.branchIndex)
             let heat: Color? = (heatmap && level != .noCards) ? level.color : nil
             let rainbowResolved = (!isRoot && rainbowScheme != .none)
@@ -2660,6 +2662,11 @@ struct MindMapView: View {
     @State private var pendingAnchorPin: (nodeID: RowID, oldScreenOrigin: CGPoint)? = nil
     @State private var springExpandCandidateID: RowID? = nil
     @State private var springExpandTask: Task<Void, Never>? = nil
+    @State private var floatingTopics: [MindMapFloatingTopic] = []
+    @State private var showTagFilterBar = false
+    @State private var activeTagFilter: String? = nil
+    @State private var recallWeakOnly = false
+    @State private var lastRevealedRecallNodeID: RowID? = nil
 
     @State private var selected: RowID?
     @State private var isRootSelected = false
@@ -2816,6 +2823,17 @@ struct MindMapView: View {
             && (selected != nil || isRootSelected || !multiSelected.isEmpty || isBoxSelecting || arrowSourceID != nil)
         let safeBottomForPopovers: CGFloat = showEditingBar ? 132 : 56
 
+        let tagFilteredMatches: Set<RowID> = {
+            guard let tag = activeTagFilter, !tag.isEmpty else { return [] }
+            var matched = Set<RowID>()
+            for (nid, node) in store.tree.nodes {
+                let tags = InlineRichText.extractHashtags(node.content + "\n" + (node.note ?? ""))
+                if tags.contains(tag) { matched.insert(nid) }
+            }
+            return matched
+        }()
+        let isTagFilterActive = (activeTagFilter != nil) && !store.isSearchingMap
+
         let stageCanvas = MindMapCanvas(
             tree: store.tree,
             root: store.hoisted,
@@ -2841,10 +2859,11 @@ struct MindMapView: View {
             selected: multiSelected.count > 1 ? nil : selected,
             isRootSelected: isRootSelected && multiSelected.isEmpty && selected == nil,
             highlight: highlightedSet,
-            isSearchActive: store.isSearchingMap && !searchQueryTrimmed.isEmpty,
-            searchMatches: Set(searchMatchesList),
+            isSearchActive: (store.isSearchingMap && !searchQueryTrimmed.isEmpty) || isTagFilterActive,
+            searchMatches: isTagFilterActive ? tagFilteredMatches : Set(searchMatchesList),
             activeSearchMatch: store.currentSearchMatchID,
             isRecallMode: store.isRecallMode,
+            recallWeakOnly: recallWeakOnly,
             revealedRecallNodes: store.revealedRecallNodes,
             editing: editing,
             isEditingRootTitle: isEditingRootTitle,
@@ -2918,6 +2937,8 @@ struct MindMapView: View {
         visualHasher.combine(searchQueryTrimmed)
         visualHasher.combine(store.currentSearchMatchID)
         visualHasher.combine(store.isRecallMode)
+        visualHasher.combine(recallWeakOnly)
+        visualHasher.combine(activeTagFilter)
         visualHasher.combine(store.revealedRecallNodes)
         visualHasher.combine(store.mapRelations)
         visualHasher.combine(store.mapGroups)
@@ -3014,6 +3035,67 @@ struct MindMapView: View {
                     viewportSize: vpSize,
                     safeBottom: safeBottomForPopovers,
                     isDarkCanvas: isDarkCanvas
+                )
+            }
+
+            if !floatingTopics.isEmpty {
+                FloatingTopicsCanvasLayer(
+                    topics: $floatingTopics,
+                    documentID: store.documentID,
+                    cameraScale: camera.scale,
+                    stageToScreen: { camera.stageToScreen($0) },
+                    isLocked: store.isLocked,
+                    isDarkCanvas: isDarkCanvas
+                )
+                .frame(width: vpSize.width, height: vpSize.height)
+            }
+
+            if showTagFilterBar {
+                let allTags: [String] = {
+                    var set = Set<String>()
+                    for node in store.tree.nodes.values {
+                        for t in InlineRichText.extractHashtags(node.content + "\n" + (node.note ?? "")) {
+                            set.insert(t)
+                        }
+                    }
+                    return set.sorted()
+                }()
+                VStack {
+                    MindMapTagFilterBar(
+                        availableTags: allTags,
+                        activeTag: $activeTagFilter,
+                        hasSelectedNode: selected != nil && !store.isLocked,
+                        onQuickAppendTag: { tag in
+                            if let sel = selected, let node = store.tree[sel] {
+                                let suffix = " #\(tag)"
+                                if !node.content.contains("#\(tag)") {
+                                    store.setContent(sel, node.content + suffix)
+                                    activeTagFilter = tag
+                                }
+                            }
+                        },
+                        onClose: {
+                            showTagFilterBar = false
+                            activeTagFilter = nil
+                        }
+                    )
+                    .padding(.top, app.openDocumentTabIDs.count > 1 ? 56 : 14)
+                    Spacer()
+                }
+                .frame(width: vpSize.width, height: vpSize.height)
+            }
+
+            if store.isRecallMode,
+               let revealedID = lastRevealedRecallNodeID,
+               store.revealedRecallNodes.contains(revealedID),
+               let revFrame = layout.frames[revealedID] {
+                let sRect = camera.stageToScreen(revFrame.rect)
+                MindMapRecallInlineGradePill { rating in
+                    gradeRecallNodeInline(revealedID, rating: rating)
+                }
+                .position(
+                    x: min(max(sRect.midX, 92), max(92, vpSize.width - 92)),
+                    y: min(sRect.maxY + 24, max(44, vpSize.height - safeBottomForPopovers - 28))
                 )
             }
 
@@ -3311,6 +3393,14 @@ struct MindMapView: View {
                     camera.ty += pin.oldScreenOrigin.y - newScreen.y
                     pendingAnchorPin = nil
                 }
+            }
+            .onAppear {
+                floatingTopics = FloatingTopicStore.load(documentID: store.documentID)
+            }
+            .onChange(of: store.documentID) { _, newDocID in
+                floatingTopics = FloatingTopicStore.load(documentID: newDocID)
+                activeTagFilter = nil
+                lastRevealedRecallNodeID = nil
             }
     }
 
@@ -4986,6 +5076,7 @@ struct MindMapView: View {
                 selectNodeInstant(id)
                 Haptics.softTap(enabled: app.preferences.enableHaptics)
                 store.toggleRecallReveal(id)
+                lastRevealedRecallNodeID = store.revealedRecallNodes.contains(id) ? id : nil
                 return
             }
 
@@ -5477,6 +5568,16 @@ struct MindMapView: View {
 
             Divider().frame(height: 12)
 
+            Button {
+                recallWeakOnly.toggle()
+            } label: {
+                Text(recallWeakOnly ? "仅遮薄弱 ✓" : "仅遮薄弱")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(recallWeakOnly ? Color.orange : Color.primary)
+            }
+            .buttonStyle(.plain)
+            .help("开启后仅遮挡未掌握/薄弱分支，跳过已掌握节点")
+
             Button("全部揭晓") {
                 store.revealAllRecallNodes()
             }
@@ -5484,6 +5585,7 @@ struct MindMapView: View {
             .buttonStyle(.plain)
 
             Button("重新遮盖") {
+                lastRevealedRecallNodeID = nil
                 store.maskAllRecallNodes()
             }
             .font(.caption.weight(.semibold))
@@ -5491,6 +5593,7 @@ struct MindMapView: View {
 
             Button("退出") {
                 withAnimation(.easeOut(duration: 0.18)) {
+                    lastRevealedRecallNodeID = nil
                     store.isRecallMode = false
                 }
             }
@@ -5501,6 +5604,31 @@ struct MindMapView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
         .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: isDarkCanvas)
+    }
+
+    private func gradeRecallNodeInline(_ nodeID: RowID, rating: Rating) {
+        guard let db = app.database else { return }
+        do {
+            var cardID = try ReviewAnalyticsSupport.primaryCardID(database: db, forNodeID: nodeID)
+            if cardID == nil {
+                store.toggleBranchCard(nodeID)
+                cardID = try ReviewAnalyticsSupport.primaryCardID(database: db, forNodeID: nodeID)
+            }
+            if let cid = cardID {
+                let scheduler = FSRSScheduler(parameters: app.settings.fsrsParameters())
+                _ = try app.review.grade(cardID: cid, rating: rating, scheduler: scheduler, now: .now)
+                let label: String = switch rating {
+                case .again, .hard: "困难（稍后重点复测）"
+                case .good: "一般（已记入 FSRS 调度）"
+                case .easy: "简单（已提升掌握度）"
+                }
+                app.info("原地评分：\(label)")
+                Haptics.softTap(enabled: app.preferences.enableHaptics)
+            }
+        } catch {
+            app.show(error)
+        }
+        lastRevealedRecallNodeID = nil
     }
 
     private func activeModeBanner(isDarkCanvas: Bool) -> some View {
@@ -5588,6 +5716,41 @@ struct MindMapView: View {
             .help("一键适应屏幕完整显示全部节点")
 
             Divider().frame(height: 12)
+
+            Button {
+                guard !store.isLocked else { return }
+                let centerStage = camera.screenToStage(CGPoint(
+                    x: viewportSize.width * 0.5 + CGFloat.random(in: -36...36),
+                    y: viewportSize.height * 0.42 + CGFloat.random(in: -28...28)
+                ))
+                let topic = MindMapFloatingTopic(
+                    documentID: store.documentID,
+                    title: "悬浮主题 \(floatingTopics.count + 1)",
+                    stageX: Double(centerStage.x),
+                    stageY: Double(centerStage.y)
+                )
+                floatingTopics.append(topic)
+                FloatingTopicStore.save(floatingTopics, documentID: store.documentID)
+                app.info("已创建悬浮主题，可自由拖动定位或点击编辑")
+            } label: {
+                Image(systemName: "pin.circle")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("新建自由悬浮主题")
+
+            Button {
+                showTagFilterBar.toggle()
+                if !showTagFilterBar { activeTagFilter = nil }
+            } label: {
+                Image(systemName: "number.circle")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(showTagFilterBar || activeTagFilter != nil ? Color(hex: 0x4F46E5) : Color.primary)
+                    .frame(width: 26, height: 28)
+                    .contentShape(Circle())
+            }
+            .help("按 #标签 筛选并高亮导图节点")
 
             Button {
                 bookmarkedNodeIDs = MindMapBookmarkStore.load(documentID: store.documentID)

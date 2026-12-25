@@ -391,3 +391,283 @@ struct ReviewLoadBalancerSheet: View {
         balancedMessage = shifted > 0 ? "已平滑分散 \(shifted) 张高峰日到期卡片！" : "当前未来 30 天负荷已非常均衡，无需调整。"
     }
 }
+
+// MARK: - #11 顽固错题本与多维自定义临时组卷（Filtered / Cram Session）(`v0.21.0`)
+
+struct FilteredCramSessionSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query = ReviewAnalyticsSupport.FilteredStudyQuery(leechesOnly: true, limit: 40)
+    @State private var recordToFSRS = false
+    @State private var enableTypeInCheck = false
+    @State private var matchedCards: [ReviewAnalyticsSupport.CramCardItem] = []
+
+    // Interactive cram player state
+    @State private var isStudying = false
+    @State private var currentIndex = 0
+    @State private var revealed = false
+    @State private var typedAnswer = ""
+    @State private var completedCount = 0
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isStudying {
+                    cramPlayerView
+                } else {
+                    builderFormView
+                }
+            }
+            .navigationTitle(isStudying ? "专项组卷演练 (\(min(currentIndex + 1, max(1, matchedCards.count)))/\(matchedCards.count))" : "顽固错题与自定义组卷")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isStudying ? "返回筛选" : "关闭") {
+                        if isStudying {
+                            isStudying = false
+                        } else {
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .onAppear { reloadMatches() }
+            .onChange(of: query) { _, _ in reloadMatches() }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, minHeight: 540)
+        #endif
+    }
+
+    private var builderFormView: some View {
+        Form {
+            Section("筛选维度（多条件叠加）") {
+                Toggle("顽固错题（遗忘次数 ≥ 2）", isOn: $query.leechesOnly)
+                Toggle("仅收藏卡片（★）", isOn: $query.starredOnly)
+                Toggle("记忆薄弱卡（稳定性 < 3 天或曾遗忘）", isOn: $query.weakOnly)
+
+                Picker("旗标颜色", selection: Binding<CardFlag>(
+                    get: { query.flagFilter ?? .none },
+                    set: { query.flagFilter = ($0 == .none ? nil : $0) }
+                )) {
+                    Text("不限旗标").tag(CardFlag.none)
+                    ForEach(CardFlag.palette, id: \.self) { flag in
+                        Text("\(app.preferences.flagName(flag))（\(flag.colorName)）").tag(flag)
+                    }
+                }
+
+                TextField("按 #标签 或关键词过滤（如 #高频考点）", text: $query.tagKeyword)
+
+                Stepper("最大题量：\(query.limit) 张", value: $query.limit, in: 10...150, step: 10)
+            }
+
+            Section("演练模式") {
+                Toggle("计入 FSRS 正式调度（关闭则仅考前演练不改排期）", isOn: $recordToFSRS)
+                Toggle("开启逐字默写校验", isOn: $enableTypeInCheck)
+            }
+
+            Section("命中卡片（共 \(matchedCards.count) 张）") {
+                if matchedCards.isEmpty {
+                    Text("当前筛选条件下暂无命中卡片，可适当放宽条件。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        currentIndex = 0
+                        revealed = false
+                        typedAnswer = ""
+                        completedCount = 0
+                        isStudying = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("开始专项演练（\(matchedCards.count) 张）", systemImage: "play.fill")
+                                .font(.headline)
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    ForEach(matchedCards.prefix(12)) { item in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(item.prompt.isEmpty ? "（无题干）" : item.prompt)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                if item.lapses > 0 {
+                                    Text("遗忘 \(item.lapses) 次")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.red)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.red.opacity(0.12), in: Capsule())
+                                }
+                            }
+                            Text(item.documentTitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var cramPlayerView: some View {
+        if currentIndex >= matchedCards.count {
+            VStack(spacing: 16) {
+                Spacer()
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 52))
+                    .foregroundStyle(.green)
+                Text("本轮专项组卷演练完成！")
+                    .font(.title3.weight(.bold))
+                Text("共完成 \(completedCount) 张卡片 · \(recordToFSRS ? "已同步更新 FSRS 排期" : "考前演练模式，未改动原排期")")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("返回重新组卷") {
+                    isStudying = false
+                    reloadMatches()
+                }
+                .buttonStyle(.borderedProminent)
+                Spacer()
+            }
+            .padding()
+        } else {
+            let item = matchedCards[currentIndex]
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text(item.documentTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(recordToFSRS ? "计入 FSRS" : "考前演练")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(recordToFSRS ? Color.blue : Color.orange)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background((recordToFSRS ? Color.blue : Color.orange).opacity(0.14), in: Capsule())
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(item.prompt.isEmpty ? "（无题干）" : item.prompt)
+                            .font(.title3.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if revealed {
+                            Divider()
+                            Text(item.answer.isEmpty ? "（该节点暂无备注答案）" : item.answer)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(16)
+                    .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7)
+                    )
+
+                    if enableTypeInCheck && !revealed {
+                        TextField("在此输入默写答案，翻面后自动逐字校验…", text: $typedAnswer, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(2...5)
+                    }
+
+                    if enableTypeInCheck && revealed && !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        cramDiffBox(typed: typedAnswer, expected: item.answer)
+                    }
+
+                    if !revealed {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) { revealed = true }
+                        } label: {
+                            Text("显示答案")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        HStack(spacing: 10) {
+                            cramGradeButton("困难", rating: .hard, tint: .orange, item: item)
+                            cramGradeButton("一般", rating: .good, tint: .blue, item: item)
+                            cramGradeButton("简单", rating: .easy, tint: .green, item: item)
+                        }
+                    }
+                }
+                .padding(18)
+            }
+            .background(Theme.groupedBackground)
+        }
+    }
+
+    private func cramGradeButton(
+        _ title: String,
+        rating: Rating,
+        tint: Color,
+        item: ReviewAnalyticsSupport.CramCardItem
+    ) -> some View {
+        Button {
+            if recordToFSRS {
+                let scheduler = FSRSScheduler(parameters: app.settings.fsrsParameters())
+                _ = try? app.review.grade(cardID: item.cardID, rating: rating, scheduler: scheduler, now: .now)
+            }
+            completedCount += 1
+            revealed = false
+            typedAnswer = ""
+            currentIndex += 1
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func cramDiffBox(typed: String, expected: String) -> some View {
+        let diff = AnswerDiffEngine.compare(typed: typed, expected: expected)
+        let pct = Int((diff.accuracy * 100).rounded())
+        let accent: Color = pct >= 90 ? .green : (pct >= 60 ? .orange : .red)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("默写校验", systemImage: "character.textbox")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                Spacer()
+                Text("匹配度 \(pct)%")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(accent)
+            }
+            diff.segments.reduce(Text("")) { acc, seg in
+                switch seg.kind {
+                case .matched:
+                    return acc + Text(seg.text).foregroundColor(.green).fontWeight(.medium)
+                case .missing:
+                    return acc + Text(seg.text).foregroundColor(.orange).underline().fontWeight(.semibold)
+                case .extra:
+                    return acc + Text(seg.text).foregroundColor(.red).strikethrough()
+                }
+            }
+            .font(.callout)
+        }
+        .padding(12)
+        .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(accent.opacity(0.28), lineWidth: 1))
+    }
+
+    private func reloadMatches() {
+        guard let db = app.database else { return }
+        matchedCards = (try? ReviewAnalyticsSupport.filteredCramCards(database: db, query: query)) ?? []
+    }
+}
+

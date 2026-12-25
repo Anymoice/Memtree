@@ -145,12 +145,14 @@ struct BreadcrumbBar: View {
 
 /// One outline row: indent guides, 6-dot paragraph handle, collapse chevron, bullet (hoist), editors, badges.
 struct OutlineRowView: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: DocumentStore
     let row: OutlineTree.Row
     @State private var isHovering = false
     @State private var isDropTarget = false
     @State private var showParagraphPopover = false
+    @State private var showWikiLinkPicker = false
 
     private var id: RowID { row.id }
     private var node: OutlineNode? { store.tree[id] }
@@ -213,6 +215,43 @@ struct OutlineRowView: View {
                         }
                         badges(node)
                     }
+                    if isRowActive && !store.isReadOnly {
+                        MindMapInlineRichFormatStrip(
+                            draftText: Binding(
+                                get: { store.tree[id]?.content ?? node.content },
+                                set: { store.setContent(id, $0) }
+                            ),
+                            selectionRange: nil,
+                            onOpenWikiLinkPicker: { showWikiLinkPicker = true },
+                            onAppliedCloze: {}
+                        )
+                        .padding(.top, 3)
+                    }
+                    let wikiLinks = InlineRichText.extractWikiLinks(node.content + "\n" + (node.note ?? ""))
+                    if !wikiLinks.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(Array(wikiLinks.prefix(4).enumerated()), id: \.offset) { _, link in
+                                    Button {
+                                        if let tid = link.targetNodeID,
+                                           let loc = try? app.outline.nodeLocation(nodeID: tid) {
+                                            app.open(loc.documentID, revealing: tid)
+                                        }
+                                    } label: {
+                                        Label(String(link.title.prefix(16)), systemImage: "arrow.up.right.square.fill")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(colorScheme == .dark ? Color(hex: 0xA5B4FC) : Color(hex: 0x4F46E5))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(Color(hex: 0x4F46E5).opacity(colorScheme == .dark ? 0.22 : 0.10), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("跳转至双链节点「\(link.title)」")
+                                }
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
                     if shouldShowInlineNote {
                         if isRowActive {
                             OutlineTextEditor(
@@ -231,6 +270,20 @@ struct OutlineRowView: View {
             .contentShape(Rectangle())
             .onHover { isHovering = $0 }
             .contextMenu { NodeContextMenu(store: store, nodeID: id) }
+            .sheet(isPresented: $showWikiLinkPicker) {
+                if let db = app.database {
+                    WikiLinkPickerSheet(database: db, excludeNodeID: id) { candidate in
+                        let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                        var current = store.tree[id]?.content ?? node.content
+                        if current.hasSuffix("[[") {
+                            current = String(current.dropLast(2)) + token
+                        } else {
+                            current += (current.isEmpty || current.hasSuffix(" ") ? "" : " ") + token
+                        }
+                        store.setContent(id, current)
+                    }
+                }
+            }
             .draggable(DraggedNode(id: id)) {
                 Text(ClozeRenderer.plainText(node.content).isEmpty ? "节点" : ClozeRenderer.plainText(node.content))
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
@@ -250,30 +303,52 @@ struct OutlineRowView: View {
         let baseSize: CGFloat = 16.5
         #endif
         let fontSize = baseSize + NodeHeading.sizeBoost(node.heading)
-        let weight: Font.Weight = node.textStyle.contains(.bold) ? .bold : (node.heading > 0 ? .semibold : .regular)
+        let isBold = node.textStyle.contains(.bold)
+        let isSemibold = !isBold && node.heading > 0
+        let weight: Font.Weight = isBold ? .bold : (isSemibold ? .semibold : .regular)
         let fg: Color = node.textColor?.color ?? Color.primary
-        let plain = ClozeRenderer.plainText(node.content)
+        let effectiveFg = node.isDone ? fg.opacity(0.5) : fg
+        let isStrike = node.textStyle.contains(.strikethrough) || node.isDone
 
-        return Text(plain.isEmpty ? " " : plain)
-            .font(.system(size: fontSize, weight: weight))
-            .italic(node.textStyle.contains(.italic))
-            .underline(node.textStyle.contains(.underline))
-            .strikethrough(node.textStyle.contains(.strikethrough) || node.isDone)
-            .foregroundStyle(node.isDone ? fg.opacity(0.5) : fg)
-            .lineSpacing(3)
-            .padding(.vertical, 2)
-            .padding(.horizontal, node.highlight != nil ? 4 : 0)
-            .background {
-                if let hl = node.highlight {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(hl.color.opacity(0.22))
-                }
+        return Group {
+            if InlineRichText.containsInlineMarkup(node.content) {
+                let attr = MindMapAttributedTextCache.shared.attributedString(
+                    for: node.content,
+                    fontSize: fontSize,
+                    isBold: isBold,
+                    isSemibold: isSemibold,
+                    isItalic: node.textStyle.contains(.italic),
+                    isUnderline: node.textStyle.contains(.underline),
+                    isStrike: isStrike,
+                    baseColor: effectiveFg,
+                    colorHash: (node.textColor?.rawValue ?? -1) * 31 + (node.isDone ? 1 : 0),
+                    isDark: colorScheme == .dark
+                )
+                Text(attr)
+            } else {
+                let plain = ClozeRenderer.plainText(node.content)
+                Text(plain.isEmpty ? " " : plain)
+                    .font(.system(size: fontSize, weight: weight))
+                    .italic(node.textStyle.contains(.italic))
+                    .underline(node.textStyle.contains(.underline))
+                    .strikethrough(isStrike)
+                    .foregroundStyle(effectiveFg)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                store.focus(id, caret: .end)
+        }
+        .lineSpacing(3)
+        .padding(.vertical, 2)
+        .padding(.horizontal, node.highlight != nil ? 4 : 0)
+        .background {
+            if let hl = node.highlight {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(hl.color.opacity(0.22))
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            store.focus(id, caret: .end)
+        }
     }
 
     private func unfocusedNoteDisplay(_ node: OutlineNode) -> some View {

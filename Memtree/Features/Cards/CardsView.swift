@@ -17,6 +17,7 @@ struct CardsView: View {
     @State private var confirmReset = false
     @State private var cramUpdatesSchedule = false
     @State private var showCardSettings = false
+    @State private var showFilteredCram = false
 
     private struct ObservationKey: Equatable {
         var filter: BrowserFilter
@@ -58,6 +59,10 @@ struct CardsView: View {
         }
         .sheet(isPresented: $showCardSettings) {
             CardsSettingsSheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showFilteredCram) {
+            FilteredCramSessionSheet()
                 .environment(app)
         }
         .task(id: ObservationKey(filter: filter, library: app.library)) {
@@ -907,6 +912,13 @@ struct CardsView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                showFilteredCram = true
+            } label: {
+                Label("顽固错题与组卷", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .help("顽固错题本与多维自定义临时组卷")
+
             Button {
                 let targetDeck = filter.documentID.flatMap { id in
                     app.document(id)?.isCardDeck == true ? id : nil

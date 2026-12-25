@@ -16,6 +16,7 @@ struct PowerToolsAndArchiveSection: View {
     @State private var showPDFImporter = false
     @State private var showPomodoro = false
     @State private var showAudioReview = false
+    @State private var showFilteredCram = false
     @State private var showFSRSOptimizer = false
     @State private var showLoadBalancer = false
     @State private var showConflictSnapshots = false
@@ -45,6 +46,11 @@ struct PowerToolsAndArchiveSection: View {
 
             Button { showAudioReview = true } label: {
                 SettingsRowLabel(title: "听觉磨耳朵复习（语音连播）", systemImage: "headphones")
+            }
+            .buttonStyle(.plain)
+
+            Button { showFilteredCram = true } label: {
+                SettingsRowLabel(title: "顽固错题本与多维自定义组卷", systemImage: "line.3.horizontal.decrease.circle")
             }
             .buttonStyle(.plain)
 
@@ -81,6 +87,7 @@ struct PowerToolsAndArchiveSection: View {
         }
         .sheet(isPresented: $showPomodoro) { FocusPomodoroSheet() }
         .sheet(isPresented: $showAudioReview) { HandsFreeAudioReviewSheet() }
+        .sheet(isPresented: $showFilteredCram) { FilteredCramSessionSheet() }
         .sheet(isPresented: $showFSRSOptimizer) { FSRSOptimizerSheet() }
         .sheet(isPresented: $showLoadBalancer) { ReviewLoadBalancerSheet() }
         .sheet(isPresented: $showConflictSnapshots) { SyncConflictDiffSheet() }

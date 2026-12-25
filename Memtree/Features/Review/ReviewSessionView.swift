@@ -340,6 +340,33 @@ struct ReviewSessionView: View {
 
                 Spacer(minLength: 4)
 
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        session.isScratchpadEnabled.toggle()
+                        if session.isScratchpadEnabled && !session.revealed {
+                            DispatchQueue.main.async { isScratchpadFocused = true }
+                        } else {
+                            isScratchpadFocused = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "character.textbox")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("默写")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(session.isScratchpadEnabled ? Color.white : Color.primary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        session.isScratchpadEnabled ? Color.accentColor : Color.primary.opacity(0.08),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(session.isScratchpadEnabled ? "关闭默写校验" : "开启主动默写校验")
+
                 Button { session.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14.5, weight: .medium))
@@ -852,17 +879,17 @@ private struct RecallDiffResultBox: View {
     let expected: String
 
     var body: some View {
-        let diff = MathAndMediaFormatter.diffRecall(typed: typed, expected: expected)
+        let diff = AnswerDiffEngine.compare(typed: typed, expected: expected)
         let pct = Int((diff.accuracy * 100).rounded())
         let accent: Color = pct >= 90 ? .green : (pct >= 60 ? .orange : .red)
 
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("默写比对", systemImage: pct >= 90 ? "checkmark.circle.fill" : "character.textbox")
+                Label("默写逐字比对", systemImage: diff.isExactMatch ? "checkmark.circle.fill" : "character.textbox")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(accent)
                 Spacer()
-                Text("吻合度 \(pct)%")
+                Text(diff.isExactMatch ? "完全匹配 100%" : "匹配度 \(pct)%")
                     .font(.caption.weight(.bold).monospacedDigit())
                     .foregroundStyle(accent)
                     .padding(.horizontal, 8)
@@ -875,17 +902,17 @@ private struct RecallDiffResultBox: View {
                 case .matched:
                     return acc + Text(seg.text).foregroundColor(.green).fontWeight(.medium)
                 case .missing:
-                    return acc + Text(seg.text).foregroundColor(.red).underline().fontWeight(.semibold)
+                    return acc + Text(seg.text).foregroundColor(.orange).underline().fontWeight(.semibold)
                 case .extra:
-                    return acc + Text(seg.text).foregroundColor(.secondary).strikethrough()
+                    return acc + Text(seg.text).foregroundColor(.red).strikethrough()
                 }
             }
             .font(.callout)
 
             HStack(spacing: 12) {
                 Label("绿字：正确", systemImage: "circle.fill").foregroundStyle(.green)
-                Label("红下划线：漏写", systemImage: "circle.fill").foregroundStyle(.red)
-                Label("删除线：多写", systemImage: "circle.fill").foregroundStyle(.secondary)
+                Label("橙下划线：漏写", systemImage: "circle.fill").foregroundStyle(.orange)
+                Label("红删除线：多写", systemImage: "circle.fill").foregroundStyle(.red)
             }
             .font(.system(size: 10.5))
         }

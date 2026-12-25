@@ -220,10 +220,10 @@ public enum ReviewAnalyticsSupport {
         try database.reader.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT n.content, n.note
-                FROM cards c
+                FROM flashcards c
                 JOIN outline_nodes n ON n.id = c.node_id
-                WHERE c.suspended = 0
-                ORDER BY c.due ASC
+                WHERE c.is_suspended = 0 AND c.is_familiar = 0
+                ORDER BY c.due_at ASC
                 LIMIT ?
                 """, arguments: [limit])
             return rows.map { row in
@@ -237,8 +237,8 @@ public enum ReviewAnalyticsSupport {
     public static func dueDatesNext30Days(database: AppDatabase, startOfToday: Date) throws -> [Date] {
         try database.reader.read { db in
             try Date.fetchAll(db, sql: """
-                SELECT due FROM cards
-                WHERE suspended = 0 AND state >= 2 AND due >= ? AND due < ?
+                SELECT due_at FROM flashcards
+                WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review' AND due_at >= ? AND due_at < ?
                 """, arguments: [startOfToday, startOfToday.addingTimeInterval(30 * 86_400)])
         }
     }
@@ -254,19 +254,125 @@ public enum ReviewAnalyticsSupport {
                 let dayStart = startOfToday.addingTimeInterval(Double(day) * 86_400)
                 let dayEnd = dayStart.addingTimeInterval(86_400)
                 let ids = try RowID.fetchAll(db, sql: """
-                    SELECT id FROM cards
-                    WHERE suspended = 0 AND state >= 2 AND due >= ? AND due < ?
+                    SELECT id FROM flashcards
+                    WHERE is_suspended = 0 AND is_familiar = 0 AND state = 'review' AND due_at >= ? AND due_at < ?
                     LIMIT ?
                     """, arguments: [dayStart, dayEnd, max(1, excess / 2)])
                 for (i, cid) in ids.enumerated() {
                     let deltaDays: Double = (i % 2 == 0) ? 1 : -1
                     let newDue = dayStart.addingTimeInterval(deltaDays * 86_400 + 3600 * 9)
-                    try db.execute(sql: "UPDATE cards SET due = ?, updated_at = ? WHERE id = ?", arguments: [newDue, Date.now, cid])
+                    try db.execute(sql: "UPDATE flashcards SET due_at = ?, updated_at = ? WHERE id = ?", arguments: [newDue, Date.now, cid])
                     shifted += 1
                 }
             }
         }
         return shifted
     }
+
+    // MARK: - Filtered / Cram Study & Leech Deck Builder (`v0.21.0`)
+
+    public struct FilteredStudyQuery: Sendable, Hashable {
+        public var leechesOnly: Bool = false
+        public var starredOnly: Bool = false
+        public var flagFilter: CardFlag? = nil
+        public var weakOnly: Bool = false
+        public var tagKeyword: String = ""
+        public var limit: Int = 50
+
+        public init(
+            leechesOnly: Bool = false,
+            starredOnly: Bool = false,
+            flagFilter: CardFlag? = nil,
+            weakOnly: Bool = false,
+            tagKeyword: String = "",
+            limit: Int = 50
+        ) {
+            self.leechesOnly = leechesOnly
+            self.starredOnly = starredOnly
+            self.flagFilter = flagFilter
+            self.weakOnly = weakOnly
+            self.tagKeyword = tagKeyword
+            self.limit = limit
+        }
+    }
+
+    public struct CramCardItem: Sendable, Hashable, Identifiable {
+        public var id: RowID { cardID }
+        public var cardID: RowID
+        public var nodeID: RowID
+        public var documentTitle: String
+        public var prompt: String
+        public var answer: String
+        public var lapses: Int
+        public var isStarred: Bool
+        public var flag: CardFlag
+    }
+
+    /// Queries cards matching multi-dimensional cram criteria (leeches, stars, flags, weak stability, hashtags).
+    public static func filteredCramCards(database: AppDatabase, query: FilteredStudyQuery) throws -> [CramCardItem] {
+        try database.reader.read { db in
+            var clauses = ["c.is_suspended = 0", "c.is_familiar = 0", "d.deleted_at IS NULL"]
+            var args: [any DatabaseValueConvertible] = []
+            if query.leechesOnly {
+                clauses.append("c.lapses >= 2")
+            }
+            if query.starredOnly {
+                clauses.append("c.is_starred = 1")
+            }
+            if let flag = query.flagFilter, flag != .none {
+                clauses.append("c.flag = ?")
+                args.append(flag.rawValue)
+            }
+            if query.weakOnly {
+                clauses.append("(c.lapses >= 1 OR c.stability < 3.0)")
+            }
+            let tagTrim = query.tagKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tagTrim.isEmpty {
+                let pat = "%\(tagTrim)%"
+                clauses.append("(n.content LIKE ? OR n.note LIKE ?)")
+                args.append(pat)
+                args.append(pat)
+            }
+            let whereSQL = clauses.joined(separator: " AND ")
+            args.append(max(1, min(query.limit, 200)))
+
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT c.id AS card_id, c.node_id, d.title AS doc_title,
+                       n.content, n.note, c.lapses, c.is_starred, c.flag
+                FROM flashcards c
+                JOIN outline_nodes n ON n.id = c.node_id
+                JOIN documents d ON d.id = n.document_id
+                WHERE \(whereSQL)
+                ORDER BY c.lapses DESC, c.stability ASC, c.due_at ASC
+                LIMIT ?
+                """, arguments: StatementArguments(args))
+
+            return rows.map { row in
+                let rawFront: String = row["content"] ?? ""
+                let rawBack: String = row["note"] ?? ""
+                let flagRaw: Int = row["flag"] ?? 0
+                return CramCardItem(
+                    cardID: row["card_id"],
+                    nodeID: row["node_id"],
+                    documentTitle: row["doc_title"] ?? "",
+                    prompt: InlineRichText.plainDisplayText(rawFront),
+                    answer: InlineRichText.plainDisplayText(rawBack),
+                    lapses: row["lapses"] ?? 0,
+                    isStarred: (row["is_starred"] as Int? ?? 0) != 0,
+                    flag: CardFlag(rawValue: flagRaw) ?? .none
+                )
+            }
+        }
+    }
+
+    /// Returns the first active flashcard ID attached to a mind map node (for inline recall-mask grading).
+    public static func primaryCardID(database: AppDatabase, forNodeID nodeID: RowID) throws -> RowID? {
+        try database.reader.read { db in
+            try RowID.fetchOne(db, sql: """
+                SELECT id FROM flashcards WHERE node_id = ? AND is_suspended = 0 ORDER BY id ASC LIMIT 1
+                """, arguments: [nodeID])
+        }
+    }
 }
+
 
