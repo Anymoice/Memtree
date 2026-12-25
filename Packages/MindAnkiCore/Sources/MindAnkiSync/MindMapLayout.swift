@@ -536,7 +536,7 @@ public enum MindMapLayout {
                 func contour(_ i: Int) -> SpatialContour {
                     let b = breadth(i)
                     var env = SpatialContour()
-                    let pillExtra: CGFloat = items[i].hidden ? 14 : 0
+                    let pillExtra: CGFloat = items[i].hidden ? 34 : 0
                     let hasSummary = items[i].key.map { config.summaryAnchoredNodeIDs.contains($0) } ?? false
                     let summaryExtra: CGFloat = hasSummary ? config.summaryExtraClearance : 0
                     let hasBoundary = !vertical && (items[i].key.map { config.boundaryAnchoredNodeIDs.contains($0) } ?? false)

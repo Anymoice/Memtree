@@ -370,43 +370,21 @@ struct InlineNodeStyleDrawer: View {
                 Spacer(minLength: 0)
             }
 
-            // Row 3: Compact node width & clear formatting
-            HStack(spacing: 8) {
-                Text("宽度")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, alignment: .leading)
-
-                Slider(
-                    value: Binding(
-                        get: { Double(node?.customWidth ?? 220) },
-                        set: { store.setCustomWidth(Int($0.rounded()), ids: nodeIDs) }
-                    ),
-                    in: Double(NodeWidth.min)...Double(NodeWidth.max),
-                    step: 10
-                )
-                .controlSize(.mini)
-
-                if let w = node?.customWidth {
-                    Button("\(w)pt·自动") {
-                        store.setCustomWidth(nil, ids: nodeIDs)
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-                }
-
+            // Row 3: Clear text formatting
+            HStack {
+                Spacer(minLength: 0)
                 Button {
                     store.clearFormatting(ids: nodeIDs)
-                    store.setCustomWidth(nil, ids: nodeIDs)
                 } label: {
-                    Image(systemName: "eraser")
-                        .font(.system(size: 12, weight: .semibold))
+                    Label("清除文字颜色与高亮", systemImage: "eraser")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 22)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("清除文字样式与自定义宽度")
+                .help("清除文字颜色、高亮与样式")
             }
         }
         .padding(.horizontal, 4)
@@ -830,22 +808,9 @@ struct MindMapBottomBar: View {
     private var singleNodeDock: some View {
         let node = selected.flatMap { store.tree[$0] }
         let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
-        let hasNote = node?.hasNote == true
         let hasMarker = !(node?.markerList.isEmpty ?? true)
-        let activeSwatchColor = node?.textColor?.color ?? node?.highlight?.color
 
-        return HStack(spacing: 5) {
-            uniformActionCapsule(
-                title: "备注",
-                symbol: hasNote || isEditingNoteInline ? "note.text" : "note.text.badge.plus",
-                isActive: isEditingNoteInline,
-                isSubtleHighlighted: hasNote && !isEditingNoteInline,
-                disabled: selected == nil,
-                help: "直接在导图节点内编辑备注 (⇧Return)"
-            ) {
-                if let selected { onToggleInlineNote(selected) }
-            }
-
+        let row = HStack(spacing: 5) {
             uniformActionCapsule(
                 title: hasCard ? "已制卡" : "制卡",
                 symbol: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
@@ -876,31 +841,6 @@ struct MindMapBottomBar: View {
             .help("添加九色旗标、符号与趣味贴纸")
 
             HStack(spacing: 1) {
-                Button {
-                    showStylePopover.toggle()
-                } label: {
-                    ConcentricColorSwatchView(
-                        activeColor: activeSwatchColor,
-                        fallbackColor: selected == nil ? Color.secondary.opacity(0.4) : Color.primary
-                    )
-                    .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(selected == nil)
-                .popover(isPresented: $showStylePopover) {
-                    if let selected {
-                        InlineNodeStyleDrawer(
-                            store: store,
-                            nodeIDs: [selected],
-                            isDarkCanvas: false
-                        )
-                        .padding(14)
-                        .frame(width: 344)
-                        .background(Theme.cardBackground)
-                    }
-                }
-                .help("文字颜色、背景高亮与节点宽度")
-
                 compactIconTool(
                     symbol: (node?.isTodo == true) ? "checkmark.square.fill" : "checkmark.square",
                     isActive: node?.isTodo == true,
@@ -1037,13 +977,26 @@ struct MindMapBottomBar: View {
             .buttonStyle(.plain)
             .help("展开或收起导图「结构 / 配色」面板")
         }
+
+        return Group {
+            #if os(iOS)
+            ScrollView(.horizontal, showsIndicators: false) {
+                row
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            #else
+            row
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            #endif
+        }
         .onChange(of: selected) { _, newValue in
             if newValue == nil && showStylePopover {
                 showStylePopover = false
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
         .nativeGlassSurface(
             in: RoundedRectangle(cornerRadius: 22, style: .continuous),
             interactive: true,

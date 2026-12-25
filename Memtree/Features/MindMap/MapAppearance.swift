@@ -569,16 +569,16 @@ private struct PieSliceShape: Shape {
     }
 }
 
-// MARK: - Warm Yellow Sticky-Note Indicator Badge (Mind Map & Outline)
+// MARK: - Vivid Emerald Note Indicator Badge (Mind Map & Outline)
 
-/// Rounded warm-yellow note badge icon indicating that a node has a note even when note text is hidden.
+/// Vivid emerald-teal note badge icon indicating that a node has a note even when note text is hidden.
 struct MapNoteIndicatorIcon: View {
     var size: CGFloat = 15
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .fill(Color(hex: 0xF5C63C))
+                .fill(Color(hex: 0x10B981))
             VStack(alignment: .leading, spacing: size * 0.13) {
                 Capsule().fill(Color.white).frame(width: size * 0.54, height: max(1.3, size * 0.10))
                 Capsule().fill(Color.white).frame(width: size * 0.54, height: max(1.3, size * 0.10))

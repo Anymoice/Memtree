@@ -55,6 +55,8 @@ struct MindMapNativeTextEditor {
         var isSynchronizing = false
         var didAutoFocus = false
         var lastCommittedText: String
+        var lastMeasuredHeight: CGFloat = 0
+        var lastHadNonEmptySelection = false
 
         init(_ parent: MindMapNativeTextEditor) {
             self.parent = parent
@@ -138,6 +140,7 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
         view.importsGraphics = false
         view.allowsUndo = true
         view.drawsBackground = false
+        view.clipsToBounds = true
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
@@ -231,8 +234,20 @@ extension MindMapNativeTextEditor: NSViewRepresentable {
 extension MindMapNativeTextEditor.Coordinator: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         guard let view = notification.object as? MindMapInlineNSTextView, !isSynchronizing else { return }
-        view.needsDisplay = true
-        view.invalidateIntrinsicContentSize()
+        let wasEmpty = lastCommittedText.isEmpty
+        let isNowEmpty = view.string.isEmpty
+        if wasEmpty != isNowEmpty {
+            view.needsDisplay = true
+        }
+        // Only invalidate SwiftUI layout when rendered text height actually changes (line wrap / Enter),
+        // avoiding full overlay re-layout on every single keystroke.
+        if let lm = view.layoutManager, let tc = view.textContainer {
+            let usedH = ceil(lm.usedRect(for: tc).height)
+            if abs(usedH - lastMeasuredHeight) > 1.5 {
+                lastMeasuredHeight = usedH
+                view.invalidateIntrinsicContentSize()
+            }
+        }
         // Wait until IME candidate selection finishes before syncing/counting committed text!
         guard !view.hasMarkedText() else { return }
         let updated = view.string
@@ -246,7 +261,12 @@ extension MindMapNativeTextEditor.Coordinator: NSTextViewDelegate {
 
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let view = notification.object as? NSTextView, !isSynchronizing else { return }
-        parent.onSelectionChange?(view.selectedRange())
+        let range = view.selectedRange()
+        let hasSelection = range.length > 0
+        if hasSelection || lastHadNonEmptySelection {
+            lastHadNonEmptySelection = hasSelection
+            parent.onSelectionChange?(range)
+        }
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -465,7 +485,12 @@ extension MindMapNativeTextEditor.Coordinator: UITextViewDelegate {
     func textViewDidChange(_ textView: UITextView) {
         guard let view = textView as? MindMapInlineUITextView, !isSynchronizing else { return }
         view.refreshPlaceholder()
-        view.invalidateIntrinsicContentSize()
+        let width = max(view.bounds.width, 120)
+        let measuredH = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        if abs(measuredH - lastMeasuredHeight) > 1.5 {
+            lastMeasuredHeight = measuredH
+            view.invalidateIntrinsicContentSize()
+        }
         guard view.markedTextRange == nil else { return }
         let updated = view.text ?? ""
         if !view.isPasting {
@@ -478,7 +503,12 @@ extension MindMapNativeTextEditor.Coordinator: UITextViewDelegate {
 
     func textViewDidChangeSelection(_ textView: UITextView) {
         guard !isSynchronizing else { return }
-        parent.onSelectionChange?(textView.selectedRange)
+        let range = textView.selectedRange
+        let hasSelection = range.length > 0
+        if hasSelection || lastHadNonEmptySelection {
+            lastHadNonEmptySelection = hasSelection
+            parent.onSelectionChange?(range)
+        }
     }
 }
 

@@ -312,7 +312,6 @@ struct MindMapTopicFloatingToolbar: View {
     let onDeleteSingle: (RowID) -> Void
     let onDeleteBranch: (RowID) -> Void
 
-    @State private var showFormatTools = false
     @State private var showColorPopover = false
 
     private var node: OutlineNode? {
@@ -352,110 +351,100 @@ struct MindMapTopicFloatingToolbar: View {
                         onAddChild()
                     }
                 } else if let id = nodeID {
-                    if showFormatTools {
-                        let style = node?.textStyle ?? []
-                        let heading = node?.heading ?? 0
-                        let activeColor = node?.textColor
-                        let activeHighlight = node?.highlight
-                        let hasStyle = activeColor != nil || activeHighlight != nil || node?.customWidth != nil
+                    let style = node?.textStyle ?? []
+                    let heading = node?.heading ?? 0
+                    let activeColor = node?.textColor
+                    let activeHighlight = node?.highlight
+                    let hasStyle = activeColor != nil || activeHighlight != nil
 
-                        Button {
-                            withAnimation(.snappy(duration: 0.16)) { showFormatTools = false }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.white.opacity(0.85))
-                                .frame(width: 24, height: 24)
+                    if hasChildren {
+                        barButton(isCollapsed ? "展开" : "收缩", icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle") {
+                            store.toggleCollapsed(id)
                         }
-                        .buttonStyle(.plain)
-                        .help("返回节点操作")
+                        .help(isCollapsed ? "展开子节点" : "收缩子节点")
 
                         barDivider
+                    }
 
-                        Menu {
-                            ForEach(Array(NodeHeading.range), id: \.self) { level in
-                                Button {
-                                    store.setHeading(level, ids: [id])
-                                } label: {
-                                    if heading == level {
-                                        Label(NodeHeading.title(level), systemImage: "checkmark")
-                                    } else {
-                                        Text(NodeHeading.title(level))
-                                    }
+                    Menu {
+                        ForEach(Array(NodeHeading.range), id: \.self) { level in
+                            Button {
+                                store.setHeading(level, ids: [id])
+                            } label: {
+                                if heading == level {
+                                    Label(NodeHeading.title(level), systemImage: "checkmark")
+                                } else {
+                                    Text(NodeHeading.title(level))
                                 }
                             }
-                        } label: {
-                            Text(heading > 0 ? "H\(heading)" : "T")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(heading > 0 ? Color(hex: 0x38BDF8) : Color.white)
-                                .frame(width: 26, height: 24)
                         }
-                        .menuIndicator(.hidden)
-                        .buttonStyle(.plain)
+                    } label: {
+                        Text(heading > 0 ? "H\(heading)" : "T")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(heading > 0 ? Color(hex: 0x38BDF8) : Color.white)
+                            .frame(width: 24, height: 24)
+                    }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .help("标题字号 (H1-H4 / 正文)")
 
-                        inlineFmtBtn("B", bold: true, active: style.contains(.bold)) { store.toggleStyle(.bold, ids: [id]) }
-                        inlineFmtBtn("I", italic: true, active: style.contains(.italic)) { store.toggleStyle(.italic, ids: [id]) }
-                        inlineFmtBtn("U", underline: true, active: style.contains(.underline)) { store.toggleStyle(.underline, ids: [id]) }
-                        inlineFmtBtn("S", strike: true, active: style.contains(.strikethrough)) { store.toggleStyle(.strikethrough, ids: [id]) }
+                    inlineFmtBtn("B", bold: true, active: style.contains(.bold)) { store.toggleStyle(.bold, ids: [id]) }
+                        .help("加粗")
+                    inlineFmtBtn("I", italic: true, active: style.contains(.italic)) { store.toggleStyle(.italic, ids: [id]) }
+                        .help("斜体")
+                    inlineFmtBtn("U", underline: true, active: style.contains(.underline)) { store.toggleStyle(.underline, ids: [id]) }
+                        .help("下划线")
+                    inlineFmtBtn("S", strike: true, active: style.contains(.strikethrough)) { store.toggleStyle(.strikethrough, ids: [id]) }
+                        .help("删除线")
 
-                        barDivider
-
-                        Button {
-                            showColorPopover.toggle()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Circle()
-                                    .fill(activeColor?.color ?? Color.white.opacity(0.85))
-                                    .frame(width: 11, height: 11)
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            activeHighlight?.color ?? Color.white.opacity(0.32),
-                                            lineWidth: activeHighlight == nil ? 0.8 : 2.0
-                                        )
+                    Button {
+                        showColorPopover.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(activeColor?.color ?? Color.white.opacity(0.88))
+                                .frame(width: 11, height: 11)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        activeHighlight?.color ?? Color.white.opacity(0.36),
+                                        lineWidth: activeHighlight == nil ? 0.9 : 2.1
                                     )
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(Color.white.opacity(0.75))
-                            }
-                            .padding(.horizontal, 6)
-                            .frame(height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill((showColorPopover || hasStyle) ? Color.white.opacity(0.16) : Color.clear)
-                            )
+                                )
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Color.white.opacity(0.75))
                         }
-                        .buttonStyle(.plain)
-                        .popover(isPresented: $showColorPopover, arrowEdge: .bottom) {
-                            InlineNodeStyleDrawer(
-                                store: store,
-                                nodeIDs: [id],
-                                isDarkCanvas: false
-                            )
-                            .padding(14)
-                            .frame(width: 344)
-                            .background(Theme.cardBackground)
-                            .presentationCompactAdaptation(.popover)
-                        }
-                    } else {
-                        barButton("编辑", icon: "character.cursor.ibeam") {
-                            onEditTitle()
-                        }
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill((showColorPopover || hasStyle) ? Color.white.opacity(0.16) : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("文字颜色与背景高亮")
+                    .popover(isPresented: $showColorPopover, arrowEdge: .bottom) {
+                        InlineNodeStyleDrawer(
+                            store: store,
+                            nodeIDs: [id],
+                            isDarkCanvas: false
+                        )
+                        .padding(14)
+                        .frame(width: 344)
+                        .background(Theme.cardBackground)
+                        .presentationCompactAdaptation(.popover)
+                    }
 
-                        barDivider
+                    barDivider
 
-                        barButton("样式", icon: "textformat") {
-                            withAnimation(.snappy(duration: 0.16)) { showFormatTools = true }
-                        }
+                    barButton("备注", icon: "note.text") {
+                        onEditNote(id)
+                    }
+                    .help("编辑节点备注")
 
-                        barDivider
+                    barDivider
 
-                        barButton("备注", icon: "note.text") {
-                            onEditNote(id)
-                        }
-
-                        barDivider
-
-                        // Native `•••` menu exposing command-filtered node operations
+                    // Native `•••` menu exposing command-filtered node operations
                         Menu {
                             Section("视图聚焦") {
                                 if store.hoisted == id {
@@ -573,12 +562,11 @@ struct MindMapTopicFloatingToolbar: View {
                     }
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
-                    }
+                    .help("更多节点操作")
                 }
             }
         }
         .onChange(of: nodeID) { _, _ in
-            showFormatTools = false
             showColorPopover = false
         }
     }

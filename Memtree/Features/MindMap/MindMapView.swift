@@ -584,6 +584,7 @@ private struct InlineNoteEditorView: View {
                     .buttonStyle(.plain)
                 }
 
+                let editorMaxH = max(96, min(190, fontSize * 10.5))
                 MindMapNativeTextEditor(
                     text: $draft,
                     placeholder: "直接在此输入备注…",
@@ -594,7 +595,7 @@ private struct InlineNoteEditorView: View {
                     textColor: textColor,
                     commitsOnReturn: false,
                     initialSeed: nil,
-                    maxHeight: max(76, min(124, fontSize * 8.5)),
+                    maxHeight: editorMaxH,
                     onTypedDelta: { typedCount += $0 },
                     onCommit: { finishCommit() },
                     onCancel: {
@@ -606,8 +607,8 @@ private struct InlineNoteEditorView: View {
                         onSwitchToTitle()
                     }
                 )
-                .frame(minWidth: 140, maxWidth: .infinity, minHeight: max(26, fontSize * 1.9), alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 140, maxWidth: .infinity, minHeight: max(36, fontSize * 2.6), maxHeight: editorMaxH, alignment: .topLeading)
+                .clipped()
             }
         }
         .padding(.horizontal, 7)
@@ -622,6 +623,7 @@ private struct InlineNoteEditorView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(effectiveAccent.opacity(isRoot ? 0.45 : 0.48), lineWidth: 1)
         )
+        .clipped()
         .onDisappear {
             if !didFinish {
                 didFinish = true
@@ -1455,10 +1457,14 @@ struct MindMapCanvas: View {
                 let sign: CGFloat = (dir == .right) ? 1 : -1
                 if dir == .right {
                     parentExitX = ra.maxX
-                    busX = min(ra.maxX + 20, max(ra.maxX + 8, (ra.maxX + minChildNearX) * 0.5))
+                    let idealMid = (ra.maxX + minChildNearX) * 0.56
+                    let safeMin = min(minChildNearX - 14, ra.maxX + 34)
+                    busX = min(minChildNearX - 14, max(safeMin, idealMid))
                 } else {
                     parentExitX = ra.minX
-                    busX = max(ra.minX - 20, min(ra.minX - 8, (ra.minX + maxChildNearX) * 0.5))
+                    let idealMid = (ra.minX + maxChildNearX) * 0.56
+                    let safeMax = max(maxChildNearX + 14, ra.minX - 34)
+                    busX = max(maxChildNearX + 14, min(safeMax, idealMid))
                 }
                 let cornerR: CGFloat = (edgeStyle == .elbow)
                     ? min(9, abs(minChildNearX - busX) * 0.45, max(0, (maxTargetY - minTargetY) * 0.25))
@@ -1899,26 +1905,21 @@ struct MindMapCanvas: View {
                 let firstLineH = min(ceil(titleMeasured.height), ceil(style.fontSize * 1.32))
                 let badgeY = contentTop + max(0, (firstLineH - badgeSize) * 0.5)
                 let badgeRect = CGRect(x: badgeX, y: badgeY, width: badgeSize, height: badgeSize)
-                let noteTint = Color(hex: 0x5B6BF0)
-                nodeCtx.fill(
-                    Path(ellipseIn: badgeRect),
-                    with: .color(noteTint.opacity(palette.isDark ? 0.28 : 0.14))
-                )
-                nodeCtx.stroke(
-                    Path(ellipseIn: badgeRect.insetBy(dx: 0.5, dy: 0.5)),
-                    with: .color(noteTint.opacity(palette.isDark ? 0.72 : 0.55)),
-                    lineWidth: 0.9
-                )
-                // Crisp minimal 2-line + corner bookmark motif
+                let noteTint = Color(hex: 0x10B981)
+                let badgeShape = Path(roundedRect: badgeRect, cornerRadius: 4)
+                nodeCtx.fill(badgeShape, with: .color(noteTint))
+                // Crisp solid white 3-line note motif
                 var motif = Path()
-                motif.move(to: CGPoint(x: badgeRect.minX + 4.4, y: badgeRect.minY + 6.1))
-                motif.addLine(to: CGPoint(x: badgeRect.maxX - 4.4, y: badgeRect.minY + 6.1))
-                motif.move(to: CGPoint(x: badgeRect.minX + 4.4, y: badgeRect.minY + 9.8))
-                motif.addLine(to: CGPoint(x: badgeRect.maxX - 6.4, y: badgeRect.minY + 9.8))
+                motif.move(to: CGPoint(x: badgeRect.minX + 3.8, y: badgeRect.minY + 4.8))
+                motif.addLine(to: CGPoint(x: badgeRect.maxX - 3.8, y: badgeRect.minY + 4.8))
+                motif.move(to: CGPoint(x: badgeRect.minX + 3.8, y: badgeRect.minY + 8.0))
+                motif.addLine(to: CGPoint(x: badgeRect.maxX - 3.8, y: badgeRect.minY + 8.0))
+                motif.move(to: CGPoint(x: badgeRect.minX + 3.8, y: badgeRect.minY + 11.2))
+                motif.addLine(to: CGPoint(x: badgeRect.maxX - 6.0, y: badgeRect.minY + 11.2))
                 nodeCtx.stroke(
                     motif,
-                    with: .color(palette.isDark ? Color(hex: 0xA5B4FC) : noteTint),
-                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+                    with: .color(.white),
+                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
                 )
             }
 
@@ -2206,35 +2207,24 @@ struct MindMapCanvas: View {
     ) {
         for key in visibleKeys {
             guard let id = key, let frame = result.frames[key], frame.depth > 0 else { continue }
-            guard tree.hasChildren(id) && (frame.hasHiddenChildren || id == selected) else { continue }
+            guard tree.hasChildren(id) && frame.hasHiddenChildren else { continue }
             let pt = Self.collapsePillCenter(for: frame, isUnderline: isUnderline(frame, key: id), margin: m)
             if let cullRect, !cullRect.insetBy(dx: -24, dy: -24).contains(pt) { continue }
 
             let branch = palette.branchColor(frame.branchIndex)
-            if frame.hasHiddenChildren {
-                let countText = "\(tree.subtree(of: id).count - 1)"
-                let resolved = ctx.resolve(
-                    Text(countText)
-                        .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(branch)
-                )
-                let tSize = resolved.measure(in: CGSize(width: 48, height: 20))
-                let w = max(18, ceil(tSize.width) + 8)
-                let pillRect = CGRect(x: pt.x - w / 2, y: pt.y - 9, width: w, height: 18)
-                let pill = Path(roundedRect: pillRect, cornerRadius: 9)
-                ctx.fill(pill, with: .color(palette.canvas))
-                ctx.stroke(pill, with: .color(branch), lineWidth: 1.35)
-                ctx.draw(resolved, at: pt, anchor: .center)
-            } else {
-                let pillRect = CGRect(x: pt.x - 8.5, y: pt.y - 8.5, width: 17, height: 17)
-                let pill = Path(ellipseIn: pillRect)
-                ctx.fill(pill, with: .color(palette.canvas))
-                ctx.stroke(pill, with: .color(branch), lineWidth: 1.35)
-                var minus = Path()
-                minus.move(to: CGPoint(x: pt.x - 3.5, y: pt.y))
-                minus.addLine(to: CGPoint(x: pt.x + 3.5, y: pt.y))
-                ctx.stroke(minus, with: .color(branch), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-            }
+            let countText = "\(tree.subtree(of: id).count - 1)"
+            let resolved = ctx.resolve(
+                Text(countText)
+                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(branch)
+            )
+            let tSize = resolved.measure(in: CGSize(width: 48, height: 20))
+            let w = max(18, ceil(tSize.width) + 8)
+            let pillRect = CGRect(x: pt.x - w / 2, y: pt.y - 9, width: w, height: 18)
+            let pill = Path(roundedRect: pillRect, cornerRadius: 9)
+            ctx.fill(pill, with: .color(palette.canvas))
+            ctx.stroke(pill, with: .color(branch), lineWidth: 1.35)
+            ctx.draw(resolved, at: pt, anchor: .center)
         }
     }
 
@@ -2569,12 +2559,12 @@ private struct NodeWidthResizeHandle: View {
 
     var body: some View {
         Capsule()
-            .fill(hasCustomWidth ? tint : tint.opacity(0.8))
-            .frame(width: 5.5, height: 22)
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
-            .shadow(color: .black.opacity(0.16), radius: 2)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
+            .fill(Color.white)
+            .frame(width: 6.5, height: 20)
+            .overlay(Capsule().strokeBorder(tint, lineWidth: 1.8))
+            .shadow(color: .black.opacity(0.14), radius: 2)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
             .help("左右拖拽调整节点宽度（双击恢复自动宽度）")
             .onTapGesture(count: 2) {
@@ -3873,10 +3863,10 @@ struct MindMapView: View {
                     store.setCustomWidth(width, ids: [selID])
                 }
             )
-            .position(x: screenRect.maxX - 1, y: screenRect.maxY + 1)
+            .position(x: screenRect.maxX, y: screenRect.midY)
         }
 
-        // 4. Quick `+` Child & Sibling Handles in Screen Space (guaranteed clearance from collapse & resize handles)
+        // 4. Quick `+` Child Handle in Screen Space (sibling `+` removed for a cleaner canvas)
         if !store.isLocked,
            !camera.isGestureActive,
            !isAnyInlineEditorActive,
@@ -3891,22 +3881,22 @@ struct MindMapView: View {
                 .position(camera.stageToScreen(childStage))
             } else if let selID = selected, let selFrame = layout.frames[selID] {
                 let screenRect = camera.stageToScreen(selFrame.rect)
-                let hasCollapse = selFrame.depth > 0 && store.tree.hasChildren(selID)
+                let hasHiddenCountPill = selFrame.hasHiddenChildren
                 let under = stageCanvas.isUnderline(selFrame, key: selID)
                 let anchorY = under ? screenRect.maxY : screenRect.midY
                 let childScreenPt: CGPoint = {
                     switch selFrame.direction {
                     case .left, .indentLeft:
-                        let dx = hasCollapse ? max(50, 12 * s + 36) : max(24, 24 * s)
+                        let dx = hasHiddenCountPill ? max(48, 12 * s + 34) : max(26, 24 * s)
                         return CGPoint(x: screenRect.minX - dx, y: anchorY)
                     case .down:
-                        let dy = hasCollapse ? max(44, 12 * s + 32) : max(22, 20 * s)
+                        let dy = hasHiddenCountPill ? max(42, 12 * s + 30) : max(24, 22 * s)
                         return CGPoint(x: screenRect.midX, y: screenRect.maxY + dy)
                     case .up:
-                        let dy = hasCollapse ? max(44, 12 * s + 32) : max(22, 20 * s)
+                        let dy = hasHiddenCountPill ? max(42, 12 * s + 30) : max(24, 22 * s)
                         return CGPoint(x: screenRect.midX, y: screenRect.minY - dy)
                     case .right, .indent:
-                        let dx = hasCollapse ? max(50, 12 * s + 36) : max(24, 24 * s)
+                        let dx = hasHiddenCountPill ? max(48, 12 * s + 34) : max(26, 24 * s)
                         return CGPoint(x: screenRect.maxX + dx, y: anchorY)
                     }
                 }()
@@ -3914,16 +3904,6 @@ struct MindMapView: View {
                     quickAddChildNode(under: selID)
                 }
                 .position(childScreenPt)
-
-                if selFrame.depth > 0 {
-                    let sibScreenPt: CGPoint = (selFrame.direction == .down || selFrame.direction == .up)
-                        ? CGPoint(x: screenRect.maxX + max(20, 16 * s), y: screenRect.midY)
-                        : CGPoint(x: screenRect.midX, y: screenRect.maxY + max(20, 16 * s))
-                    quickPlusCircleButton(help: "添加同级主题 (Return)") {
-                        quickAddSiblingNode(after: selID)
-                    }
-                    .position(sibScreenPt)
-                }
             }
         }
 
@@ -4439,6 +4419,30 @@ struct MindMapView: View {
                         }
                     }
                 )
+            } else if store.mapShowNotes,
+                      let existingNote = node?.note?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !existingNote.isEmpty {
+                let noteAccent = isRoot ? Color.white : (rainbow?.line ?? branch)
+                HStack(alignment: .top, spacing: 6) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(noteAccent.opacity(isRoot ? 0.85 : (palette.isDark ? 0.88 : 0.80)))
+                        .frame(width: 2.5)
+                    Text(existingNote)
+                        .font(.system(size: max(11, MapNodeStyle.noteFontSize * s)))
+                        .foregroundStyle(effectiveEditTextColor.opacity(0.84))
+                        .lineLimit(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(noteAccent.opacity(isRoot ? 0.14 : (palette.isDark ? 0.14 : 0.08)))
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    beginInlineNoteEditing(id)
+                }
             }
         }
         .padding(.horizontal, max(9, style.padding.width * s))
@@ -5098,11 +5102,15 @@ struct MindMapView: View {
 
             if let node = store.tree[id],
                node.hasNote,
-               pt.x >= rect.maxX - 28,
-               pt.y <= rect.minY + 32 {
+               !store.mapShowNotes,
+               pt.x >= rect.maxX - 38,
+               pt.y <= rect.minY + 38 {
                 lastTapTarget = .node(id)
                 lastTapTimestamp = now
-                beginInlineNoteEditing(id)
+                selectNodeInstant(id)
+                withAnimation(.snappy(duration: 0.16)) {
+                    previewNoteNodeID = (previewNoteNodeID == id) ? nil : id
+                }
                 return
             }
 
@@ -5735,50 +5743,50 @@ struct MindMapView: View {
         isDarkCanvas: Bool
     ) -> some View {
         let centerAnchor = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
-        let maxPillWidth = max(220, viewportSize.width - 28)
-        let content = HStack(spacing: 2) {
+        let maxPillHeight = max(220, viewportSize.height - 210)
+        let content = VStack(spacing: 2) {
             Button {
-                applyButtonFocalZoom(factor: 1 / 1.15, anchorInViewport: centerAnchor, viewportSize: viewportSize)
+                applyButtonFocalZoom(factor: 1.15, anchorInViewport: centerAnchor, viewportSize: viewportSize)
             } label: {
-                Image(systemName: "minus")
+                Image(systemName: "plus")
                     .font(.system(size: 11, weight: .bold))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
-            .keyboardShortcut("-", modifiers: .command)
-            .help("缩小画布 (⌘- / 双指捏合)")
+            .keyboardShortcut("=", modifiers: .command)
+            .help("放大画布 (⌘+ / 双指放大)")
 
             Button {
                 resetZoom(anchorInViewport: centerAnchor, viewportSize: viewportSize)
             } label: {
                 Text("\(Int((camera.scale * 100).rounded()))%")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(Color.primary.opacity(0.85))
-                    .frame(minWidth: 38, minHeight: 28)
+                    .frame(width: 34, height: 22)
                     .contentShape(Rectangle())
             }
             .keyboardShortcut("0", modifiers: .command)
             .help("重置 100% 缩放 (⌘0)")
 
             Button {
-                applyButtonFocalZoom(factor: 1.15, anchorInViewport: centerAnchor, viewportSize: viewportSize)
+                applyButtonFocalZoom(factor: 1 / 1.15, anchorInViewport: centerAnchor, viewportSize: viewportSize)
             } label: {
-                Image(systemName: "plus")
+                Image(systemName: "minus")
                     .font(.system(size: 11, weight: .bold))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
-            .keyboardShortcut("=", modifiers: .command)
-            .help("放大画布 (⌘+ / 双指放大)")
+            .keyboardShortcut("-", modifiers: .command)
+            .help("缩小画布 (⌘- / 双指捏合)")
 
-            Divider().frame(height: 12)
+            Divider().frame(width: 16)
 
             Button {
                 centerRootNode(in: layout, viewportSize: viewportSize)
             } label: {
                 Image(systemName: "scope")
                     .font(.system(size: 11, weight: .bold))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
             .help("一键居中中心主题")
@@ -5788,7 +5796,7 @@ struct MindMapView: View {
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 10.5, weight: .bold))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
             .help("一键适应屏幕完整显示全部节点")
@@ -5801,12 +5809,12 @@ struct MindMapView: View {
                 Image(systemName: "map")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(store.showMinimap ? Color.accentColor : Color.primary)
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
-            .help("显示/隐藏全局缩略导航小地图")
+            .help("全局缩略导航小地图")
 
-            Divider().frame(height: 12)
+            Divider().frame(width: 16)
 
             Button {
                 guard !store.isLocked else { return }
@@ -5826,7 +5834,7 @@ struct MindMapView: View {
             } label: {
                 Image(systemName: "pin.circle")
                     .font(.system(size: 11, weight: .bold))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
             .help("新建自由悬浮主题")
@@ -5838,10 +5846,10 @@ struct MindMapView: View {
                 Image(systemName: "number.circle")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(showTagFilterBar || activeTagFilter != nil ? Color(hex: 0x4F46E5) : Color.primary)
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
-            .help("按 #标签 筛选并高亮导图节点")
+            .help("按 #标签 筛选高亮节点")
 
             Button {
                 bookmarkedNodeIDs = MindMapBookmarkStore.load(documentID: store.documentID)
@@ -5850,7 +5858,7 @@ struct MindMapView: View {
                 Image(systemName: "bookmark")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(showBookmarksPopover ? Color.orange : Color.primary)
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
             .help("章节书签快速定位")
@@ -5880,10 +5888,10 @@ struct MindMapView: View {
                 Image(systemName: "paintbrush.fill")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(activeStyleBrush != nil ? Color.accentColor : Color.primary)
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
-            .help("节点格式刷（吸取并刷入颜色、高亮与宽度）")
+            .help("节点格式刷")
 
             Button {
                 isAnnotatingCanvas.toggle()
@@ -5891,10 +5899,10 @@ struct MindMapView: View {
                 Image(systemName: "pencil.tip.crop.circle")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(isAnnotatingCanvas ? Color.orange : Color.primary)
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
-            .help("开启/关闭手写批注层（支持 Apple Pencil）")
+            .help("手写批注层")
 
             Button {
                 isPresenting.toggle()
@@ -5910,21 +5918,22 @@ struct MindMapView: View {
                 Image(systemName: isPresenting ? "stop.circle.fill" : "play.rectangle")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(isPresenting ? Color.red : Color.primary)
-                    .frame(width: 26, height: 28)
+                    .frame(width: 30, height: 26)
                     .contentShape(Circle())
             }
             .help("导图演说 / 逐层复盘模式")
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 2)
 
         return Group {
-            if viewportSize.width < 520 {
-                ScrollView(.horizontal, showsIndicators: false) {
+            if viewportSize.height < 560 {
+                ScrollView(.vertical, showsIndicators: false) {
                     content
                 }
-                .frame(maxWidth: maxPillWidth)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxHeight: maxPillHeight)
+                .fixedSize(horizontal: true, vertical: false)
             } else {
                 content
             }
