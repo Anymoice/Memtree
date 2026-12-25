@@ -4116,7 +4116,9 @@ struct MindMapView: View {
                 let front = InlineRichText.plainDisplayText(cardNode.content)
                 let back: String = {
                     if cardNode.isBranchCard {
-                        let kids = store.tree.children(of: cardNodeID).map { "• \(InlineRichText.plainDisplayText($0.content))" }
+                        let kids = store.tree.children(of: cardNodeID)
+                            .compactMap { store.tree[$0] }
+                            .map { "• \(InlineRichText.plainDisplayText($0.content))" }
                         let notePart = cardNode.note.map { InlineRichText.plainDisplayText($0) } ?? ""
                         return ([kids.joined(separator: "\n"), notePart].filter { !$0.isEmpty }).joined(separator: "\n\n")
                     }
@@ -4126,7 +4128,7 @@ struct MindMapView: View {
                     frontText: front,
                     backText: back,
                     isBranchCard: cardNode.isBranchCard,
-                    masteryLevel: store.mastery[cardNodeID] ?? .newOnly,
+                    masteryLevel: store.mastery[cardNodeID] ?? .fresh,
                     triggerScreenRect: screenRect,
                     viewportSize: viewportSize,
                     safeBottom: safeBottom,

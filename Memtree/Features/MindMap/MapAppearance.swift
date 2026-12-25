@@ -1084,6 +1084,12 @@ struct MapAppearanceInspector: View {
     @Environment(\.colorScheme) private var colorScheme
     let store: DocumentStore
 
+    private let threeColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
     private let twoColumns = [
         GridItem(.flexible(), spacing: 10),
         GridItem(.flexible(), spacing: 10),

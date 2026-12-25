@@ -1207,7 +1207,7 @@ struct MindMapCardPreviewPopover: View {
         case .mastered: ("已熟练", .green)
         case .learning: ("学习中", .blue)
         case .weak: ("待巩固", .orange)
-        case .newOnly: ("未学新卡", Color(hex: 0x38BDF8))
+        case .fresh: ("未学新卡", Color(hex: 0x38BDF8))
         case .noCards: ("闪卡", Color(hex: 0xFF6B2B))
         }
     }
