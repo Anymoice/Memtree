@@ -100,6 +100,7 @@ final class AppModel {
         var active: [String] = []
         if webdav.isConfigured { active.append("坚果云 WebDAV") }
         if folderSync.isConfigured || (CloudSyncController.isCapable && cloud.isEnabled) { active.append("iCloud") }
+        if lanSync.isEnabled { active.append("局域网") }
         return active.isEmpty ? "未开启" : active.joined(separator: " · ")
     }
 
@@ -139,6 +140,7 @@ final class AppModel {
             cloud.start(database: db)
             webdav.start(database: db)
             folderSync.start(database: db)
+            lanSync.start(database: db)
             updater.checkAutomaticallyIfDue()
         } catch {
             launchState = .failed(String(describing: error))
@@ -318,6 +320,9 @@ final class AppModel {
                         self.reminders.reschedule(dueCount: self.totalDue)
                         if hasReceivedInitial && !self.webdav.status.isBusy {
                             self.webdav.notifyLocalChange()
+                        }
+                        if hasReceivedInitial && !self.lanSync.status.isBusy {
+                            self.lanSync.notifyLocalChange()
                         }
                         if docsChanged {
                             SpotlightIndexer.reindex(database: db, enabled: self.preferences.enableSpotlightIndexing)
@@ -570,7 +575,6 @@ final class AppModel {
     /// Evicts active document stores, clears selection/reveal references, updates the in-memory snapshot
     /// without list-diff animation conflicts, and deletes the folder from SQLite.
     func deleteFolderNow(_ folderID: RowID) throws {
-        let folderIDs = recursiveFolderIDs(inFolder: folderID)
         let affectedDocIDs = recursiveDocumentIDs(inFolder: folderID)
 
         for docID in affectedDocIDs {
@@ -736,6 +740,15 @@ final class AppModel {
             }
         }
 
+        if lanSync.isEnabled && !lanSync.peers.isEmpty {
+            await lanSync.syncWithAllPeers()
+            if case let .failed(msg) = lanSync.status {
+                firstError = firstError ?? msg
+            } else {
+                syncedChannels.append("局域网")
+            }
+        }
+
         reloadSettings()
         let day = studyDay
         if let fresh = try? await db.reader.read({ db in
@@ -819,6 +832,9 @@ final class AppModel {
         openDocumentTabIDs.removeAll { $0 == documentID }
         if selectedDocumentID == documentID {
             selectedDocumentID = openDocumentTabIDs.last
+            if selectedDocumentID != nil {
+                openDocumentToken = UUID()
+            }
         }
     }
 

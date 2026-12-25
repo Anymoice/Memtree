@@ -201,17 +201,25 @@ struct MindMapCompactWorkspace: View {
                     case let .folder(id, title):
                         LibraryView(folderID: id, folderTitle: title)
                     case let .document(docID):
-                        DocumentView(store: app.store(for: docID))
-                            .id(docID)
+                        CompactDocumentRouteHost(initialDocID: docID)
                             .toolbar(.hidden, for: .tabBar)
                     }
                 }
         }
         .onChange(of: app.openDocumentToken) { _, _ in
             guard let docID = app.selectedDocumentID else { return }
+            if case .document = path.last {
+                // Already inside the warm multi-open document host; swap active tab in 0ms without push/pop.
+                return
+            }
             let targetPath = buildRouteChain(for: docID)
             if path != targetPath {
                 path = targetPath
+            }
+        }
+        .onChange(of: app.selectedDocumentID) { _, newSelected in
+            if newSelected == nil, case .document = path.last {
+                path.removeLast()
             }
         }
         .onChange(of: app.library.folders) { _, _ in
@@ -252,6 +260,39 @@ struct MindMapCompactWorkspace: View {
         }
         folderRoutes.append(.document(docID))
         return folderRoutes
+    }
+}
+
+/// Keeps a single pushed `DocumentView` alive across multi-open tab switches on iPhone
+/// so tapping another open tab swaps the active mind map in 0ms with zero NavigationStack animation.
+private struct CompactDocumentRouteHost: View {
+    @Environment(AppModel.self) private var app
+    let initialDocID: RowID
+    @State private var currentDocID: RowID
+
+    init(initialDocID: RowID) {
+        self.initialDocID = initialDocID
+        self._currentDocID = State(initialValue: initialDocID)
+    }
+
+    var body: some View {
+        DocumentView(store: app.store(for: currentDocID))
+            .onAppear {
+                if app.selectedDocumentID != currentDocID {
+                    app.selectedDocumentID = currentDocID
+                }
+                app.registerOpenDocumentTab(currentDocID)
+            }
+            .onChange(of: app.openDocumentToken) { _, _ in
+                if let id = app.selectedDocumentID, id != currentDocID {
+                    currentDocID = id
+                }
+            }
+            .onChange(of: app.selectedDocumentID) { _, newSelected in
+                if let id = newSelected, id != currentDocID {
+                    currentDocID = id
+                }
+            }
     }
 }
 #endif
@@ -302,7 +343,7 @@ struct MacSidebarShellView: View {
                 .padding(.bottom, 6)
 
                 List {
-                    Section("导航") {
+                    Section {
                         ForEach(AppSection.allCases) { section in
                             let isSelected = (sidebarSelection == .tab(section))
                             Button {
@@ -407,7 +448,11 @@ struct MacSidebarShellView: View {
             }
         }
         .onChange(of: app.selectedDocumentID) { _, newSelected in
-            if newSelected == nil, case .document = sidebarSelection {
+            if let newSelected {
+                if case .document = sidebarSelection, sidebarSelection != .document(newSelected) {
+                    sidebarSelection = .document(newSelected)
+                }
+            } else if case .document = sidebarSelection {
                 sidebarSelection = .tab(.mindMap)
             }
         }
@@ -437,7 +482,6 @@ struct MacSidebarShellView: View {
                             sidebarSelection = .tab(.mindMap)
                         }
                     )
-                    .id(docID)
                 }
             } else {
                 NavigationStack {
@@ -618,7 +662,6 @@ struct MindMapSplitWorkspace: View {
                app.library.documents.contains(where: { $0.id == id }) {
                 NavigationStack {
                     DocumentView(store: app.store(for: id))
-                        .id(id)
                 }
             } else {
                 ScrollView {

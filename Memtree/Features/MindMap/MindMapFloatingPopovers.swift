@@ -1227,7 +1227,6 @@ struct MindMapCardPreviewPopover: View {
     let viewportSize: CGSize
     let safeBottom: CGFloat
     let isDarkCanvas: Bool
-    let onStartReview: () -> Void
     let onClose: () -> Void
 
     @State private var showBack = false
@@ -1294,6 +1293,26 @@ struct MindMapCardPreviewPopover: View {
                         Divider().background(Color.white.opacity(0.2))
                         ScrollView {
                             VStack(alignment: .leading, spacing: 6) {
+                                // 1. Node's own note ALWAYS appears first on the back
+                                if !noteText.isEmpty {
+                                    Text(
+                                        MindMapAttributedTextCache.shared.attributedString(
+                                            for: noteText,
+                                            fontSize: 11.5,
+                                            isBold: false,
+                                            isSemibold: false,
+                                            isItalic: false,
+                                            isUnderline: false,
+                                            isStrike: false,
+                                            baseColor: Color.white.opacity(0.90),
+                                            colorHash: 3,
+                                            isDark: true
+                                        )
+                                    )
+                                    .padding(.bottom, branchItems.isEmpty ? 0 : 4)
+                                }
+
+                                // 2. Followed by Child 1 -> Child 1 note -> Child 2 -> Child 2 note ...
                                 if !branchItems.isEmpty {
                                     ForEach(Array(branchItems.enumerated()), id: \.offset) { _, item in
                                         VStack(alignment: .leading, spacing: 2) {
@@ -1345,23 +1364,6 @@ struct MindMapCardPreviewPopover: View {
                                         .padding(.leading, CGFloat(min(item.depth, 4)) * 12)
                                     }
                                 }
-                                if !noteText.isEmpty {
-                                    Text(
-                                        MindMapAttributedTextCache.shared.attributedString(
-                                            for: noteText,
-                                            fontSize: 11.5,
-                                            isBold: false,
-                                            isSemibold: false,
-                                            isItalic: false,
-                                            isUnderline: false,
-                                            isStrike: false,
-                                            baseColor: Color.white.opacity(0.84),
-                                            colorHash: 3,
-                                            isDark: true
-                                        )
-                                    )
-                                        .padding(.top, branchItems.isEmpty ? 0 : 4)
-                                }
                                 if branchItems.isEmpty && noteText.isEmpty {
                                     Text("（暂无备注或子分支答案）")
                                         .font(.system(size: 12))
@@ -1370,33 +1372,22 @@ struct MindMapCardPreviewPopover: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxHeight: 168)
+                        .frame(maxHeight: 176)
                     }
                 }
                 .padding(10)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-                HStack(spacing: 8) {
+                HStack {
+                    Spacer(minLength: 4)
                     Button {
                         withAnimation(.snappy(duration: 0.16)) { showBack.toggle() }
                     } label: {
-                        Text(showBack ? "收起答案" : "翻面查看答案")
+                        Label(showBack ? "收起预览" : "预览卡片", systemImage: showBack ? "chevron.up" : "rectangle.on.rectangle")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.16), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 4)
-
-                    Button(action: onStartReview) {
-                        Label("开始复习", systemImage: "play.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5.5)
                             .background(Color(hex: 0xFF6B2B), in: Capsule())
                     }
                     .buttonStyle(.plain)

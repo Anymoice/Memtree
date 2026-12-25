@@ -606,6 +606,7 @@ struct CardsView: View {
                 ForEach(visibleRows) { row in
                     CardBrowserRowView(
                         row: row,
+                        flagLabel: row.card.flag == .none ? "" : app.preferences.flagName(row.card.flag),
                         isSelecting: isSelecting,
                         isSelected: selection.contains(row.id),
                         onToggleSelect: {
@@ -641,6 +642,7 @@ struct CardsView: View {
                             confirmReset = true
                         }
                     )
+                    .equatable()
                 }
 
                 if rows.count > displayLimit {
@@ -1030,9 +1032,9 @@ private struct CollectionTile: View {
 
 // MARK: - Native Card Row
 
-private struct CardBrowserRowView: View {
-    @Environment(AppModel.self) private var app
+private struct CardBrowserRowView: View, Equatable {
     let row: BrowserRow
+    let flagLabel: String
     var isSelecting = false
     var isSelected = false
     var onToggleSelect: () -> Void = {}
@@ -1043,6 +1045,13 @@ private struct CardBrowserRowView: View {
     let onSetGrade: (CardGrade) -> Void
     let onToggleSuspend: () -> Void
     let onReset: () -> Void
+
+    static func == (lhs: CardBrowserRowView, rhs: CardBrowserRowView) -> Bool {
+        lhs.row == rhs.row
+            && lhs.flagLabel == rhs.flagLabel
+            && lhs.isSelecting == rhs.isSelecting
+            && lhs.isSelected == rhs.isSelected
+    }
 
     private static func fastRelativeDueLabel(_ dueAt: Date) -> String {
         let delta = dueAt.timeIntervalSinceNow
@@ -1121,7 +1130,7 @@ private struct CardBrowserRowView: View {
                         }
                         if card.flag != .none {
                             Pill(
-                                text: app.preferences.flagName(card.flag),
+                                text: flagLabel,
                                 systemImage: "flag.fill",
                                 tint: card.flag.color
                             )

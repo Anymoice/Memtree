@@ -67,10 +67,13 @@ struct ReleaseInfo: Equatable, Sendable {
     var publishedAt: Date?
     var macArchiveURL: URL?
     var macArchiveAPIURL: URL?
+    var macArchiveBytes: Int64?
     var macDiskImageURL: URL?
     var macDiskImageAPIURL: URL?
+    var macDiskImageBytes: Int64?
     var iosPackageURL: URL?
     var iosPackageAPIURL: URL?
+    var iosPackageBytes: Int64?
 
     init(
         version: AppVersion,
@@ -81,10 +84,13 @@ struct ReleaseInfo: Equatable, Sendable {
         publishedAt: Date? = nil,
         macArchiveURL: URL? = nil,
         macArchiveAPIURL: URL? = nil,
+        macArchiveBytes: Int64? = nil,
         macDiskImageURL: URL? = nil,
         macDiskImageAPIURL: URL? = nil,
+        macDiskImageBytes: Int64? = nil,
         iosPackageURL: URL? = nil,
-        iosPackageAPIURL: URL? = nil
+        iosPackageAPIURL: URL? = nil,
+        iosPackageBytes: Int64? = nil
     ) {
         self.version = version
         self.tagName = tagName ?? "v\(version.description)"
@@ -94,21 +100,35 @@ struct ReleaseInfo: Equatable, Sendable {
         self.publishedAt = publishedAt
         self.macArchiveURL = macArchiveURL
         self.macArchiveAPIURL = macArchiveAPIURL
+        self.macArchiveBytes = macArchiveBytes
         self.macDiskImageURL = macDiskImageURL
         self.macDiskImageAPIURL = macDiskImageAPIURL
+        self.macDiskImageBytes = macDiskImageBytes
         self.iosPackageURL = iosPackageURL
         self.iosPackageAPIURL = iosPackageAPIURL
+        self.iosPackageBytes = iosPackageBytes
     }
 
     var hasMacArchive: Bool { macArchiveURL != nil || macArchiveAPIURL != nil }
     var hasMacDiskImage: Bool { macDiskImageURL != nil || macDiskImageAPIURL != nil }
     var hasIOSPackage: Bool { iosPackageURL != nil || iosPackageAPIURL != nil }
 
+    var platformPackageSizeText: String? {
+        #if os(macOS)
+        let bytes = macDiskImageBytes ?? macArchiveBytes
+        #else
+        let bytes = iosPackageBytes
+        #endif
+        guard let bytes, bytes > 0 else { return nil }
+        return String(format: "%.2f MB", Double(bytes) / 1_048_576.0)
+    }
+
     fileprivate struct Payload: Decodable {
         struct Asset: Decodable {
             var name: String
             var url: URL?
             var browser_download_url: URL
+            var size: Int64?
         }
         var tag_name: String
         var name: String?
@@ -139,10 +159,13 @@ struct ReleaseInfo: Equatable, Sendable {
             publishedAt: payload.published_at,
             macArchiveURL: macZip?.browser_download_url,
             macArchiveAPIURL: macZip?.url,
+            macArchiveBytes: macZip?.size,
             macDiskImageURL: macDmg?.browser_download_url,
             macDiskImageAPIURL: macDmg?.url,
+            macDiskImageBytes: macDmg?.size,
             iosPackageURL: iosIpa?.browser_download_url,
-            iosPackageAPIURL: iosIpa?.url
+            iosPackageAPIURL: iosIpa?.url,
+            iosPackageBytes: iosIpa?.size
         )
     }
 
@@ -245,15 +268,15 @@ enum UpdateError: LocalizedError, Equatable {
         case .unparsableVersion(let tag):
             "无法解析版本号 \(tag)"
         case .noPublishedRelease:
-            "仓库尚未发布任何正式或预览版本"
+            "暂未检测到可下载的正式版本"
         case .privateOrNotFound:
-            "无法访问发布列表（HTTP 404）：当前 GitHub 仓库可能为私有仓库，请在下方填入只读 GitHub Token，或将仓库设为公开。"
+            "暂时无法访问更新服务（HTTP 404），请检查网络连接后重试。"
         case .unauthorizedToken:
-            "GitHub 访问令牌无效或已过期（HTTP 401），请更新或清除令牌后重试。"
+            "更新服务访问受限（HTTP 401），请稍后重试。"
         case .rateLimited:
-            "GitHub API 匿名请求次数已达当前网络上限（HTTP 403），可稍后重试或填入 GitHub Token 解除限制。"
+            "当前网络检查更新过于频繁（HTTP 403），请稍后再试。"
         case .http(let code):
-            "检查更新失败（GitHub HTTP \(code)）"
+            "检查更新失败（HTTP \(code)），请稍后重试。"
         case .noMacArchive:
             "该版本未包含 macOS 更新包"
         case .noIOSPackage:

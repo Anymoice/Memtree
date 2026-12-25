@@ -166,7 +166,7 @@ struct MindMapLayoutTests {
         #expect(p.branch.map(\.text) == ["n2", "n3", "n4"])
         #expect(p.branch.map(\.depth) == [0, 1, 0])
         #expect(p.childItems == ["n2", "n4"])
-        #expect(p.backText == "• n2\n  • n3\n• n4\n\n备注")
+        #expect(p.backText == "备注\n\n• n2\n  • n3\n• n4")
         let (cut, truncated) = CardProjection.branch(of: 1, in: tree, limit: 2)
         #expect(cut.count == 2 && truncated)
     }

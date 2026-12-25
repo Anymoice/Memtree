@@ -8,6 +8,7 @@ struct ImportedDeckDetailView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: DocumentStore
+    var isMindMapCardHub: Bool = false
 
     @State private var searchText = ""
     @State private var rows: [BrowserRow] = []
@@ -32,24 +33,28 @@ struct ImportedDeckDetailView: View {
                                 .foregroundStyle(Theme.monoInk(colorScheme))
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("独立学习卡片牌组")
+                            Text(isMindMapCardHub ? "导图专属卡片组" : "独立学习卡片牌组")
                                 .font(.subheadline.weight(.semibold))
-                            Text("仅作为学习背诵卡片使用 · 支持五种预设题型与外部导入卡片")
+                            Text(isMindMapCardHub
+                                 ? "集中展示当前思维导图中制作的所有卡片 · 支持计划复习与全部突击"
+                                 : "仅作为学习背诵卡片使用 · 支持五种预设题型与外部导入卡片")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button {
-                            app.presentNewStandaloneCard(deckID: store.documentID)
-                        } label: {
-                            Label("新建卡片", systemImage: "plus")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        if !isMindMapCardHub {
+                            Button {
+                                app.presentNewStandaloneCard(deckID: store.documentID)
+                            } label: {
+                                Label("新建卡片", systemImage: "plus")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
 
                     HStack(spacing: 16) {

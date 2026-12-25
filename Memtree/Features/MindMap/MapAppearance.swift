@@ -1524,11 +1524,11 @@ struct MapAppearanceInspector: View {
                             .padding(.vertical, 8)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(isMatch ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.05))
+                                    .fill(isMatch ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10) : Color.primary.opacity(0.05))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(isMatch ? Color.indigo : Color.clear, lineWidth: 1.3)
+                                    .strokeBorder(isMatch ? Theme.monoInk(colorScheme) : Color.clear, lineWidth: 1.4)
                             )
                         }
                         .buttonStyle(.plain)
@@ -1662,7 +1662,7 @@ struct RainbowSchemeSwatchCard: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.indigo : Color.black.opacity(0.08),
+                        isSelected ? Color(hex: 0x1A1B1F) : Color.black.opacity(0.08),
                         lineWidth: isSelected ? 2.0 : 0.8
                     )
             )
@@ -1745,7 +1745,7 @@ struct ThemeSwatchCard: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
                         isSelected
-                            ? Color.indigo
+                            ? (p.isDark ? Color(hex: 0xF2F3F7) : Color(hex: 0x1A1B1F))
                             : (p.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)),
                         lineWidth: isSelected ? 2.0 : 0.8
                     )

@@ -9,30 +9,30 @@ struct StructurePresetCard: View {
     let isSelected: Bool
     let action: () -> Void
 
-    private var accentIndigo: Color {
-        colorScheme == .dark ? Color(hex: 0x7E86FF) : Color(hex: 0x4E52D9)
+    private var monoSelectionInk: Color {
+        colorScheme == .dark ? Color(hex: 0xF2F3F7) : Color(hex: 0x18191D)
     }
 
     private var rootColor: Color {
-        if isSelected { return accentIndigo }
-        return colorScheme == .dark ? Color(hex: 0xE2E5EC) : Color(hex: 0x2C2F3A)
+        if isSelected { return monoSelectionInk }
+        return colorScheme == .dark ? Color(hex: 0xC8CDD8) : Color(hex: 0x3D424F)
     }
 
     private var lineColor: Color {
-        if isSelected { return accentIndigo }
-        return colorScheme == .dark ? Color(hex: 0xC8CDD8) : Color(hex: 0x353945)
+        if isSelected { return monoSelectionInk }
+        return colorScheme == .dark ? Color(hex: 0xA8AEBC) : Color(hex: 0x4E5360)
     }
 
     private var childColor: Color {
-        if isSelected { return accentIndigo.opacity(0.45) }
+        if isSelected { return monoSelectionInk.opacity(0.45) }
         return colorScheme == .dark ? Color(hex: 0x6E7482) : Color(hex: 0xB3B7C2)
     }
 
     private var tileBackground: Color {
         if isSelected {
-            return accentIndigo.opacity(colorScheme == .dark ? 0.18 : 0.11)
+            return Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.08)
         }
-        return colorScheme == .dark ? Color.white.opacity(0.06) : Color.white
+        return colorScheme == .dark ? Color.white.opacity(0.05) : Color.white
     }
 
     var body: some View {
@@ -50,9 +50,9 @@ struct StructurePresetCard: View {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
                         isSelected
-                            ? accentIndigo
-                            : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                        lineWidth: isSelected ? 1.4 : 0.7
+                            ? monoSelectionInk
+                            : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                        lineWidth: isSelected ? 1.8 : 0.7
                     )
             )
         }

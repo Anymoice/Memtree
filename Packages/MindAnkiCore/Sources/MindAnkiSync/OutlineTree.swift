@@ -320,7 +320,7 @@ public struct CardProjection: Sendable, Hashable {
             return [note, list].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         case .qaChildren:
             let list = formattedBranchList()
-            return [list, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            return [note, list].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
     }
 }

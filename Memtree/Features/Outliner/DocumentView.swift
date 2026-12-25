@@ -35,7 +35,7 @@ struct DocumentView: View {
     var onBackToFiles: (() -> Void)? = nil
 
     @State private var showAppearanceInspector = false
-    @State private var hasVisitedOutline = false
+    @State private var showDocumentCardsSheet = false
 
     private enum TextExportKind {
         case markdown
@@ -84,9 +84,6 @@ struct DocumentView: View {
         Binding(
             get: { effectiveMode },
             set: { newMode in
-                if newMode == .outline {
-                    hasVisitedOutline = true
-                }
                 var tx = Transaction(animation: nil)
                 tx.disablesAnimations = true
                 withTransaction(tx) {
@@ -181,6 +178,30 @@ struct DocumentView: View {
                 .presentationDragIndicator(.visible)
                 #endif
         }
+        .sheet(isPresented: $showDocumentCardsSheet) {
+            NavigationStack {
+                ImportedDeckDetailView(store: store, isMindMapCardHub: true)
+                    .navigationTitle(store.title.isEmpty ? "导图卡片" : "\(store.title) · 卡片")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") {
+                                showDocumentCardsSheet = false
+                            }
+                        }
+                    }
+            }
+            .environment(app)
+            .environment(\.colorScheme, systemColorScheme)
+            #if os(macOS)
+            .frame(minWidth: 520, idealWidth: 600, minHeight: 540, idealHeight: 640)
+            #else
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            #endif
+        }
         .onChange(of: store.isPresentingAppearanceInspector) { _, requested in
             if requested != showAppearanceInspector {
                 showAppearanceInspector = requested
@@ -210,14 +231,9 @@ struct DocumentView: View {
         ) { result in
             if case .failure(let error) = result { store.reportError(error) }
         }
-        .onChange(of: effectiveMode, initial: true) { _, mode in
-            if mode == .outline || mode == .split {
-                hasVisitedOutline = true
-            }
-        }
-        .onAppear {
+        .onChange(of: store.documentID, initial: true) { _, docID in
             if !isCardDeck {
-                app.registerOpenDocumentTab(store.documentID)
+                app.registerOpenDocumentTab(docID)
             }
         }
         .task(id: app.pendingReveal?.nodeID) {
@@ -228,61 +244,91 @@ struct DocumentView: View {
         }
     }
 
-    // MARK: - Multi-Open Document Tab Strip
+    // MARK: - Multi-Open Document Tab Strip (Adaptive Compact Width)
 
-    private var multiOpenTabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(app.openDocumentTabIDs, id: \.self) { docID in
-                    if let doc = app.document(docID) {
-                        let isCurrent = docID == store.documentID
-                        HStack(spacing: 5) {
-                            Button {
-                                if !isCurrent {
-                                    var tx = Transaction(animation: nil)
-                                    tx.disablesAnimations = true
-                                    withTransaction(tx) {
-                                        app.open(docID)
-                                    }
-                                }
-                            } label: {
-                                Text(doc.title.isEmpty ? "未命名导图" : doc.title)
-                                    .font(.caption.weight(isCurrent ? .semibold : .medium))
-                                    .lineLimit(1)
-                                    .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
+    private var multiOpenTabRowContent: some View {
+        HStack(spacing: 5) {
+            ForEach(app.openDocumentTabIDs, id: \.self) { docID in
+                if let doc = app.document(docID) {
+                    let isCurrent = docID == store.documentID
+                    HStack(spacing: 5) {
+                        Button {
+                            if !isCurrent {
                                 var tx = Transaction(animation: nil)
                                 tx.disablesAnimations = true
                                 withTransaction(tx) {
-                                    app.closeDocumentTab(docID)
+                                    app.open(docID)
                                 }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
+                        } label: {
+                            Text(doc.title.isEmpty ? "未命名导图" : doc.title)
+                                .font(.caption.weight(isCurrent ? .semibold : .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule().fill(isCurrent ? Color.primary.opacity(0.14) : Color.clear)
-                        )
+                        .buttonStyle(.plain)
+
+                        Button {
+                            var tx = Transaction(animation: nil)
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                app.closeDocumentTab(docID)
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule().fill(isCurrent ? Color.primary.opacity(0.14) : Color.clear)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+    }
+
+    private var multiOpenTabStrip: some View {
+        ViewThatFits(in: .horizontal) {
+            multiOpenTabRowContent
+                .fixedSize(horizontal: true, vertical: true)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                multiOpenTabRowContent
+            }
+            .frame(maxWidth: 520)
         }
         .clipShape(Capsule())
         .nativeGlassSurface(in: Capsule(), interactive: true, overDarkCanvas: store.hasDarkCanvas)
-        .frame(maxWidth: 520)
     }
 
-    // MARK: - Main Workspace Content (Zero-Rebuild Instant Mode Switching)
+    // MARK: - Main Workspace Content (Zero-Rebuild Instant Mode & Multi-Tab Switching)
+
+    /// Keeps up to 6 opened mind-map tabs warm in memory so switching between tabs is 0ms instant
+    /// with preserved camera zoom, pan, and scene graph without triggering teardown/rebuild.
+    private var warmMindMapTabIDs: [RowID] {
+        var ids = app.openDocumentTabIDs.filter { id in
+            guard let doc = app.document(id) else { return false }
+            return !doc.isCardDeck
+        }
+        if !ids.contains(store.documentID) {
+            ids.append(store.documentID)
+        }
+        if ids.count > 6 {
+            var trimmed = Array(ids.suffix(6))
+            if !trimmed.contains(store.documentID) {
+                trimmed[0] = store.documentID
+            }
+            ids = trimmed
+        }
+        return ids
+    }
 
     @ViewBuilder
     private var workspaceContent: some View {
@@ -290,35 +336,21 @@ struct DocumentView: View {
             ImportedDeckDetailView(store: store)
         } else {
             GeometryReader { geo in
-                let isSplit = effectiveMode == .split
-                let isMap = effectiveMode == .mindMap
-                let isOutline = effectiveMode == .outline
-                let outlineWidth = isSplit ? max(280, geo.size.width * 0.40) : geo.size.width
-                let mapWidth = isSplit ? max(320, geo.size.width - outlineWidth - 1) : geo.size.width
-
-                ZStack(alignment: .leading) {
-                    if isOutline || isSplit || hasVisitedOutline {
-                        OutlinerView(store: store)
-                            .environment(\.colorScheme, systemColorScheme)
-                            .frame(width: outlineWidth, height: geo.size.height)
-                            .opacity((isOutline || isSplit) ? 1 : 0)
-                            .allowsHitTesting(isOutline || isSplit)
-                            .accessibilityHidden(!(isOutline || isSplit))
-                    }
-
-                    MindMapView(store: store)
-                        .environment(\.colorScheme, store.hasDarkCanvas ? .dark : .light)
-                        .frame(width: mapWidth, height: geo.size.height)
-                        .offset(x: isSplit ? outlineWidth + 1 : 0)
-                        .opacity((isMap || isSplit) ? 1 : 0)
-                        .allowsHitTesting(isMap || isSplit)
-                        .accessibilityHidden(!(isMap || isSplit))
-
-                    if isSplit {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.12))
-                            .frame(width: 1, height: geo.size.height)
-                            .offset(x: outlineWidth)
+                ZStack {
+                    ForEach(warmMindMapTabIDs, id: \.self) { tabDocID in
+                        let isActive = (tabDocID == store.documentID)
+                        WarmDocumentPane(
+                            store: isActive ? store : app.store(for: tabDocID),
+                            allowsSplit: allowsSplit,
+                            systemColorScheme: systemColorScheme,
+                            size: geo.size,
+                            isActive: isActive
+                        )
+                        .id(tabDocID)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
                     }
                 }
                 .transaction { $0.animation = nil }
@@ -391,6 +423,7 @@ struct DocumentView: View {
                 if store.isLocked {
                     lockToggleButton
                 }
+                documentCardsToolbarButton
                 appearanceToolbarButton
                 searchToolbarButton
                 moreOverflowMenu
@@ -420,6 +453,7 @@ struct DocumentView: View {
                 if store.isLocked {
                     lockToggleButton
                 }
+                documentCardsToolbarButton
                 appearanceToolbarButton
                 moreOverflowMenu
             }
@@ -440,6 +474,25 @@ struct DocumentView: View {
             }
         }
         #endif
+    }
+
+    private var documentCardsToolbarButton: some View {
+        let counts = app.library.counts[store.documentID] ?? .empty
+        return Button {
+            showDocumentCardsSheet = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "rectangle.stack")
+                    .font(.system(size: 14, weight: .medium))
+                if counts.dueTotal > 0 {
+                    Text("\(counts.dueTotal)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityLabel("卡片背诵")
+        .help(counts.total > 0 ? "查看并背诵本导图卡片（共 \(counts.total) 张，待复习 \(counts.dueTotal) 张）" : "查看本导图的卡片组")
     }
 
     private var lockToggleButton: some View {
@@ -701,6 +754,60 @@ struct DocumentView: View {
             }
         } label: {
             Label("导出与分享", systemImage: "square.and.arrow.up")
+        }
+    }
+}
+
+/// Cached per-document mind-map/outline workspace kept warm across multi-open tab switches.
+private struct WarmDocumentPane: View {
+    let store: DocumentStore
+    let allowsSplit: Bool
+    let systemColorScheme: ColorScheme
+    let size: CGSize
+    let isActive: Bool
+
+    @State private var hasVisitedOutline = false
+
+    private var effectiveMode: DocumentViewMode {
+        (store.viewMode == .split && !allowsSplit) ? .mindMap : store.viewMode
+    }
+
+    var body: some View {
+        let isSplit = effectiveMode == .split
+        let isMap = effectiveMode == .mindMap
+        let isOutline = effectiveMode == .outline
+        let outlineWidth = isSplit ? max(280, size.width * 0.40) : size.width
+        let mapWidth = isSplit ? max(320, size.width - outlineWidth - 1) : size.width
+
+        ZStack(alignment: .leading) {
+            if isOutline || isSplit || hasVisitedOutline {
+                OutlinerView(store: store)
+                    .environment(\.colorScheme, systemColorScheme)
+                    .frame(width: outlineWidth, height: size.height)
+                    .opacity((isOutline || isSplit) ? 1 : 0)
+                    .allowsHitTesting(isActive && (isOutline || isSplit))
+                    .accessibilityHidden(!(isActive && (isOutline || isSplit)))
+            }
+
+            MindMapView(store: store)
+                .environment(\.colorScheme, store.hasDarkCanvas ? .dark : .light)
+                .frame(width: mapWidth, height: size.height)
+                .offset(x: isSplit ? outlineWidth + 1 : 0)
+                .opacity((isMap || isSplit) ? 1 : 0)
+                .allowsHitTesting(isActive && (isMap || isSplit))
+                .accessibilityHidden(!(isActive && (isMap || isSplit)))
+
+            if isSplit {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(width: 1, height: size.height)
+                    .offset(x: outlineWidth)
+            }
+        }
+        .onChange(of: effectiveMode, initial: true) { _, mode in
+            if mode == .outline || mode == .split {
+                hasVisitedOutline = true
+            }
         }
     }
 }

@@ -51,10 +51,27 @@ struct SyncCenterSubpage: View {
                             .lineLimit(1)
                     }
                 }
+
+                NavigationLink {
+                    LanPeerSyncSubpage()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: "局域网实时同步", systemImage: "wifi.circle")
+                        Spacer()
+                        if app.lanSync.status.isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(lanSummaryText(app.lanSync))
+                                .font(.subheadline)
+                                .foregroundStyle(app.lanSync.isEnabled && !app.lanSync.peers.isEmpty ? Color.green : Color.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
             } header: {
-                Text("云端同步方式")
+                Text("同步方式")
             } footer: {
-                Text("支持同步导图、卡片、学习记录、待办、倒数日、每日字数统计、个人资料、签到与等级等全部应用数据。")
+                Text("支持坚果云 WebDAV、iCloud 与同局域网毫秒级免账号直连同步，覆盖导图、卡片、学习记录、待办、倒数日、个人资料与签到等级等全部应用数据。")
             }
 
             if app.activeSyncSummaryLabel != "未开启" {
@@ -97,6 +114,180 @@ struct SyncCenterSubpage: View {
             return folderSync.folderDisplayName.isEmpty ? "iCloud 文件夹已开启" : folderSync.folderDisplayName
         }
         return "未开启"
+    }
+
+    private func lanSummaryText(_ lan: LanPeerSyncController) -> String {
+        guard lan.isEnabled else { return "未开启" }
+        if !lan.peers.isEmpty {
+            return "发现 \(lan.peers.count) 台设备"
+        }
+        return "等待发现设备"
+    }
+}
+
+// MARK: - LAN Peer-to-Peer Realtime Sync Subpage
+
+struct LanPeerSyncSubpage: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var inputFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04)
+    }
+
+    private var inputBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.16)
+    }
+
+    var body: some View {
+        @Bindable var lan = app.lanSync
+
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.monoInk(colorScheme).opacity(0.10))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: "wifi.circle.fill")
+                            .font(.system(size: 21, weight: .semibold))
+                            .foregroundStyle(Theme.monoInk(colorScheme))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("局域网毫秒级实时同步")
+                            .font(.headline)
+                        Text("本机名称：\(lan.localDeviceName) · \(lan.status.label)")
+                            .font(.caption)
+                            .foregroundStyle(lan.status.isError ? .red : .secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    if lan.status.isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .padding(.vertical, 4)
+
+                Toggle(isOn: $lan.isEnabled) {
+                    SettingsRowLabel(title: "开启局域网同步与设备发现", systemImage: "antenna.radiowaves.left.and.right")
+                }
+
+                if lan.isEnabled {
+                    Toggle(isOn: $lan.autoRealtimePush) {
+                        SettingsRowLabel(title: "编辑后自动推送到在线设备", systemImage: "bolt.horizontal")
+                    }
+                }
+            } footer: {
+                Text("同一 Wi-Fi 或局域网下的 Mac、iPhone 与 iPad 无需账号或第三方服务器，打开本开关即可自动发现并双向合并同步全部数据与媒体附件。")
+            }
+
+            if lan.isEnabled {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("局域网配对口令（选填）", systemImage: "lock.shield")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        TextField(
+                            "",
+                            text: $lan.pairingPasscode,
+                            prompt: Text("留空免密直连；填写后两端须一致").foregroundStyle(Color.secondary.opacity(0.45))
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(inputFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(inputBorder, lineWidth: 1)
+                        )
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("安全配对")
+                } footer: {
+                    Text("在公共 Wi-Fi 环境下，建议设置相同的配对口令以防止误连。")
+                }
+
+                Section {
+                    if lan.peers.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .controlSize(.small)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("正在搜索同一局域网下的 Memtree 设备…")
+                                    .font(.subheadline)
+                                Text("请确保另一台设备连接同一 Wi-Fi 且同样开启了「局域网实时同步」。")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    } else {
+                        ForEach(lan.peers) { peer in
+                            HStack(spacing: 12) {
+                                Image(systemName: "laptopcomputer.and.iphone")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(Theme.monoInk(colorScheme))
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(peer.name)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("在线 · 可立即双向合并")
+                                        .font(.caption2)
+                                        .foregroundStyle(.green)
+                                }
+                                Spacer()
+                                Button {
+                                    Task { await lan.sync(with: peer) }
+                                } label: {
+                                    Text("同步")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.monoOnInk(colorScheme))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(Theme.monoInk(colorScheme)))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(lan.status.isBusy)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        Button {
+                            Task { await lan.syncWithAllPeers() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("与全部发现设备立即双向同步")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(Theme.monoOnInk(colorScheme))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(lan.status.isBusy ? Color.secondary.opacity(0.35) : Theme.monoInk(colorScheme))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(lan.status.isBusy)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
+                    }
+                } header: {
+                    Text("附近在线设备（\(lan.peers.count)）")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .tint(Theme.monoToggleTint(colorScheme))
+        .navigationTitle("局域网实时同步")
     }
 }
 

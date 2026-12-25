@@ -1,16 +1,17 @@
 import MindAnkiCore
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #else
+import PhotosUI
 import UIKit
 #endif
 
 /// Unified Apple-native Settings page across iOS / iPadOS / macOS:
-/// - Uniform ChatGPT-style `22×22` monochrome SF Symbols (`SettingsRowLabel`)
+/// - Uniform `22×22` monochrome SF Symbols (`SettingsRowLabel`)
 /// - Monochrome black/dark toggle switches (`Theme.monoToggleTint`)
-/// - Circular Liquid Glass `<` back buttons on iOS subpages
-/// - Serverless Baidu Netdisk (`百度网盘`) bidirectional sync alongside iCloud sync
+/// - Custom photo & vector cartoon avatars, multi-channel sync, and sleek update card
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
@@ -75,13 +76,7 @@ private struct UserProfileAndCheckInSection: View {
                 Button {
                     showProfileEditor = true
                 } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Theme.monoInk(colorScheme).opacity(colorScheme == .dark ? 0.16 : 0.08))
-                            .frame(width: 56, height: 56)
-                        Text(profile.avatarEmoji)
-                            .font(.system(size: 28))
-                    }
+                    UserAvatarView(spec: profile.avatarEmoji, size: 56)
                 }
                 .buttonStyle(.plain)
 
@@ -120,7 +115,7 @@ private struct UserProfileAndCheckInSection: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("编辑个人信息")
+                .help("编辑个人信息与头像")
             }
             .padding(.vertical, 4)
 
@@ -230,37 +225,106 @@ private struct UserProfileAndCheckInSection: View {
 
 private struct UserProfileEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var nickname: String
     @State private var bio: String
-    @State private var avatarEmoji: String
+    @State private var avatarSpec: String
+    @State private var isPickingMacPhoto = false
+    @State private var photoLoadError: String?
+    #if os(iOS)
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    #endif
     let onSave: (UserProfile) -> Void
 
     init(initial: UserProfile, onSave: @escaping (UserProfile) -> Void) {
         _nickname = State(initialValue: initial.nickname)
         _bio = State(initialValue: initial.bio)
-        _avatarEmoji = State(initialValue: initial.avatarEmoji)
+        _avatarSpec = State(initialValue: initial.avatarEmoji)
         self.onSave = onSave
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("选择头像") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 10) {
-                        ForEach(UserProfile.presetAvatars, id: \.self) { emoji in
-                            let selected = avatarEmoji == emoji
+                Section {
+                    HStack(spacing: 16) {
+                        UserAvatarView(spec: avatarSpec, size: 68)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("自定义头像")
+                                .font(.subheadline.weight(.semibold))
+                            HStack(spacing: 8) {
+                                #if os(iOS)
+                                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                                    Label("从相册选择", systemImage: "photo.on.rectangle")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.monoOnInk(colorScheme))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(Theme.monoInk(colorScheme)))
+                                }
+                                .buttonStyle(.plain)
+                                #else
+                                Button {
+                                    isPickingMacPhoto = true
+                                } label: {
+                                    Label("选择本地图片", systemImage: "photo.on.rectangle")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.monoOnInk(colorScheme))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(Theme.monoInk(colorScheme)))
+                                }
+                                .buttonStyle(.plain)
+                                #endif
+
+                                if UserAvatarImageCodec.isCustomPhoto(avatarSpec) {
+                                    Button("恢复卡通") {
+                                        avatarSpec = CartoonAvatarPreset.cat.spec
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            if let photoLoadError {
+                                Text(photoLoadError)
+                                    .font(.caption2)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("默认卡通头像") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+                        ForEach(CartoonAvatarPreset.allCases) { preset in
+                            let selected = avatarSpec == preset.spec
                             Button {
-                                avatarEmoji = emoji
+                                avatarSpec = preset.spec
+                                photoLoadError = nil
                             } label: {
-                                Text(emoji)
-                                    .font(.title2)
-                                    .frame(width: 42, height: 42)
-                                    .background(
-                                        Circle().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
-                                    )
-                                    .overlay(
-                                        Circle().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1.8)
-                                    )
+                                VStack(spacing: 5) {
+                                    UserAvatarView(spec: preset.spec, size: 48)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(
+                                                    selected ? Theme.monoInk(colorScheme) : Color.clear,
+                                                    lineWidth: 2.2
+                                                )
+                                        )
+                                    Text(preset.title)
+                                        .font(.caption2.weight(selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? .primary : .secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(selected ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06) : Color.clear)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -278,6 +342,41 @@ private struct UserProfileEditorSheet: View {
             .navigationTitle("编辑个人信息")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let encoded = UserAvatarImageCodec.encodeCustomPhoto(from: data) {
+                        avatarSpec = encoded
+                        photoLoadError = nil
+                    } else {
+                        photoLoadError = "无法读取所选照片，请换一张图片重试。"
+                    }
+                    selectedPhotoItem = nil
+                }
+            }
+            #else
+            .fileImporter(
+                isPresented: $isPickingMacPhoto,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url),
+                       let encoded = UserAvatarImageCodec.encodeCustomPhoto(from: data) {
+                        avatarSpec = encoded
+                        photoLoadError = nil
+                    } else {
+                        photoLoadError = "无法读取所选图片，请换一张图片重试。"
+                    }
+                case .failure:
+                    break
+                }
+            }
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -288,7 +387,7 @@ private struct UserProfileEditorSheet: View {
                         onSave(UserProfile(
                             nickname: nickname.trimmingCharacters(in: .whitespacesAndNewlines),
                             bio: bio.trimmingCharacters(in: .whitespacesAndNewlines),
-                            avatarEmoji: avatarEmoji
+                            avatarEmoji: avatarSpec
                         ))
                         dismiss()
                     }
@@ -297,7 +396,7 @@ private struct UserProfileEditorSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 360)
+        .frame(minWidth: 440, minHeight: 520)
         #endif
     }
 }
@@ -529,7 +628,7 @@ private struct CloudSyncOverviewSection: View {
         } header: {
             Text("多端同步")
         } footer: {
-            Text("支持坚果云 WebDAV 全量极速同步与 iCloud 同步。")
+            Text("支持坚果云 WebDAV、iCloud 与同局域网实时直连同步。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }
@@ -1126,251 +1225,280 @@ private struct ShortcutsGuideSubpage: View {
     }
 }
 
-// MARK: - 3. App Info & Software Update Card (Supports Both Private & Public GitHub Releases)
+// MARK: - 3. Sleek Software Version & Direct Update Card
 
 private struct AboutAndUpdateSection: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var colorScheme
-    @State private var showTokenConfig = false
 
     var body: some View {
         @Bindable var updater = app.updater
-        Section {
-            HStack(alignment: .center, spacing: 14) {
-                Image(colorScheme == .dark ? "DockIconDark" : "DockIconLight")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        let softFill = Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.055)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("Memtree")
+        Section {
+            VStack(alignment: .leading, spacing: 14) {
+                // Top Header Row: Icon + Title/Version + Right Pill Check Button
+                HStack(alignment: .center, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(softFill)
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Color.primary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("版本更新与安装包下载")
                             .font(.headline.weight(.bold))
-                        Text(updater.currentVersion.description)
-                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                        Text("当前版本 v\(updater.currentVersion.description)")
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    Text("在结构中理解，在脉络中记忆。支持思维导图、大纲、FSRS-5 间隔重复与 Anki 牌组互通。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        Task { await updater.check(userInitiated: true) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if case .checking = updater.state {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            Text("检查更新")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(softFill))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy(updater.state))
                 }
+
+                // Middle Status Row
+                statusLine(updater)
+
+                // Release Notes (only when a newer version is available)
+                if case .available(let release) = updater.state, !release.notes.isEmpty {
+                    ScrollView {
+                        Text(LocalizedStringKey(release.notes))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 110)
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(softFill)
+                    )
+                }
+
+                // Bottom Full-Width Primary Download / Share Button
+                primaryDownloadAction(updater, softFill: softFill)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
 
             Toggle(isOn: $updater.automaticallyChecks) {
                 SettingsRowLabel(title: "自动检查更新", systemImage: "clock.arrow.circlepath")
             }
-
-            updateActionRow(updater)
-
-            DisclosureGroup(isExpanded: $showTokenConfig) {
-                VStack(alignment: .leading, spacing: 8) {
-                    SecureField("ghp_... 或 github_pat_...（只读 Contents 权限即可）", text: $updater.githubToken)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                        .font(.callout.monospaced())
-
-                    #if os(macOS)
-                    if updater.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       !updater.detectedLocalGHCLIToken.isEmpty {
-                        Label("已自动识别本机 GitHub CLI 登录凭证，无需手动填写", systemImage: "checkmark.seal.fill")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-                    #endif
-
-                    Text("当 GitHub 仓库设为私有（Private）时，未授权请求无法读取 Releases 列表或下载安装包。填入只读令牌后仅保存在本机钥匙串中；若仓库为公开则无需填写。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-            } label: {
-                HStack {
-                    SettingsRowLabel(title: "GitHub 访问令牌（私有仓库选填）", systemImage: "key.horizontal")
-                    Spacer()
-                    if updater.hasEffectiveToken {
-                        Text(updater.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "CLI 自动授权" : "已配置")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            Link(destination: URL(string: "https://github.com/Anymoice/Memtree")!) {
-                HStack {
-                    SettingsRowLabel(title: "项目仓库主页", systemImage: "chevron.left.forwardslash.chevron.right")
-                    Spacer()
-                    Text("Anymoice/Memtree")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .buttonStyle(.plain)
         } footer: {
-            Text("仅在检查更新或手动启用云同步时发起网络请求，绝不向第三方上传隐私数据。")
+            Text("仅在检查更新或手动开启多端同步时发起网络请求，本地知识库默认完全离线保存。")
         }
         .tint(Theme.monoToggleTint(colorScheme))
     }
 
-    @ViewBuilder
-    private func updateActionRow(_ updater: UpdateChecker) -> some View {
-        switch updater.state {
-        case .idle, .upToDate, .failed:
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    Task { await updater.check() }
-                } label: {
-                    HStack {
-                        SettingsRowLabel(title: "检查软件更新", systemImage: "arrow.down.circle")
-                        Spacer()
-                        statusBadge(updater)
-                    }
-                }
-                .buttonStyle(.plain)
+    private func isBusy(_ state: UpdateChecker.State) -> Bool {
+        switch state {
+        case .checking, .downloading, .installing: true
+        default: false
+        }
+    }
 
-                if case .failed(let message) = updater.state {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    private func formatVersionAndSize(_ release: ReleaseInfo) -> String {
+        if let size = release.platformPackageSizeText {
+            return "v\(release.version.description) · \(size)"
+        }
+        return "v\(release.version.description)"
+    }
+
+    @ViewBuilder
+    private func statusLine(_ updater: UpdateChecker) -> some View {
+        switch updater.state {
+        case .idle:
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.primary)
+                Text("点击「检查更新」获取最新版本与安装包")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         case .checking:
-            HStack {
-                SettingsRowLabel(title: "正在检查更新…", systemImage: "arrow.down.circle")
-                Spacer()
-                ProgressView().controlSize(.small)
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在检查最新版本…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        case .upToDate(let release):
+            let detail = release.map { "（\(formatVersionAndSize($0))）" } ?? "（v\(updater.currentVersion.description)）"
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.primary)
+                Text("当前已是最新版本 \(detail)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         case .available(let release):
-            availableView(release, updater: updater)
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                Text("发现新版本（\(formatVersionAndSize(release))）")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+            }
         case .downloading(let fraction):
             VStack(alignment: .leading, spacing: 6) {
-                SettingsRowLabel(title: "正在下载新版本安装包…", systemImage: "arrow.down.circle.fill")
+                HStack {
+                    Text("正在下载安装包…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(max(0, min(1, fraction)) * 100))%")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 ProgressView(value: fraction)
                     .tint(.primary)
             }
-        case .downloadedIPA(let release, let ipaURL):
-            VStack(alignment: .leading, spacing: 10) {
-                SettingsRowLabel(title: "已下载 Memtree \(release.version.description) (iOS IPA)", systemImage: "checkmark.circle.fill")
-                HStack(spacing: 10) {
-                    ShareLink(item: ipaURL) {
-                        Label("通过系统分享安装（AltStore / SideStore / 文件）", systemImage: "square.and.arrow.up")
-                            .font(.footnote.weight(.semibold))
-                    }
-                    .nativeGlassButton(prominent: true)
-
-                    Button("重新检查") {
-                        Task { await updater.check() }
-                    }
-                    .nativeGlassButton()
-                    .controlSize(.small)
-                }
+        case .downloadedIPA(let release, _):
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.green)
+                Text("已下载安装包（\(formatVersionAndSize(release))）")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 4)
         case .installing:
-            HStack {
-                SettingsRowLabel(title: "正在安装，即将自动重启…", systemImage: "gearshape.2")
-                Spacer()
-                ProgressView().controlSize(.small)
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在安装更新，即将自动重启…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        case .failed(let message):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.orange)
+                    .padding(.top, 2)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     @ViewBuilder
-    private func statusBadge(_ updater: UpdateChecker) -> some View {
+    private func primaryDownloadAction(_ updater: UpdateChecker, softFill: Color) -> some View {
         switch updater.state {
-        case .upToDate(let release):
-            let statusLabel: String = release.map { "已是最新 (\($0.version.description))" } ?? "已是最新版本"
-            Text(verbatim: statusLabel)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        case .failed:
-            Text("重试")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.primary)
-        default:
-            if let last = updater.lastCheck {
-                Text(last.formatted(.relative(presentation: .named)))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+        case .downloadedIPA(_, let ipaURL):
+            ShareLink(item: ipaURL) {
+                HStack(spacing: 7) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("通过系统分享安装安装包")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(Theme.monoOnInk(colorScheme))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Theme.monoInk(colorScheme))
+                )
             }
+            .buttonStyle(.plain)
+
+        default:
+            let hasNewVersion: Bool = {
+                if case .available = updater.state { return true }
+                return false
+            }()
+            #if os(macOS)
+            let buttonTitle = hasNewVersion ? "立即下载并更新" : "直连下载当前安装包"
+            #else
+            let buttonTitle = hasNewVersion ? "直连下载新版本 IPA" : "直连下载当前 IPA"
+            #endif
+
+            Button {
+                Task { await triggerDirectDownload(updater) }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(buttonTitle)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(hasNewVersion ? Theme.monoOnInk(colorScheme) : Color.primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(hasNewVersion ? Theme.monoInk(colorScheme) : softFill)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy(updater.state))
         }
     }
 
-    @ViewBuilder
-    private func availableView(_ release: ReleaseInfo, updater: UpdateChecker) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SettingsRowLabel(title: "发现新版本 \(release.version.description)", systemImage: "arrow.down.app")
-                Spacer()
-            }
-            if !release.notes.isEmpty {
-                ScrollView {
-                    Text(LocalizedStringKey(release.notes))
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .frame(maxHeight: 150)
-            }
-            HStack(spacing: 10) {
-                #if os(macOS)
-                Button("下载并安装") {
-                    Task {
-                        if release.hasMacArchive {
-                            await updater.installUpdate(release)
-                        } else {
-                            await updater.downloadAndOpenMacDMG(release)
-                        }
-                    }
-                }
-                .nativeGlassButton(prominent: true)
-                .disabled(!release.hasMacArchive && !release.hasMacDiskImage)
-
-                if release.hasMacDiskImage {
-                    Button("下载 DMG") {
-                        Task { await updater.downloadAndOpenMacDMG(release) }
-                    }
-                    .nativeGlassButton()
-                }
-                #else
-                if release.hasIOSPackage {
-                    Button("下载 IPA 更新包") {
-                        Task { await updater.downloadIOSPackage(release) }
-                    }
-                    .nativeGlassButton(prominent: true)
-                }
-                Button("AltStore 源") {
-                    openURL(UpdateChecker.altStoreAddSourceURL)
-                }
-                .nativeGlassButton()
-                #endif
-
-                Button("发布说明") {
-                    openURL(release.pageURL)
-                }
-                .nativeGlassButton()
-
-                Spacer()
-                Button("跳过") { updater.skip(release) }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.plain)
+    private func triggerDirectDownload(_ updater: UpdateChecker) async {
+        var targetRelease: ReleaseInfo?
+        switch updater.state {
+        case .available(let release):
+            targetRelease = release
+        case .upToDate(let release):
+            targetRelease = release
+        default:
+            await updater.check(userInitiated: true)
+            switch updater.state {
+            case .available(let release):
+                targetRelease = release
+            case .upToDate(let release):
+                targetRelease = release
+            default:
+                targetRelease = nil
             }
         }
-        .padding(.vertical, 4)
+        guard let release = targetRelease else { return }
+        #if os(macOS)
+        if case .available = updater.state, release.hasMacArchive {
+            await updater.installUpdate(release)
+        } else if release.hasMacDiskImage {
+            await updater.downloadAndOpenMacDMG(release)
+        } else if release.hasMacArchive {
+            await updater.installUpdate(release)
+        }
+        #else
+        if release.hasIOSPackage {
+            await updater.downloadIOSPackage(release)
+        }
+        #endif
     }
 }
 

@@ -849,6 +849,9 @@ final class PinchPanCamera {
         settleTask?.cancel()
         settleTask = nil
         isGestureActive = false
+        isPopoverSuppressedByGesture = false
+        gestureSamplesSincePopoverArm = 0
+        gestureTravelSincePopoverArm = 0
         guard viewportSize.width > 8, viewportSize.height > 8 else { return }
         let safeVP = CGSize(width: max(1, round(viewportSize.width)), height: max(1, round(viewportSize.height)))
         snapshot = GestureFrameSnapshot(
@@ -1283,6 +1286,8 @@ final class MacDirectCanvasNSView: NSView {
         onFocalZoomFactor?(factor, localPoint(for: event))
         if event.phase == .ended || event.phase == .cancelled {
             onGestureEnded?()
+        } else {
+            scheduleDiscreteWheelEnd()
         }
     }
 
@@ -1302,7 +1307,7 @@ final class MacDirectCanvasNSView: NSView {
             if event.phase == .ended || event.phase == .cancelled {
                 discreteWheelSettleWorkItem?.cancel()
                 onGestureEnded?()
-            } else if !event.hasPreciseScrollingDeltas && event.momentumPhase.isEmpty {
+            } else {
                 scheduleDiscreteWheelEnd()
             }
             return
@@ -1314,13 +1319,14 @@ final class MacDirectCanvasNSView: NSView {
         let mult: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
         onPanDelta?(event.scrollingDeltaX * mult, event.scrollingDeltaY * mult)
 
-        let endedDirect = (event.phase == .ended || event.phase.isEmpty == false && event.phase == .cancelled) && event.momentumPhase.isEmpty
+        let endedDirect = (event.phase == .ended || (!event.phase.isEmpty && event.phase == .cancelled)) && event.momentumPhase.isEmpty
         let endedMomentum = event.momentumPhase == .ended || event.momentumPhase == .cancelled
-        let discreteWheel = !event.hasPreciseScrollingDeltas && event.phase.isEmpty && event.momentumPhase.isEmpty
         if endedDirect || endedMomentum {
             discreteWheelSettleWorkItem?.cancel()
             onGestureEnded?()
-        } else if discreteWheel {
+        } else {
+            // Universal inactivity watchdog: guarantees `onGestureEnded` fires even if macOS drops
+            // a trackpad `.ended` / momentum event or the user interrupts momentum with a click.
             scheduleDiscreteWheelEnd()
         }
     }
@@ -1355,6 +1361,8 @@ final class MacDirectCanvasNSView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         guard isActive else { return }
+        discreteWheelSettleWorkItem?.cancel()
+        onGestureEnded?()
         let pt = localPoint(for: event)
         if let nodeID = hitTestableNodeAtScreen?(pt) {
             onRightClickNode?(nodeID, pt)
@@ -1363,6 +1371,11 @@ final class MacDirectCanvasNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard isActive else { return }
+        // Immediately end any lingering scroll/momentum gesture on pointer down so node clicks
+        // always render the floating action bar and note preview reliably.
+        discreteWheelSettleWorkItem?.cancel()
+        discreteWheelSettleWorkItem = nil
+        onGestureEnded?()
         let pt = localPoint(for: event)
         if event.modifierFlags.contains(.control), let nodeID = hitTestableNodeAtScreen?(pt) {
             onRightClickNode?(nodeID, pt)
@@ -1567,7 +1580,7 @@ final class IOSDirectCanvasUIView: UIView, UIGestureRecognizerDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
         if displayLink != nil {
-            stopMomentum(notifyEnd: false)
+            stopMomentum(notifyEnd: true)
         }
     }
 
@@ -1582,7 +1595,7 @@ final class IOSDirectCanvasUIView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func handleTap(_ gr: UITapGestureRecognizer) {
         guard isActive, gr.state == .ended else { return }
-        stopMomentum(notifyEnd: false)
+        stopMomentum(notifyEnd: true)
         onTapScreen?(gr.location(in: self))
     }
 

@@ -616,6 +616,83 @@ private struct InlineNoteEditorView: View {
     }
 }
 
+private struct InlineNodeTableEditorView: View {
+    @Binding var rows: [[String]]
+    @Binding var activeCell: (row: Int, col: Int)
+    let fontSize: CGFloat
+    let isDark: Bool
+    let accentColor: Color
+    let textColor: Color
+    let onLiveChange: () -> Void
+
+    private var colCount: Int {
+        max(1, rows.map(\.count).max() ?? 2)
+    }
+
+    var body: some View {
+        let gridStroke = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.16)
+        let headerBg = accentColor.opacity(isDark ? 0.24 : 0.14)
+        VStack(spacing: 0) {
+            ForEach(0..<rows.count, id: \.self) { r in
+                HStack(spacing: 0) {
+                    ForEach(0..<colCount, id: \.self) { c in
+                        let isSelectedCell = (activeCell.row == r && activeCell.col == c)
+                        TextField(
+                            r == 0 ? "列 \(c + 1)" : "内容",
+                            text: cellBinding(row: r, col: c),
+                            onEditingChanged: { editing in
+                                if editing { activeCell = (r, c) }
+                            }
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: max(10.5, fontSize), weight: r == 0 ? .semibold : .regular))
+                        .foregroundStyle(textColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .frame(minWidth: 56, maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            r == 0
+                                ? headerBg
+                                : (isSelectedCell ? accentColor.opacity(isDark ? 0.16 : 0.09) : Color.clear)
+                        )
+                        .overlay(
+                            Rectangle()
+                                .strokeBorder(
+                                    isSelectedCell ? MindMapCanvas.selectionSkyBlue : gridStroke,
+                                    lineWidth: isSelectedCell ? 1.5 : 0.6
+                                )
+                        )
+                        .onTapGesture {
+                            activeCell = (r, c)
+                        }
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(gridStroke, lineWidth: 0.9)
+        )
+    }
+
+    private func cellBinding(row: Int, col: Int) -> Binding<String> {
+        Binding(
+            get: {
+                guard rows.indices.contains(row), rows[row].indices.contains(col) else { return "" }
+                return rows[row][col]
+            },
+            set: { newVal in
+                guard rows.indices.contains(row) else { return }
+                while rows[row].count <= col { rows[row].append("") }
+                rows[row][col] = newVal
+                activeCell = (row, col)
+                onLiveChange()
+            }
+        )
+    }
+}
+
 // MARK: - Connectors & Trunk Stem Geometry
 
 enum MindMapEdges {
@@ -1876,12 +1953,9 @@ struct MindMapCanvas: View {
                 in: CGRect(x: cursorX, y: contentTop, width: availTitleWidth, height: ceil(titleMeasured.height) + 4)
             )
 
-            if style.hasNoteBadge {
-                let badgeSize: CGFloat = 16
-                let badgeX = min(cursorX + ceil(min(titleMeasured.width, availTitleWidth)) + 5, contentMaxX - badgeSize)
-                let firstLineH = min(ceil(titleMeasured.height), ceil(style.fontSize * 1.32))
-                let badgeY = contentTop + max(0, (firstLineH - badgeSize) * 0.5)
-                let badgeRect = CGRect(x: badgeX, y: badgeY, width: badgeSize, height: badgeSize)
+            let isNodeBeingEdited = (key != nil) && (key == editing || key == noteEditing)
+            if style.hasNoteBadge && !isNodeBeingEdited {
+                let badgeRect = Self.noteBadgeRect(nodeRect: r, style: style)
                 let noteTint = Color(hex: 0x10B981)
                 let badgeShape = Path(roundedRect: badgeRect, cornerRadius: 4)
                 nodeCtx.fill(badgeShape, with: .color(noteTint))
@@ -2187,11 +2261,22 @@ struct MindMapCanvas: View {
         }
     }
 
+    /// Deterministic far-right green note badge rect shared 1:1 by canvas drawing and tap hit-testing.
+    static func noteBadgeRect(nodeRect r: CGRect, style: MapNodeStyle) -> CGRect {
+        let badgeSize: CGFloat = 16
+        let badgeX = max(r.minX + style.padding.width, r.maxX - style.padding.width - badgeSize)
+        let firstLineH = ceil(style.fontSize * 1.32)
+        let contentTop = r.minY + style.padding.height
+        // Keep >= 9pt below top edge so it stays cleanly separated from any top-right orange card badge
+        let badgeY = max(r.minY + 9, contentTop + max(0, (firstLineH - badgeSize) * 0.5))
+        return CGRect(x: badgeX, y: badgeY, width: badgeSize, height: badgeSize)
+    }
+
     static func cardBadgeRect(for node: OutlineNode, nodeRect r: CGRect) -> CGRect? {
         if node.qaCardMode != .none {
-            return CGRect(x: r.maxX - 24, y: r.minY - 8, width: 19, height: 15)
+            return CGRect(x: r.maxX - 24, y: r.minY - 11, width: 19, height: 15)
         } else if ClozeParser.containsCloze(node.content) {
-            return CGRect(x: r.maxX - 22, y: r.minY - 8, width: 16, height: 16)
+            return CGRect(x: r.maxX - 22, y: r.minY - 11, width: 16, height: 16)
         }
         return nil
     }
@@ -2691,6 +2776,8 @@ struct MindMapView: View {
     @State private var previewNoteNodeID: RowID?
     @State private var previewCardNodeID: RowID?
     @State private var editingTableNodeID: RowID?
+    @State private var inlineTableRows: [[String]] = [["列 1", "列 2"], ["", ""]]
+    @State private var inlineTableActiveCell: (row: Int, col: Int) = (0, 0)
     @State private var initialEditSeed: String?
     @State private var liveWidths: [RowID: CGFloat] = [:]
 
@@ -2746,7 +2833,7 @@ struct MindMapView: View {
     }
 
     private var isAnyInlineEditorActive: Bool {
-        editing != nil || isEditingRootTitle || noteEditing != nil || editingRelationLabelID != nil || editingGroupID != nil
+        editing != nil || isEditingRootTitle || noteEditing != nil || editingTableNodeID != nil || editingRelationLabelID != nil || editingGroupID != nil
     }
 
     private func syncSceneLayout() -> MindMapLayout.Result {
@@ -2872,18 +2959,18 @@ struct MindMapView: View {
             mastery: store.mastery,
             heatmap: store.heatmap,
             showGrid: false,
-            selected: multiSelected.count > 1 ? nil : selected,
-            isRootSelected: isRootSelected && multiSelected.isEmpty && selected == nil,
-            highlight: highlightedSet,
+            selected: nil,
+            isRootSelected: false,
+            highlight: [],
             isSearchActive: (store.isSearchingMap && !searchQueryTrimmed.isEmpty) || isTagFilterActive,
             searchMatches: isTagFilterActive ? tagFilteredMatches : Set(searchMatchesList),
             activeSearchMatch: store.currentSearchMatchID,
             isRecallMode: store.isRecallMode,
             recallWeakOnly: recallWeakOnly,
             revealedRecallNodes: store.revealedRecallNodes,
-            editing: editing,
-            isEditingRootTitle: isEditingRootTitle,
-            noteEditing: noteEditing,
+            editing: nil,
+            isEditingRootTitle: false,
+            noteEditing: nil,
             selectedRelationID: selectedRelationID,
             editingRelationLabelID: editingRelationLabelID,
             arrowSourceID: arrowSourceID,
@@ -2900,7 +2987,6 @@ struct MindMapView: View {
         )
 
         let visualStamp = computeVisualStamp(
-            highlightedSet: highlightedSet,
             hoveredTargetID: hoveredTargetID,
             searchQueryTrimmed: searchQueryTrimmed
         )
@@ -2912,6 +2998,7 @@ struct MindMapView: View {
                 stageCanvas: stageCanvas,
                 effectiveRelations: effectiveRelations,
                 activePalette: activePalette,
+                highlightedSet: highlightedSet,
                 isMarqueeActive: isMarqueeActive,
                 visualStamp: visualStamp,
                 searchMatchesList: searchMatchesList,
@@ -2925,7 +3012,6 @@ struct MindMapView: View {
     }
 
     private func computeVisualStamp(
-        highlightedSet: Set<RowID>,
         hoveredTargetID: RowID?,
         searchQueryTrimmed: String
     ) -> Int {
@@ -2933,12 +3019,6 @@ struct MindMapView: View {
         visualHasher.combine(sceneGraph.layoutGeneration)
         visualHasher.combine(sceneGraph.paintGeneration)
         visualHasher.combine(asyncImageRevision)
-        visualHasher.combine(selected)
-        visualHasher.combine(isRootSelected)
-        visualHasher.combine(highlightedSet)
-        visualHasher.combine(editing)
-        visualHasher.combine(isEditingRootTitle)
-        visualHasher.combine(noteEditing)
         visualHasher.combine(selectedRelationID)
         visualHasher.combine(liveRelationOverride)
         visualHasher.combine(arrowSourceID)
@@ -2987,6 +3067,7 @@ struct MindMapView: View {
         stageCanvas: MindMapCanvas,
         effectiveRelations: [MindMapRelation],
         activePalette: MapPalette,
+        highlightedSet: Set<RowID>,
         isMarqueeActive: Bool,
         visualStamp: Int,
         safeBottomForPopovers: CGFloat,
@@ -3013,6 +3094,18 @@ struct MindMapView: View {
             .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
             .transaction { $0.animation = nil }
             .allowsHitTesting(false)
+
+            // Zero-re-rasterization 120Hz selection ring overlay: tapping or entering inline edit
+            // never invalidates the Metal-backed base map raster surface above.
+            if selected != nil || isRootSelected || !highlightedSet.isEmpty {
+                selectionRingScreenOverlay(
+                    layout: layout,
+                    stageCanvas: stageCanvas,
+                    highlightedSet: highlightedSet,
+                    vpSize: vpSize
+                )
+                .allowsHitTesting(false)
+            }
 
             directGestureSurface(
                 layout: layout,
@@ -3264,11 +3357,58 @@ struct MindMapView: View {
         }
     }
 
+    private func selectionRingScreenOverlay(
+        layout: MindMapLayout.Result,
+        stageCanvas: MindMapCanvas,
+        highlightedSet: Set<RowID>,
+        vpSize: CGSize
+    ) -> some View {
+        let primaryID: RowID? = multiSelected.count > 1 ? nil : selected
+        let rootSelected: Bool = isRootSelected && multiSelected.isEmpty && selected == nil
+        let s = camera.scale
+        let strokeColor = MindMapCanvas.selectionSkyBlue
+        let ringWidth = max(1.8, 2.2 * s)
+        let inset = -3.0 * s
+
+        return Canvas { ctx, _ in
+            if rootSelected, let f = layout.frames[nil] {
+                let r = camera.stageToScreen(f.rect)
+                let style = stageCanvas.style(for: nil, depth: f.depth)
+                let cr = (style.fullCapsule ? min(f.rect.height * 0.5, 42) : style.cornerRadius) * s
+                let ring = Path(roundedRect: r.insetBy(dx: inset, dy: inset), cornerRadius: cr + 3 * s)
+                ctx.stroke(ring, with: .color(strokeColor), lineWidth: ringWidth)
+            }
+
+            if let primaryID, let f = layout.frames[primaryID] {
+                let r = camera.stageToScreen(f.rect)
+                let style = stageCanvas.style(for: primaryID, depth: f.depth)
+                let cr = (style.fullCapsule ? min(f.rect.height * 0.5, 42) : style.cornerRadius) * s
+                let ring = Path(roundedRect: r.insetBy(dx: inset, dy: inset), cornerRadius: cr + 3 * s)
+                ctx.stroke(ring, with: .color(strokeColor), lineWidth: ringWidth)
+            }
+
+            if !highlightedSet.isEmpty {
+                for id in highlightedSet where id != primaryID {
+                    guard let f = layout.frames[id] else { continue }
+                    let r = camera.stageToScreen(f.rect)
+                    let style = stageCanvas.style(for: id, depth: f.depth)
+                    let cr = (style.fullCapsule ? min(f.rect.height * 0.5, 42) : style.cornerRadius) * s
+                    let ring = Path(roundedRect: r.insetBy(dx: inset, dy: inset), cornerRadius: cr + 3 * s)
+                    ctx.fill(ring, with: .color(strokeColor.opacity(0.08)))
+                    ctx.stroke(ring, with: .color(strokeColor), lineWidth: ringWidth)
+                }
+            }
+        }
+        .frame(width: vpSize.width, height: vpSize.height, alignment: .topLeading)
+        .transaction { $0.animation = nil }
+    }
+
     private func viewportWithHUDAndObservers(
         layout: MindMapLayout.Result,
         stageCanvas: MindMapCanvas,
         effectiveRelations: [MindMapRelation],
         activePalette: MapPalette,
+        highlightedSet: Set<RowID>,
         isMarqueeActive: Bool,
         visualStamp: Int,
         searchMatchesList: [RowID],
@@ -3285,6 +3425,7 @@ struct MindMapView: View {
             stageCanvas: stageCanvas,
             effectiveRelations: effectiveRelations,
             activePalette: activePalette,
+            highlightedSet: highlightedSet,
             isMarqueeActive: isMarqueeActive,
             visualStamp: visualStamp,
             safeBottomForPopovers: safeBottomForPopovers,
@@ -3432,14 +3573,6 @@ struct MindMapView: View {
                 allowsMultipleSelection: false,
                 onCompletion: handleImageImporterResult
             )
-            .sheet(isPresented: Binding(
-                get: { editingTableNodeID != nil },
-                set: { if !$0 { editingTableNodeID = nil } }
-            )) {
-                if let tid = editingTableNodeID {
-                    NodeTableEditorPopover(store: store, nodeID: tid)
-                }
-            }
             .sheet(isPresented: $showNoteWikiLinkPicker) {
                 if let database = app.database {
                     WikiLinkPickerSheet(database: database, excludeNodeID: noteEditing) { candidate in
@@ -3958,33 +4091,8 @@ struct MindMapView: View {
             }
         }
 
-        // 4b. Clickable Note Badge Targets when inline notes are hidden (`showNotes == false`)
-        if !camera.isGestureActive && !store.mapShowNotes && !isAnyInlineEditorActive && !store.isRecallMode {
-            ForEach(Array(layout.frames.keys.compactMap { $0 }), id: \.self) { nid in
-                if let node = store.tree[nid], node.hasNote, let frame = layout.frames[nid],
-                   frame.rect.insetBy(dx: -30, dy: -30).intersects(cullStage) {
-                    let style = stageCanvas.style(for: nid, depth: frame.depth)
-                    let badgeStage = exactNoteBadgeStageRect(for: nid, node: node, frame: frame, style: style)
-                    let screenPt = camera.stageToScreen(CGPoint(x: badgeStage.midX, y: badgeStage.midY))
-                    let badgeHitSize = max(30, 30 * s)
-                    Color.clear
-                        .frame(width: badgeHitSize, height: badgeHitSize)
-                        .contentShape(Circle())
-                        .position(screenPt)
-                        .help("点击预览节点备注")
-                        .highPriorityGesture(
-                            TapGesture().onEnded {
-                                previewCardNodeID = nil
-                                selected = nid
-                                camera.armPopoverFilter()
-                                withAnimation(.snappy(duration: 0.16)) {
-                                    previewNoteNodeID = (previewNoteNodeID == nid) ? nil : nid
-                                }
-                            }
-                        )
-                }
-            }
-        }
+        // 4b. Note badge taps are handled directly and deterministically in `handleCanvasSpatialTap`
+        // using `MindMapCanvas.noteBadgeRect` (zero SwiftUI/AppKit gesture race or double-toggling).
 
         // 4c. Clickable Todo Checkboxes & Link Pills (suppressed mid-gesture for zero-lag panning/zooming)
         if !camera.isGestureActive && !isAnyInlineEditorActive && !store.isRecallMode {
@@ -4031,7 +4139,7 @@ struct MindMapView: View {
         // 5. Single Screen-Space Native Text Editor Overlay (Mounted ONLY during active editing)
         if isEditingRootTitle, store.hoisted == nil, let rootFrame = layout.frames[nil] {
             activeRootEditorScreenOverlay(frame: rootFrame, stageCanvas: stageCanvas, palette: activePalette)
-        } else if let editID = editing ?? noteEditing, let frame = layout.frames[editID] {
+        } else if let editID = editing ?? noteEditing ?? editingTableNodeID, let frame = layout.frames[editID] {
             activeNodeEditorScreenOverlay(id: editID, frame: frame, stageCanvas: stageCanvas, palette: activePalette)
         }
     }
@@ -4099,10 +4207,6 @@ struct MindMapView: View {
                     viewportSize: viewportSize,
                     safeBottom: safeBottom,
                     isDarkCanvas: isDarkCanvas,
-                    onStartReview: {
-                        previewCardNodeID = nil
-                        app.startReview(.daily(documentID: store.documentID))
-                    },
                     onClose: {
                         previewCardNodeID = nil
                     }
@@ -4150,6 +4254,25 @@ struct MindMapView: View {
                     )
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
+                }
+            }
+        }
+
+        // 0d. Active Inline Table Editing Floating Controls Bar (row/col + cell styling + done)
+        if !store.isLocked,
+           let tableEditID = editingTableNodeID,
+           let tableFrame = layout.frames[tableEditID] {
+            let screenRect = camera.stageToScreen(tableFrame.rect)
+            if screenRect.intersects(CGRect(origin: .zero, size: viewportSize).insetBy(dx: -40, dy: -40)) {
+                MindMapAnchoredFloatingCallout(
+                    triggerScreenRect: screenRect,
+                    viewportSize: viewportSize,
+                    safeBottom: safeBottom,
+                    preferredPlacement: .top,
+                    isDarkCanvas: isDarkCanvas,
+                    cornerRadius: 12
+                ) {
+                    inlineTableFloatingToolbar(for: tableEditID)
                 }
             }
         }
@@ -4404,7 +4527,7 @@ struct MindMapView: View {
         )
         .padding(.horizontal, max(10, style.padding.width * s))
         .padding(.vertical, max(7, style.padding.height * s))
-        .frame(width: cardWidth, alignment: .leading)
+        .frame(width: cardWidth, minHeight: screenRect.height, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(shape)
         .background {
@@ -4443,6 +4566,7 @@ struct MindMapView: View {
         let screenRect = camera.stageToScreen(frame.rect)
         let isEditingTitle = editing == id
         let isEditingNote = noteEditing == id
+        let isEditingTable = editingTableNodeID == id
         let branch = palette.branchColor(frame.branchIndex)
         let rainbow = (!isRoot && store.mapRainbowScheme != .none)
             ? palette.rainbowNodeColors(depth: frame.depth, branchIndex: frame.branchIndex, isUnderline: style.underlineTopic)
@@ -4452,7 +4576,8 @@ struct MindMapView: View {
         let markers = node?.markerList ?? []
         let markerScale = max(0.85, s)
         let markerStripW: CGFloat = markers.isEmpty ? 0 : CGFloat(markers.count) * (18 * markerScale + 4) + 6
-        let minEditW: CGFloat = (isEditingNote ? 236 : 168) * max(1.0, s) + markerStripW
+        let tableCols = max(2, inlineTableRows.map(\.count).max() ?? 2)
+        let minEditW: CGFloat = (isEditingTable ? max(220, CGFloat(tableCols) * 76) : (isEditingNote ? 236 : 168)) * max(1.0, s) + markerStripW
         let cardWidth = max(screenRect.width, minEditW)
         let effectiveEditTextColor: Color = isRoot ? palette.rootText : (rainbow?.text ?? palette.text)
 
@@ -4512,7 +4637,19 @@ struct MindMapView: View {
                     .lineLimit(3)
             }
 
-            if isEditingNote {
+            if isEditingTable {
+                InlineNodeTableEditorView(
+                    rows: $inlineTableRows,
+                    activeCell: $inlineTableActiveCell,
+                    fontSize: max(10.5, 11.5 * s),
+                    isDark: palette.isDark,
+                    accentColor: rainbow?.line ?? branch,
+                    textColor: effectiveEditTextColor,
+                    onLiveChange: {
+                        saveInlineTableDraft(for: id)
+                    }
+                )
+            } else if isEditingNote {
                 let reservedNoteH = max(56, screenRect.height - max(32, style.fontSize * s * 1.5) - max(12, style.padding.height * s * 2) - 34)
                 InlineNoteEditorView(
                     nodeID: id,
@@ -4576,7 +4713,7 @@ struct MindMapView: View {
         }
         .padding(.horizontal, max(9, style.padding.width * s))
         .padding(.vertical, max(6, style.padding.height * s))
-        .frame(width: cardWidth, alignment: .leading)
+        .frame(width: cardWidth, minHeight: screenRect.height, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(shape)
         .background {
@@ -5086,50 +5223,25 @@ struct MindMapView: View {
         return true
     }
 
-    /// Computes the exact stage-coordinate rect of the green note badge icon drawn right after the node's title text,
-    /// matching `drawNodes` 1:1 even on wide / uniform-width nodes.
-    private func exactNoteBadgeStageRect(
-        for id: RowID,
-        node: OutlineNode,
-        frame: MindMapLayout.Frame,
-        style: MapNodeStyle
-    ) -> CGRect {
-        let r = frame.rect
-        let contentTop = r.minY + style.padding.height
-        let contentMaxX = r.maxX - style.padding.width
-        var cursorX = r.minX + style.padding.width
-        if node.isTodo { cursorX += 19 }
-        if !node.markerList.isEmpty {
-            cursorX += CGFloat(node.markerList.count) * 18 + 4
-        }
-        let numPrefix = store.tree.numberPrefix(for: id) ?? ""
-        let rawLabel = MindMapCanvas.nodeLabel(id, in: store.tree)
-        let titleDisplay = numPrefix.isEmpty ? rawLabel : "\(numPrefix) \(rawLabel)"
-        let plainTitle = InlineRichText.plainDisplayText(titleDisplay)
-        let availTitleWidth = max(24, contentMaxX - cursorX - 20)
-        // Measure single-line width using platform font so wide/uniform-width nodes hit the exact badge position
-        #if os(macOS)
-        let weight: NSFont.Weight = style.isBold ? .bold : (style.isSemibold ? .semibold : .regular)
-        let font = NSFont.systemFont(ofSize: style.fontSize, weight: weight)
-        let measuredW = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
-        #else
-        let weight: UIFont.Weight = style.isBold ? .bold : (style.isSemibold ? .semibold : .regular)
-        let font = UIFont.systemFont(ofSize: style.fontSize, weight: weight)
-        let measuredW = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
-        #endif
-        let badgeSize: CGFloat = 16
-        let badgeX = min(cursorX + min(measuredW, availTitleWidth) + 5, contentMaxX - badgeSize)
-        let firstLineH = ceil(style.fontSize * 1.32)
-        let badgeY = contentTop + max(0, (firstLineH - badgeSize) * 0.5)
-        return CGRect(x: badgeX, y: badgeY, width: badgeSize, height: badgeSize)
-    }
-
     private func handleCanvasSpatialTap(
         at pt: CGPoint,
         in layout: MindMapLayout.Result,
         relations: [MindMapRelation],
         isMultiSelectModifier: Bool
     ) {
+        // Immediately settle any active/lingering scroll or momentum gesture on tap so floating
+        // action bars, resize handles, and note/card preview popovers ALWAYS appear reliably.
+        camera.cancelInertia()
+        if camera.isGestureActive {
+            camera.performCrispSettle(
+                viewportSize: lastKnownViewportSize,
+                layoutGeneration: sceneGraph.layoutGeneration,
+                paintGeneration: sceneGraph.paintGeneration
+            )
+        } else {
+            camera.armPopoverFilter()
+        }
+
         let now = Date.timeIntervalSinceReferenceDate
 
         // 0. Quick `+` child circle fallback (sibling `+` removed)
@@ -5169,6 +5281,39 @@ struct MindMapView: View {
                     selectNodeInstant(id)
                     withAnimation(.snappy(duration: 0.16)) {
                         previewCardNodeID = (previewCardNodeID == id) ? nil : id
+                    }
+                    return
+                }
+            }
+        }
+
+        // 0c. Check right-pinned green note badge taps when inline notes are hidden -> Note Preview Popover
+        if !isAnyInlineEditorActive, !store.isRecallMode, !store.mapShowNotes {
+            let noteProbe = CGRect(x: pt.x - 36, y: pt.y - 36, width: 72, height: 72)
+            for key in layout.collectVisibleKeys(intersecting: noteProbe, forceInclude: selected) {
+                guard let id = key, let node = store.tree[id], node.hasNote, let frame = layout.frames[key] else { continue }
+                let style = MapNodeStyle(
+                    depth: frame.depth,
+                    node: node,
+                    structure: store.mapStructure,
+                    theme: store.mapTheme,
+                    nodeShape: store.mapNodeShape,
+                    rainbowScheme: store.mapRainbowScheme,
+                    branchColorMode: store.mapBranchColorMode,
+                    showNotes: false,
+                    compact: store.mapCompact,
+                    numberPrefix: frame.depth == 0 ? nil : store.tree.numberPrefix(for: id)
+                )
+                let badgeRect = MindMapCanvas.noteBadgeRect(nodeRect: frame.rect, style: style)
+                if badgeRect.insetBy(dx: -10, dy: -10).contains(pt) {
+                    previewCardNodeID = nil
+                    lastTapTarget = .node(id)
+                    lastTapTimestamp = now
+                    selected = id
+                    store.focusedNodeID = id
+                    camera.armPopoverFilter()
+                    withAnimation(.snappy(duration: 0.16)) {
+                        previewNoteNodeID = (previewNoteNodeID == id) ? nil : id
                     }
                     return
                 }
@@ -5281,8 +5426,7 @@ struct MindMapView: View {
                !table.isEmpty,
                !store.isLocked,
                pt.y > rect.minY + 30 {
-                selectNodeInstant(id)
-                editingTableNodeID = id
+                beginInlineTableEditing(id)
                 return
             }
 
@@ -5362,6 +5506,9 @@ struct MindMapView: View {
         if noteEditing != nil && noteEditing != id {
             noteEditing = nil
         }
+        if editingTableNodeID != nil && editingTableNodeID != id {
+            commitInlineTableEdit()
+        }
         if previewNoteNodeID != nil && previewNoteNodeID != id {
             previewNoteNodeID = nil
         }
@@ -5413,6 +5560,7 @@ struct MindMapView: View {
 
     private func beginInlineNoteEditing(_ id: RowID) {
         guard let node = store.tree[id] else { return }
+        if editingTableNodeID != nil { commitInlineTableEdit() }
         arrowSourceID = nil
         arrowHoverStagePoint = nil
         isBoxSelecting = false
@@ -5445,8 +5593,152 @@ struct MindMapView: View {
         }
     }
 
+    private func beginInlineTableEditing(_ id: RowID) {
+        guard !store.isLocked, let node = store.tree[id] else { return }
+        arrowSourceID = nil
+        arrowHoverStagePoint = nil
+        isBoxSelecting = false
+        isRootSelected = false
+        isEditingRootTitle = false
+        selectedRelationID = nil
+        editingRelationLabelID = nil
+        selectedGroupID = nil
+        previewNoteNodeID = nil
+        previewCardNodeID = nil
+        multiSelected.removeAll()
+        initialEditSeed = nil
+        editing = nil
+        noteEditing = nil
+        selected = id
+        store.focusedNodeID = id
+        focused = false
+        if let existing = node.nodeTable, !existing.isEmpty {
+            inlineTableRows = existing.rows
+        } else {
+            let initial = [["列 1", "列 2"], ["", ""]]
+            inlineTableRows = initial
+            store.setNodeTable(id, table: MindMapNodeTable(rows: initial))
+        }
+        inlineTableActiveCell = (0, 0)
+        camera.armPopoverFilter()
+        editingTableNodeID = id
+    }
+
+    private func saveInlineTableDraft(for id: RowID) {
+        let colCount = max(1, inlineTableRows.map(\.count).max() ?? 2)
+        let normalized = inlineTableRows.map { row -> [String] in
+            var padded = row
+            while padded.count < colCount { padded.append("") }
+            return padded
+        }
+        store.setNodeTable(id, table: MindMapNodeTable(rows: normalized))
+    }
+
+    private func commitInlineTableEdit() {
+        if let tid = editingTableNodeID {
+            saveInlineTableDraft(for: tid)
+            editingTableNodeID = nil
+        }
+        if !isAnyInlineEditorActive && !store.isSearchingMap {
+            focused = true
+        }
+    }
+
+    private func applyInlineTableCellStyle(_ style: InlineRichStyleKind, for id: RowID) {
+        let r = inlineTableActiveCell.row
+        let c = inlineTableActiveCell.col
+        guard inlineTableRows.indices.contains(r) else { return }
+        while inlineTableRows[r].count <= c { inlineTableRows[r].append("") }
+        let cur = inlineTableRows[r][c]
+        guard !cur.isEmpty else { return }
+        inlineTableRows[r][c] = InlineRichText.applyStyle(style, to: cur, utf16Range: nil).newText
+        saveInlineTableDraft(for: id)
+    }
+
+    @ViewBuilder
+    private func inlineTableFloatingToolbar(for id: RowID) -> some View {
+        let colCount = max(1, inlineTableRows.map(\.count).max() ?? 2)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                tableBarBtn("+行") {
+                    guard inlineTableRows.count < 10 else { return }
+                    inlineTableRows.append(Array(repeating: "", count: colCount))
+                    saveInlineTableDraft(for: id)
+                }
+                tableBarBtn("-行") {
+                    guard inlineTableRows.count > 1 else { return }
+                    inlineTableRows.removeLast()
+                    inlineTableActiveCell.row = min(inlineTableActiveCell.row, inlineTableRows.count - 1)
+                    saveInlineTableDraft(for: id)
+                }
+                tableBarBtn("+列") {
+                    guard colCount < 6 else { return }
+                    for i in inlineTableRows.indices {
+                        inlineTableRows[i].append(i == 0 ? "列 \(colCount + 1)" : "")
+                    }
+                    saveInlineTableDraft(for: id)
+                }
+                tableBarBtn("-列") {
+                    guard colCount > 1 else { return }
+                    for i in inlineTableRows.indices where inlineTableRows[i].count > 1 {
+                        inlineTableRows[i].removeLast()
+                    }
+                    inlineTableActiveCell.col = min(inlineTableActiveCell.col, colCount - 2)
+                    saveInlineTableDraft(for: id)
+                }
+                Rectangle().fill(Color.white.opacity(0.18)).frame(width: 1, height: 14)
+                tableBarBtn("移除", tint: Color(hex: 0xFB7185)) {
+                    editingTableNodeID = nil
+                    store.setNodeTable(id, table: nil)
+                    focused = true
+                }
+                Button {
+                    commitInlineTableEdit()
+                } label: {
+                    Text("完成")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.black.opacity(0.88))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 4) {
+                tableBarBtn("B", bold: true) { applyInlineTableCellStyle(.bold, for: id) }
+                tableBarBtn("高亮", tint: Color(hex: 0xFBBF24)) { applyInlineTableCellStyle(.highlight, for: id) }
+                tableBarBtn("红字", tint: Color(hex: 0xF87171)) { applyInlineTableCellStyle(.redText, for: id) }
+                tableBarBtn("蓝字", tint: Color(hex: 0x60A5FA)) { applyInlineTableCellStyle(.blueText, for: id) }
+                tableBarBtn("绿字", tint: Color(hex: 0x34D399)) { applyInlineTableCellStyle(.greenText, for: id) }
+                tableBarBtn("清除", tint: Color.white.opacity(0.7)) {
+                    let r = inlineTableActiveCell.row
+                    let c = inlineTableActiveCell.col
+                    guard inlineTableRows.indices.contains(r), inlineTableRows[r].indices.contains(c) else { return }
+                    inlineTableRows[r][c] = InlineRichText.plainDisplayText(inlineTableRows[r][c])
+                    saveInlineTableDraft(for: id)
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+    }
+
+    private func tableBarBtn(_ title: String, tint: Color = .white, bold: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: bold ? .heavy : .semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.11), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func beginEditing(_ id: RowID?, seed: String? = nil) {
         guard !store.isLocked, let id, store.tree[id] != nil else { return }
+        if editingTableNodeID != nil { commitInlineTableEdit() }
         arrowSourceID = nil
         arrowHoverStagePoint = nil
         isBoxSelecting = false
@@ -5598,7 +5890,7 @@ struct MindMapView: View {
         let miniNatural = CGSize(width: layout.bounds.width + miniPad.x * 2, height: layout.bounds.height + miniPad.y * 2)
         let shiftedVis = visibleStage.offsetBy(dx: miniPad.x, dy: miniPad.y)
 
-        return VStack(alignment: .trailing, spacing: 8) {
+        return HStack(alignment: .bottom, spacing: 10) {
             if store.showMinimap {
                 MindMapMinimapView(
                     layout: layout,
@@ -5693,6 +5985,9 @@ struct MindMapView: View {
                             onPickImage: { id in
                                 imageTargetNodeID = id
                                 isPickingImage = true
+                            },
+                            onEditTable: { id in
+                                beginInlineTableEditing(id)
                             },
                             onDelete: { id in
                                 deleteNodeBranch(id)
@@ -6516,6 +6811,7 @@ struct MindMapView: View {
                 editing = nil
                 isEditingRootTitle = false
                 noteEditing = nil
+                if editingTableNodeID != nil { commitInlineTableEdit() }
                 editingRelationLabelID = nil
                 editingGroupID = nil
                 focused = true

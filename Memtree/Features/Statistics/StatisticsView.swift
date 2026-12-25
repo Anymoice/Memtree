@@ -109,7 +109,7 @@ struct StatisticsView: View {
                 }
                 .padding(.top, 80)
             } else {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(activeModules) { module in
                         moduleView(for: module)
                     }
@@ -785,43 +785,50 @@ private struct YearlyActivityHeatmapCard: View {
                                 }
                             }
 
-                            HStack(spacing: 3) {
-                                ForEach(Array(cols.enumerated()), id: \.offset) { colIdx, col in
-                                    VStack(spacing: 3) {
-                                        ForEach(0..<7, id: \.self) { rowIdx in
-                                            if let cell = col[rowIdx] {
-                                                let lv = level(for: cell)
-                                                let isSel = selectedDay == cell.day
-                                                RoundedRectangle(cornerRadius: 2.6, style: .continuous)
-                                                    .fill(cellColor(level: lv))
-                                                    .frame(width: 11, height: 11)
-                                                    .overlay {
-                                                        if isSel {
-                                                            RoundedRectangle(cornerRadius: 2.6, style: .continuous)
-                                                                .strokeBorder(Color.primary, lineWidth: 1.2)
-                                                        }
-                                                    }
-                                                    .onTapGesture {
-                                                        if selectedDay == cell.day {
-                                                            selectedDay = nil
-                                                        } else {
-                                                            selectedDay = cell.day
-                                                        }
-                                                    }
-                                            } else {
-                                                Color.clear.frame(width: 11, height: 11)
-                                            }
+                            let cellSide: CGFloat = 11
+                            let cellGap: CGFloat = 3
+                            let stride: CGFloat = cellSide + cellGap
+                            let gridWidth = max(cellSide, CGFloat(cols.count) * stride - cellGap)
+                            let gridHeight = CGFloat(7) * stride - cellGap
+
+                            Canvas { ctx, _ in
+                                for (colIdx, col) in cols.enumerated() {
+                                    let x = CGFloat(colIdx) * stride
+                                    for rowIdx in 0..<7 {
+                                        guard let cell = col[rowIdx] else { continue }
+                                        let y = CGFloat(rowIdx) * stride
+                                        let rect = CGRect(x: x, y: y, width: cellSide, height: cellSide)
+                                        let path = Path(roundedRect: rect, cornerRadius: 2.6)
+                                        ctx.fill(path, with: .color(cellColor(level: level(for: cell))))
+                                        if selectedDay == cell.day {
+                                            ctx.stroke(path, with: .color(Color.primary), lineWidth: 1.2)
                                         }
                                     }
-                                    .id(colIdx)
                                 }
                             }
+                            .frame(width: gridWidth, height: gridHeight)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                SpatialTapGesture()
+                                    .onEnded { value in
+                                        let colIdx = Int(floor(value.location.x / stride))
+                                        let rowIdx = Int(floor(value.location.y / stride))
+                                        guard colIdx >= 0, colIdx < cols.count, rowIdx >= 0, rowIdx < 7,
+                                              let cell = cols[colIdx][rowIdx] else { return }
+                                        if selectedDay == cell.day {
+                                            selectedDay = nil
+                                        } else {
+                                            selectedDay = cell.day
+                                        }
+                                    }
+                            )
+                            .id("heatmap-end")
                         }
                         .padding(.vertical, 2)
                     }
                     .onAppear {
                         if !cols.isEmpty {
-                            proxy.scrollTo(cols.count - 1, anchor: .trailing)
+                            proxy.scrollTo("heatmap-end", anchor: .trailing)
                         }
                     }
                 }

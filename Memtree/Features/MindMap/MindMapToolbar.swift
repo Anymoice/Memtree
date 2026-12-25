@@ -593,12 +593,12 @@ struct MindMapBottomBar: View {
     var onBatchMakeCardsForSelected: ([RowID]) -> Void = { _ in }
     var onDeleteSelectedNodes: ([RowID]) -> Void = { _ in }
     let onPickImage: (RowID) -> Void
+    var onEditTable: (RowID) -> Void = { _ in }
     let onDelete: (RowID) -> Void
 
     @State private var showStylePopover = false
     @State private var showMarkerPopover = false
     @State private var showLinkPopover = false
-    @State private var showTablePopover = false
 
     private var isDarkCanvas: Bool {
         store.mapTheme.palette.resolved(
@@ -856,19 +856,14 @@ struct MindMapBottomBar: View {
                 .help("为节点添加网页或文档链接")
 
                 Button {
-                    showTablePopover = true
+                    if let selected { onEditTable(selected) }
                 } label: {
                     let hasTable = (node?.nodeTable != nil)
                     iconCircle(symbol: "tablecells", isActive: hasTable, disabled: selected == nil)
                 }
                 .buttonStyle(.plain)
                 .disabled(selected == nil)
-                .sheet(isPresented: $showTablePopover) {
-                    if let selected {
-                        NodeTableEditorPopover(store: store, nodeID: selected)
-                    }
-                }
-                .help("在节点内插入或编辑表格")
+                .help("在节点内原地插入或编辑表格")
 
                 compactIconTool(
                     symbol: "photo",
@@ -935,32 +930,25 @@ struct MindMapBottomBar: View {
             .overlay(Capsule().strokeBorder(uniformBorderColor, lineWidth: 0.95))
         }
 
-        return Group {
+        return row
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .onChange(of: selected) { _, newValue in
+                if newValue == nil && showStylePopover {
+                    showStylePopover = false
+                }
+            }
+            .nativeGlassSurface(
+                in: Capsule(),
+                interactive: true,
+                overDarkCanvas: isDarkCanvas
+            )
+            .padding(.horizontal, 12)
             #if os(iOS)
-            ScrollView(.horizontal, showsIndicators: false) {
-                row
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 6)
             #else
-            row
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+            .padding(.bottom, 10)
             #endif
-        }
-        .onChange(of: selected) { _, newValue in
-            if newValue == nil && showStylePopover {
-                showStylePopover = false
-            }
-        }
-        .nativeGlassSurface(
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-            interactive: true,
-            overDarkCanvas: isDarkCanvas
-        )
-        .padding(.horizontal, 10)
-        .padding(.bottom, 10)
     }
 
     // MARK: Uniform Geometry Building Blocks
