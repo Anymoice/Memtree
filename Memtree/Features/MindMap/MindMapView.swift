@@ -3064,7 +3064,7 @@ struct MindMapView: View {
     // MARK: - Camera Framing, Focal Zoom & Minimap Navigation
 
     private func ensureNodeVisibleForInlineEdit(_ nodeID: RowID, extraBottomMargin: CGFloat) {
-        guard let layout = sceneGraph.cachedLayout, let f = layout.frames[nodeID] else { return }
+        guard let layout = sceneGraph.layoutResult, let f = layout.frames[nodeID] else { return }
         let vp = lastKnownViewportSize
         guard vp.width > 80, vp.height > 80 else { return }
         let screenRect = camera.stageToScreen(f.rect)

@@ -263,22 +263,25 @@ final class DocumentStore {
         }
     }
 
-    private static func firstChangedNodeID(from before: DocumentUndoSnapshot?, to after: DocumentUndoSnapshot) -> RowID? {
+    private static func firstChangedNodeID(
+        from before: OutlineRepository.DocumentUndoSnapshot?,
+        to after: OutlineRepository.DocumentUndoSnapshot
+    ) -> RowID? {
         guard let before else { return after.nodes.first?.id }
-        let beforeMap = Dictionary(uniqueKeysWithValues: before.nodes.compactMap { n in n.id.map { ($0, n) } })
+        var beforeMap: [RowID: OutlineNode] = [:]
+        beforeMap.reserveCapacity(before.nodes.count)
+        for node in before.nodes {
+            if let id = node.id {
+                beforeMap[id] = node
+            }
+        }
         for node in after.nodes {
             guard let id = node.id else { continue }
             guard let old = beforeMap[id] else { return id }
-            if old.content != node.content
-                || old.note != node.note
-                || old.parentID != node.parentID
-                || old.sortOrder != node.sortOrder
-                || old.textColor != node.textColor
-                || old.highlight != node.highlight
-                || old.markers != node.markers
-                || old.isDone != node.isDone {
-                return id
-            }
+            if old.content != node.content || old.note != node.note { return id }
+            if old.parentID != node.parentID || old.sortOrder != node.sortOrder { return id }
+            if old.textColor != node.textColor || old.highlight != node.highlight { return id }
+            if old.markers != node.markers || old.isDone != node.isDone { return id }
         }
         return nil
     }
