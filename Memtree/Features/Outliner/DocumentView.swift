@@ -477,7 +477,7 @@ struct DocumentView: View {
     }
 
     private var documentCardsToolbarButton: some View {
-        let counts = app.library.counts[store.documentID] ?? .empty
+        let counts = app.library.counts[store.documentID] ?? DeckCounts()
         return Button {
             showDocumentCardsSheet = true
         } label: {

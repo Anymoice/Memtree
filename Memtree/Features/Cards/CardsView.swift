@@ -1046,7 +1046,7 @@ private struct CardBrowserRowView: View, Equatable {
     let onToggleSuspend: () -> Void
     let onReset: () -> Void
 
-    static func == (lhs: CardBrowserRowView, rhs: CardBrowserRowView) -> Bool {
+    nonisolated static func == (lhs: CardBrowserRowView, rhs: CardBrowserRowView) -> Bool {
         lhs.row == rhs.row
             && lhs.flagLabel == rhs.flagLabel
             && lhs.isSelecting == rhs.isSelecting

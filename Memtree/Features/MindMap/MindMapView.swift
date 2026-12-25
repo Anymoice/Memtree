@@ -4527,7 +4527,8 @@ struct MindMapView: View {
         )
         .padding(.horizontal, max(10, style.padding.width * s))
         .padding(.vertical, max(7, style.padding.height * s))
-        .frame(width: cardWidth, minHeight: screenRect.height, alignment: .leading)
+        .frame(width: cardWidth, alignment: .leading)
+        .frame(minHeight: screenRect.height, alignment: .center)
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(shape)
         .background {
@@ -4713,7 +4714,8 @@ struct MindMapView: View {
         }
         .padding(.horizontal, max(9, style.padding.width * s))
         .padding(.vertical, max(6, style.padding.height * s))
-        .frame(width: cardWidth, minHeight: screenRect.height, alignment: .leading)
+        .frame(width: cardWidth, alignment: .leading)
+        .frame(minHeight: screenRect.height, alignment: .center)
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(shape)
         .background {
@@ -5708,9 +5710,9 @@ struct MindMapView: View {
             HStack(spacing: 4) {
                 tableBarBtn("B", bold: true) { applyInlineTableCellStyle(.bold, for: id) }
                 tableBarBtn("高亮", tint: Color(hex: 0xFBBF24)) { applyInlineTableCellStyle(.highlight, for: id) }
-                tableBarBtn("红字", tint: Color(hex: 0xF87171)) { applyInlineTableCellStyle(.redText, for: id) }
-                tableBarBtn("蓝字", tint: Color(hex: 0x60A5FA)) { applyInlineTableCellStyle(.blueText, for: id) }
-                tableBarBtn("绿字", tint: Color(hex: 0x34D399)) { applyInlineTableCellStyle(.greenText, for: id) }
+                tableBarBtn("红字", tint: Color(hex: 0xF87171)) { applyInlineTableCellStyle(.color(0xE5484D), for: id) }
+                tableBarBtn("蓝字", tint: Color(hex: 0x60A5FA)) { applyInlineTableCellStyle(.color(0x3B82F6), for: id) }
+                tableBarBtn("绿字", tint: Color(hex: 0x34D399)) { applyInlineTableCellStyle(.color(0x16A34A), for: id) }
                 tableBarBtn("清除", tint: Color.white.opacity(0.7)) {
                     let r = inlineTableActiveCell.row
                     let c = inlineTableActiveCell.col
