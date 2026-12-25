@@ -38,11 +38,14 @@ extension AppModel {
     }
 }
 
-/// Shared native Apple "+" toolbar menu for creating a mind map, folder, importing mind maps, or importing Anki decks.
+/// Shared native Apple "+" toolbar menu for creating a mind map, folder, importing mind maps, PDF outlines, Anki decks, or opening knowledge tools.
 struct NewAndImportMenu: View {
     @Environment(AppModel.self) private var app
     let folderID: RowID?
     @Binding var prompt: NamePrompt?
+    @State private var showPDFImporter = false
+    @State private var showKnowledgeGraph = false
+    @State private var showPomodoro = false
 
     var body: some View {
         Menu {
@@ -68,9 +71,25 @@ struct NewAndImportMenu: View {
                 Label("导入思维导图", systemImage: "sparkles.rectangle.stack")
             }
             Button {
+                showPDFImporter = true
+            } label: {
+                Label("PDF 目录转思维导图", systemImage: "doc.text.magnifyingglass")
+            }
+            Button {
                 app.transfer.beginImport(into: folderID)
             } label: {
                 Label("导入 Anki 牌组", systemImage: "square.and.arrow.down")
+            }
+            Divider()
+            Button {
+                showKnowledgeGraph = true
+            } label: {
+                Label("全局知识图谱（双链星图）", systemImage: "network")
+            }
+            Button {
+                showPomodoro = true
+            } label: {
+                Label("专注番茄钟与今日成就", systemImage: "timer")
             }
             Divider()
             Button {
@@ -85,6 +104,31 @@ struct NewAndImportMenu: View {
             }
         } label: {
             Label("新建与导入", systemImage: "plus")
+        }
+        .sheet(isPresented: $showKnowledgeGraph) {
+            KnowledgeGraphSheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showPomodoro) {
+            FocusPomodoroSheet()
+                .environment(app)
+        }
+        .fileImporter(
+            isPresented: $showPDFImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                do {
+                    let doc = try PDFOutlineMindMapImporter.importPDF(at: url, into: app.outline, folderID: folderID)
+                    if let docID = doc.id {
+                        app.open(docID)
+                    }
+                    app.info("已从 PDF 目录生成导图「\(doc.title)」")
+                } catch {
+                    app.show(error)
+                }
+            }
         }
     }
 }

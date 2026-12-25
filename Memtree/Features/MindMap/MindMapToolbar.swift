@@ -638,13 +638,12 @@ struct MindMapBottomBar: View {
     // MARK: Marquee Multi-Selection Linked Bar (`image3.png`)
 
     private var multiSelectDock: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 6) {
-                Label("已框选 \(multiSelected.count) 个节点", systemImage: "selection.pin.in.out")
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                Label("已选 \(multiSelected.count) 项", systemImage: "selection.pin.in.out")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color(hex: 0x2AA8F2))
-                Spacer(minLength: 6)
-                Button("取消选择") {
+                Button("取消") {
                     onCancelModes()
                 }
                 .font(.caption.weight(.semibold))
@@ -653,7 +652,7 @@ struct MindMapBottomBar: View {
             }
             .padding(.horizontal, 4)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 uniformActionCapsule(
                     title: "外框描述",
                     symbol: "rectangle.dashed",
@@ -1212,6 +1211,7 @@ struct NodeTableEditorPopover: View {
         ["列 1", "列 2"],
         ["", ""]
     ]
+    @State private var activeCell: (row: Int, col: Int) = (0, 0)
 
     private var colCount: Int {
         max(1, rows.map(\.count).max() ?? 2)
@@ -1220,7 +1220,7 @@ struct NodeTableEditorPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("节点表格", systemImage: "tablecells")
+                Label("编辑节点表格", systemImage: "tablecells")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text("\(rows.count) 行 × \(colCount) 列")
@@ -1264,22 +1264,58 @@ struct NodeTableEditorPopover: View {
                 .disabled(colCount <= 1)
             }
 
+            // Cell text styling bar for active cell
+            HStack(spacing: 5) {
+                Text("单元格样式")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                cellStyleButton("B", tint: .primary, bold: true) {
+                    applyStyleToActiveCell(.bold)
+                }
+                cellStyleButton("高亮", tint: Color(hex: 0xD97706)) {
+                    applyStyleToActiveCell(.highlight)
+                }
+                cellStyleButton("红字", tint: Color(hex: 0xE53935)) {
+                    applyStyleToActiveCell(.color(0xE53935))
+                }
+                cellStyleButton("蓝字", tint: Color(hex: 0x2563EB)) {
+                    applyStyleToActiveCell(.color(0x2563EB))
+                }
+                cellStyleButton("绿字", tint: Color(hex: 0x10B981)) {
+                    applyStyleToActiveCell(.color(0x10B981))
+                }
+                cellStyleButton("清除", tint: .secondary) {
+                    clearActiveCellStyle()
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
             ScrollView([.horizontal, .vertical]) {
                 VStack(spacing: 4) {
                     ForEach(rows.indices, id: \.self) { r in
                         HStack(spacing: 4) {
                             ForEach(0..<colCount, id: \.self) { c in
+                                let isSelected = activeCell.row == r && activeCell.col == c
                                 TextField(r == 0 ? "表头" : "内容", text: cellBinding(row: r, col: c))
                                     .font(r == 0 ? .caption.weight(.semibold) : .caption)
                                     .textFieldStyle(.roundedBorder)
-                                    .frame(width: 82)
+                                    .frame(width: 90)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.2)
+                                    )
+                                    .onTapGesture {
+                                        activeCell = (r, c)
+                                    }
                             }
                         }
                     }
                 }
                 .padding(.vertical, 2)
             }
-            .frame(maxHeight: 200)
+            .frame(maxHeight: 220)
 
             HStack {
                 if store.tree[nodeID]?.nodeTable != nil {
@@ -1308,12 +1344,41 @@ struct NodeTableEditorPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(minWidth: 360)
         .onAppear {
             if let existing = store.tree[nodeID]?.nodeTable, !existing.isEmpty {
                 rows = existing.rows
             }
         }
+    }
+
+    private func cellStyleButton(_ title: String, tint: Color, bold: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: bold ? .heavy : .semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(tint.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func applyStyleToActiveCell(_ style: InlineRichStyleKind) {
+        let r = activeCell.row
+        let c = activeCell.col
+        guard rows.indices.contains(r) else { return }
+        while rows[r].count <= c { rows[r].append("") }
+        let cur = rows[r][c]
+        guard !cur.isEmpty else { return }
+        rows[r][c] = InlineRichText.applyStyle(style, to: cur, utf16Range: nil).newText
+    }
+
+    private func clearActiveCellStyle() {
+        let r = activeCell.row
+        let c = activeCell.col
+        guard rows.indices.contains(r), rows[r].indices.contains(c) else { return }
+        rows[r][c] = InlineRichText.plainDisplayText(rows[r][c])
     }
 
     private func cellBinding(row: Int, col: Int) -> Binding<String> {
@@ -1326,6 +1391,7 @@ struct NodeTableEditorPopover: View {
                 guard rows.indices.contains(row) else { return }
                 while rows[row].count <= col { rows[row].append("") }
                 rows[row][col] = newValue
+                activeCell = (row, col)
             }
         )
     }

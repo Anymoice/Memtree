@@ -518,6 +518,7 @@ final class FolderSyncController {
     private static let bookmarkKey = "foldersync.bookmarkData"
     private static let directPathKey = "foldersync.directFolderPath"
     private static let autoSubfolderKey = "foldersync.useMemtreeSubfolder"
+    private static let singleFileModeKey = "foldersync.isSingleFile"
     private static let folderDisplayKey = "foldersync.folderDisplayName"
     private static let autoSyncKey = "foldersync.autoSync"
     private static let lastSyncKey = "foldersync.lastSyncTimestamp"
@@ -536,6 +537,7 @@ final class FolderSyncController {
     private(set) var folderDisplayName: String
     private(set) var status: SyncChannelState = .unconfigured
     private(set) var hasBookmark: Bool = false
+    private(set) var isSingleFileMode: Bool = false
 
     var autoSyncEnabled: Bool {
         didSet { defaults.set(autoSyncEnabled, forKey: Self.autoSyncKey) }
@@ -548,6 +550,7 @@ final class FolderSyncController {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.folderDisplayName = defaults.string(forKey: Self.folderDisplayKey) ?? ""
+        self.isSingleFileMode = defaults.bool(forKey: Self.singleFileModeKey)
         if defaults.object(forKey: Self.autoSyncKey) == nil {
             self.autoSyncEnabled = true
         } else {
@@ -614,17 +617,86 @@ final class FolderSyncController {
         defaults.removeObject(forKey: Self.bookmarkKey)
         defaults.set(folderURL.path, forKey: Self.directPathKey)
         defaults.set(false, forKey: Self.autoSubfolderKey)
+        defaults.set(false, forKey: Self.singleFileModeKey)
         defaults.set(displayName, forKey: Self.folderDisplayKey)
         hasBookmark = true
+        isSingleFileMode = false
         folderDisplayName = displayName
         status = .idle(nil)
         Task { await syncNow() }
         return .connected(displayName: displayName)
     }
 
+    /// Binds a single `memtree-sync-v1.json` file directly in iCloud Drive.
+    /// This bypasses iOS 18/26 sideloaded `.folder` picker restrictions while staying 100% compatible
+    /// with macOS's `iCloud Drive/Memtree/memtree-sync-v1.json` folder sync.
+    @discardableResult
+    func bindSyncFile(url: URL) -> Bool {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+
+        do {
+            #if os(macOS)
+            let bookmark = try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+            #else
+            var bookmarkData: Data?
+            var coordError: NSError?
+            let coordinator = NSFileCoordinator()
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
+                bookmarkData = (try? coordinatedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+                    ?? (try? coordinatedURL.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil))
+            }
+            let bookmark: Data
+            if let data = bookmarkData {
+                bookmark = data
+            } else {
+                bookmark = try (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+                    ?? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+            }
+            #endif
+            defaults.set(bookmark, forKey: Self.bookmarkKey)
+            defaults.set(url.path, forKey: Self.directPathKey)
+            defaults.set(false, forKey: Self.autoSubfolderKey)
+            defaults.set(true, forKey: Self.singleFileModeKey)
+            hasBookmark = true
+            isSingleFileMode = true
+            let display = "iCloud / \(url.lastPathComponent)"
+            folderDisplayName = display
+            defaults.set(display, forKey: Self.folderDisplayKey)
+            status = .idle(nil)
+            Task { await syncNow() }
+            return true
+        } catch {
+            status = .failed("无法保存 iCloud 同步文件权限：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Creates a temporary `memtree-sync-v1.json` snapshot file ready to be exported into
+    /// `iCloud Drive/Memtree` via `UIDocumentPickerViewController(forExporting:asCopy:false)`.
+    func prepareExportableSyncFile() throws -> URL {
+        guard let db = database else {
+            throw NSError(domain: "MemtreeSync", code: 1, userInfo: [NSLocalizedDescriptionKey: "数据库尚未就绪"])
+        }
+        let repo = SyncRepository(db)
+        var snapshot = try repo.exportSnapshot()
+        if let mediaDir = try? AppPaths.mediaDirectory() {
+            snapshot.mediaManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        let data = try encoder.encode(snapshot)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(Self.snapshotFilename, isDirectory: false)
+        try data.write(to: tempURL, options: .atomic)
+        return tempURL
+    }
+
     @discardableResult
     func bindFolder(url rawURL: URL) -> Bool {
-        // If user accidentally picked `memtree-sync-v1.json` directly, resolve its parent folder.
+        // If user picked `memtree-sync-v1.json` directly on iOS, switch to single-file mode automatically.
         var url = rawURL
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
@@ -632,7 +704,11 @@ final class FolderSyncController {
         }
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue {
+            #if os(iOS)
+            return bindSyncFile(url: url)
+            #else
             url = url.deletingLastPathComponent()
+            #endif
         }
 
         // Automatically retrieve or create a `Memtree` folder if user selected iCloud Drive root or another parent folder.
@@ -667,7 +743,9 @@ final class FolderSyncController {
             defaults.set(bookmark, forKey: Self.bookmarkKey)
             defaults.set(url.path, forKey: Self.directPathKey)
             defaults.set(useSubfolder, forKey: Self.autoSubfolderKey)
+            defaults.set(false, forKey: Self.singleFileModeKey)
             hasBookmark = true
+            isSingleFileMode = false
             let baseName = url.lastPathComponent.isEmpty ? "iCloud 云盘" : url.lastPathComponent
             let display = useSubfolder ? "\(baseName) / \(Self.defaultFolderName)" : baseName
             folderDisplayName = display
@@ -680,7 +758,9 @@ final class FolderSyncController {
             defaults.removeObject(forKey: Self.bookmarkKey)
             defaults.set(effectiveDir.path, forKey: Self.directPathKey)
             defaults.set(false, forKey: Self.autoSubfolderKey)
+            defaults.set(false, forKey: Self.singleFileModeKey)
             hasBookmark = true
+            isSingleFileMode = false
             let display = "iCloud 云盘 / \(Self.defaultFolderName)"
             folderDisplayName = display
             defaults.set(display, forKey: Self.folderDisplayKey)
@@ -694,9 +774,11 @@ final class FolderSyncController {
         defaults.removeObject(forKey: Self.bookmarkKey)
         defaults.removeObject(forKey: Self.directPathKey)
         defaults.removeObject(forKey: Self.autoSubfolderKey)
+        defaults.removeObject(forKey: Self.singleFileModeKey)
         defaults.removeObject(forKey: Self.folderDisplayKey)
         defaults.removeObject(forKey: Self.lastSyncKey)
         hasBookmark = false
+        isSingleFileMode = false
         folderDisplayName = ""
         status = .unconfigured
     }
@@ -704,7 +786,7 @@ final class FolderSyncController {
     func syncNow() async {
         guard let db = database, isConfigured, !status.isBusy else { return }
 
-        status = .syncing("正在同步 iCloud「Memtree」…")
+        status = .syncing(isSingleFileMode ? "正在同步 iCloud 单文件…" : "正在同步 iCloud「Memtree」…")
         do {
             let rootURL: URL
             var needsStopScope = false
@@ -730,7 +812,7 @@ final class FolderSyncController {
                 }
                 rootURL = resolved
             } else if let directPath = defaults.string(forKey: Self.directPathKey), !directPath.isEmpty {
-                rootURL = URL(fileURLWithPath: directPath, isDirectory: true)
+                rootURL = URL(fileURLWithPath: directPath, isDirectory: !isSingleFileMode)
             } else {
                 status = .unconfigured
                 return
@@ -740,22 +822,40 @@ final class FolderSyncController {
                 if needsStopScope { rootURL.stopAccessingSecurityScopedResource() }
             }
 
-            let useSubfolder = defaults.bool(forKey: Self.autoSubfolderKey)
-            let folderURL = useSubfolder
-                ? rootURL.appendingPathComponent(Self.defaultFolderName, isDirectory: true)
-                : rootURL
-            try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            let singleFile = isSingleFileMode
+            let folderURL: URL
+            let fileURL: URL
+            if singleFile {
+                fileURL = rootURL
+                folderURL = rootURL.deletingLastPathComponent()
+            } else {
+                let useSubfolder = defaults.bool(forKey: Self.autoSubfolderKey)
+                folderURL = useSubfolder
+                    ? rootURL.appendingPathComponent(Self.defaultFolderName, isDirectory: true)
+                    : rootURL
+                try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+                fileURL = folderURL.appendingPathComponent(Self.snapshotFilename, isDirectory: false)
+            }
 
-            let fileURL = folderURL.appendingPathComponent(Self.snapshotFilename, isDirectory: false)
             #if os(macOS) || os(iOS)
             try? FileManager.default.startDownloadingUbiquitousItem(at: fileURL)
             #endif
 
-            let remoteData: Data? = if FileManager.default.fileExists(atPath: fileURL.path) {
-                try Data(contentsOf: fileURL)
-            } else {
-                nil
+            var remoteData: Data?
+            var readCoordError: NSError?
+            var readThrowError: Error?
+            let readCoordinator = NSFileCoordinator()
+            readCoordinator.coordinate(readingItemAt: fileURL, options: [], error: &readCoordError) { coordURL in
+                if FileManager.default.fileExists(atPath: coordURL.path) {
+                    do {
+                        remoteData = try Data(contentsOf: coordURL)
+                    } catch {
+                        readThrowError = error
+                    }
+                }
             }
+            if let readCoordError { throw readCoordError }
+            if let readThrowError { throw readThrowError }
 
             let remoteSnapshot: SyncSnapshot?
             if let remoteData, !remoteData.isEmpty {
@@ -771,32 +871,34 @@ final class FolderSyncController {
             let mergedData = try await Task.detached(priority: .userInitiated) {
                 let repo = SyncRepository(db)
                 if let remoteSnapshot {
-                    PreSyncConflictBackup.saveBeforeMerge(repo: repo, remote: remoteSnapshot, channel: "folder")
+                    PreSyncConflictBackup.saveBeforeMerge(repo: repo, remote: remoteSnapshot, channel: singleFile ? "icloud-file" : "folder")
                 }
                 var (unified, _) = try repo.mergeSnapshot(remoteSnapshot)
                 let localManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: mediaDir)) ?? []
-                let remoteManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: remoteMediaDir)) ?? []
-                let (toUpload, toDownload) = SyncRepository.diffMediaManifests(local: localManifest, remote: remoteManifest)
-                let fm = FileManager.default
-                if !toUpload.isEmpty {
-                    try? fm.createDirectory(at: remoteMediaDir, withIntermediateDirectories: true)
-                    for item in toUpload {
-                        let src = mediaDir.appendingPathComponent(item.filename)
-                        let dst = remoteMediaDir.appendingPathComponent(item.filename)
-                        if let data = try? Data(contentsOf: src) {
-                            try? data.write(to: dst, options: .atomic)
+                if !singleFile {
+                    let remoteManifest = (try? SyncRepository.buildMediaManifest(mediaDirectory: remoteMediaDir)) ?? []
+                    let (toUpload, toDownload) = SyncRepository.diffMediaManifests(local: localManifest, remote: remoteManifest)
+                    let fm = FileManager.default
+                    if !toUpload.isEmpty {
+                        try? fm.createDirectory(at: remoteMediaDir, withIntermediateDirectories: true)
+                        for item in toUpload {
+                            let src = mediaDir.appendingPathComponent(item.filename)
+                            let dst = remoteMediaDir.appendingPathComponent(item.filename)
+                            if let data = try? Data(contentsOf: src) {
+                                try? data.write(to: dst, options: .atomic)
+                            }
                         }
                     }
-                }
-                if !toDownload.isEmpty {
-                    for item in toDownload {
-                        let src = remoteMediaDir.appendingPathComponent(item.filename)
-                        #if os(macOS) || os(iOS)
-                        try? fm.startDownloadingUbiquitousItem(at: src)
-                        #endif
-                        let dst = mediaDir.appendingPathComponent(item.filename)
-                        if let data = try? Data(contentsOf: src), !data.isEmpty {
-                            try? data.write(to: dst, options: .atomic)
+                    if !toDownload.isEmpty {
+                        for item in toDownload {
+                            let src = remoteMediaDir.appendingPathComponent(item.filename)
+                            #if os(macOS) || os(iOS)
+                            try? fm.startDownloadingUbiquitousItem(at: src)
+                            #endif
+                            let dst = mediaDir.appendingPathComponent(item.filename)
+                            if let data = try? Data(contentsOf: src), !data.isEmpty {
+                                try? data.write(to: dst, options: .atomic)
+                            }
                         }
                     }
                 }
@@ -806,12 +908,24 @@ final class FolderSyncController {
                 return try encoder.encode(unified)
             }.value
 
-            try mergedData.write(to: fileURL, options: .atomic)
+            var writeCoordError: NSError?
+            var writeThrowError: Error?
+            let writeCoordinator = NSFileCoordinator()
+            writeCoordinator.coordinate(writingItemAt: fileURL, options: .forReplacing, error: &writeCoordError) { coordURL in
+                do {
+                    try mergedData.write(to: coordURL, options: .atomic)
+                } catch {
+                    writeThrowError = error
+                }
+            }
+            if let writeCoordError { throw writeCoordError }
+            if let writeThrowError { throw writeThrowError }
+
             let now = Date.now
             defaults.set(now.timeIntervalSince1970, forKey: Self.lastSyncKey)
             status = .idle(now)
         } catch {
-            status = .failed("文件夹同步失败：\(error.localizedDescription)")
+            status = .failed("iCloud 同步失败：\(error.localizedDescription)")
         }
     }
 }

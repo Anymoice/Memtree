@@ -19,6 +19,9 @@ struct CardsView: View {
     @State private var showCardSettings = false
     @State private var showFilteredCram = false
     @State private var showStudyHeatmap = false
+    @State private var showAudioReview = false
+    @State private var showFSRSOptimizer = false
+    @State private var showLoadBalancer = false
 
     private struct ObservationKey: Equatable {
         var filter: BrowserFilter
@@ -68,6 +71,18 @@ struct CardsView: View {
         }
         .sheet(isPresented: $showStudyHeatmap) {
             StudyHeatmapAndMasterySheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showAudioReview) {
+            HandsFreeAudioReviewSheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showFSRSOptimizer) {
+            FSRSOptimizerSheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showLoadBalancer) {
+            ReviewLoadBalancerSheet()
                 .environment(app)
         }
         .task(id: ObservationKey(filter: filter, library: app.library)) {
@@ -917,19 +932,37 @@ struct CardsView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                showStudyHeatmap = true
+            Menu {
+                Button {
+                    showAudioReview = true
+                } label: {
+                    Label("听觉磨耳朵复习（语音连播）", systemImage: "headphones")
+                }
+                Button {
+                    showFilteredCram = true
+                } label: {
+                    Label("顽固错题本与多维自定义组卷", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                Divider()
+                Button {
+                    showStudyHeatmap = true
+                } label: {
+                    Label("学习热力图与掌握度看板", systemImage: "flame.fill")
+                }
+                Button {
+                    showFSRSOptimizer = true
+                } label: {
+                    Label("FSRS-5 个人记忆曲线拟合", systemImage: "chart.line.uptrend.xyaxis")
+                }
+                Button {
+                    showLoadBalancer = true
+                } label: {
+                    Label("未来 30 天复习负荷预测与均衡", systemImage: "waveform.path.ecg")
+                }
             } label: {
-                Label("学习热力图与掌握度", systemImage: "flame.fill")
+                Label("复习与分析工具", systemImage: "sparkles")
             }
-            .help("查看近 12 周复习热力图与掌握度分布")
-
-            Button {
-                showFilteredCram = true
-            } label: {
-                Label("顽固错题与组卷", systemImage: "line.3.horizontal.decrease.circle")
-            }
-            .help("顽固错题本与多维自定义临时组卷")
+            .help("听觉复习、错题组卷、热力图、FSRS-5 拟合与负荷预测")
 
             Button {
                 let targetDeck = filter.documentID.flatMap { id in

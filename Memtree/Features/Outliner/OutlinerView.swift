@@ -358,16 +358,34 @@ struct OutlineRowView: View {
         let noteSize: CGFloat = 14.0
         #endif
         let noteText = node.note ?? ""
-        return Text(noteText.isEmpty ? "备注（问答卡的答案）" : noteText)
-            .font(.system(size: noteSize))
-            .foregroundStyle(noteText.isEmpty ? Color.secondary.opacity(0.5) : Color.secondary)
-            .lineSpacing(2)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                store.focus(id, caret: .end, note: true)
+        return Group {
+            if !noteText.isEmpty && InlineRichText.containsInlineMarkup(noteText) {
+                let attr = MindMapAttributedTextCache.shared.attributedString(
+                    for: noteText,
+                    fontSize: noteSize,
+                    isBold: false,
+                    isSemibold: false,
+                    isItalic: false,
+                    isUnderline: false,
+                    isStrike: false,
+                    baseColor: Color.secondary,
+                    colorHash: 777,
+                    isDark: colorScheme == .dark
+                )
+                Text(attr)
+            } else {
+                Text(noteText.isEmpty ? "备注（问答卡的答案）" : noteText)
+                    .font(.system(size: noteSize))
+                    .foregroundStyle(noteText.isEmpty ? Color.secondary.opacity(0.5) : Color.secondary)
             }
+        }
+        .lineSpacing(2)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            store.focus(id, caret: .end, note: true)
+        }
     }
 
     private var rowBackground: some View {

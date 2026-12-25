@@ -1,6 +1,11 @@
 import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Unified「同步」settings subpage keeping ONLY:
 /// 1. WebDAV 同步（坚果云）
@@ -74,6 +79,8 @@ struct SyncCenterSubpage: View {
                     .disabled(isSyncingAll)
                 }
             }
+
+            BackupAndTimeMachineSection()
 
             MediaStorageCleanupSection()
         }
@@ -323,12 +330,17 @@ struct WebDAVSyncSubpage: View {
     }
 }
 
-// MARK: - iCloud Sync Subpage (iCloud Drive Folder Sync + CloudKit)
+// MARK: - iCloud Sync Subpage (iCloud Drive Sync + CloudKit)
 
 struct ICloudSyncSubpage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+    @State private var isPickingSyncFile = false
+    @State private var isExportingSyncFile = false
+    #else
     @State private var isPickingFolder = false
+    #endif
     @State private var confirmUnbind = false
 
     var body: some View {
@@ -353,7 +365,10 @@ struct ICloudSyncSubpage: View {
                         Text(folderSync.folderDisplayName)
                             .foregroundStyle(.secondary)
                     } label: {
-                        SettingsRowLabel(title: "当前同步文件夹", systemImage: "folder.badge.gearshape")
+                        SettingsRowLabel(
+                            title: folderSync.isSingleFileMode ? "当前同步文件" : "当前同步文件夹",
+                            systemImage: folderSync.isSingleFileMode ? "doc.badge.gearshape" : "folder.badge.gearshape"
+                        )
                     }
 
                     Toggle(isOn: $folderSync.autoSyncEnabled) {
@@ -363,12 +378,36 @@ struct ICloudSyncSubpage: View {
                     Button {
                         Task { await folderSync.syncNow() }
                     } label: {
-                        SettingsRowLabel(title: "立即读写同步文件夹", systemImage: "arrow.triangle.2.circlepath.icloud")
+                        SettingsRowLabel(
+                            title: folderSync.isSingleFileMode ? "立即读写 iCloud 同步文件" : "立即读写同步文件夹",
+                            systemImage: "arrow.triangle.2.circlepath.icloud"
+                        )
                     }
                     .buttonStyle(.plain)
                     .disabled(folderSync.status.isBusy)
                 }
 
+                #if os(iOS)
+                Button {
+                    isPickingSyncFile = true
+                } label: {
+                    SettingsRowLabel(
+                        title: folderSync.isConfigured ? "重新连接 iCloud 同步文件…" : "连接 iCloud 同步文件（memtree-sync-v1.json）",
+                        systemImage: "icloud.and.arrow.down"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    isExportingSyncFile = true
+                } label: {
+                    SettingsRowLabel(
+                        title: "在 iCloud 新建 memtree-sync-v1.json 并绑定",
+                        systemImage: "doc.badge.plus"
+                    )
+                }
+                .buttonStyle(.plain)
+                #else
                 Button {
                     switch folderSync.autoConnectICloudMemtreeFolder() {
                     case .connected(let name):
@@ -395,19 +434,32 @@ struct ICloudSyncSubpage: View {
                     )
                 }
                 .buttonStyle(.plain)
+                #endif
 
                 if folderSync.isConfigured {
                     Button(role: .destructive) {
                         confirmUnbind = true
                     } label: {
-                        SettingsRowLabel(title: "解除同步文件夹绑定", systemImage: "xmark.circle", tint: .red)
+                        SettingsRowLabel(
+                            title: folderSync.isSingleFileMode ? "解除同步文件绑定" : "解除同步文件夹绑定",
+                            systemImage: "xmark.circle",
+                            tint: .red
+                        )
                     }
                     .buttonStyle(.plain)
                 }
             } header: {
+                #if os(iOS)
+                Text("iCloud Drive 单文件直连同步（侧载专享）")
+                #else
                 Text("iCloud Drive「Memtree」一键同步")
+                #endif
             } footer: {
-                Text("点击「一键开启」将自动在 iCloud 云盘中检索或创建「Memtree」文件夹并实时同步全部导图、卡片、待办与签到数据。若 iOS 侧载版首次弹出系统授权窗口，只需点选「iCloud 云盘」或「Memtree」后点右上角「打开」即可自动完成。")
+                #if os(iOS)
+                Text("iOS 侧载版无法向系统申请 iCloud 文件夹授权，改用单文件直连即可完美同步：若 Mac 已开启 iCloud 同步，直接点「连接 iCloud 同步文件」进入「iCloud 云盘 → Memtree」轻点 `memtree-sync-v1.json` 即可双端互通；首次使用请先点「在 iCloud 新建 memtree-sync-v1.json 并绑定」存入「iCloud 云盘 → Memtree」。")
+                #else
+                Text("点击「一键开启」将自动在 iCloud 云盘中检索或创建「Memtree」文件夹并写入 `memtree-sync-v1.json`，与 iOS 端单文件直连完全互通，实时同步全部导图、卡片、待办与签到数据。")
+                #endif
             }
 
             Section {
@@ -441,7 +493,7 @@ struct ICloudSyncSubpage: View {
                 Text(
                     CloudSyncController.isCapable
                         ? "当前构建已包含 CloudKit 容器权限，可直接开启后台推送同步。"
-                        : "当前安装包未使用付费 Apple 开发者账号签名 CloudKit 容器，请直接使用上方「iCloud Drive 一键同步」。"
+                        : "当前安装包未使用付费 Apple 开发者账号签名 CloudKit 容器，请直接使用上方「iCloud Drive 同步」。"
                 )
             }
         }
@@ -449,15 +501,32 @@ struct ICloudSyncSubpage: View {
         .tint(Theme.monoToggleTint(colorScheme))
         .navigationTitle("iCloud 同步")
         #if os(iOS)
-        .onChange(of: isPickingFolder) { _, active in
+        .onChange(of: isPickingSyncFile) { _, active in
             guard active else { return }
-            IOSFolderPickerPresenter.shared.present { url in
-                isPickingFolder = false
+            IOSDocumentSyncPickerPresenter.shared.presentOpenSyncFile { url in
+                isPickingSyncFile = false
                 if let url {
-                    if folderSync.bindFolder(url: url) {
-                        app.info("已自动连接并同步「\(folderSync.folderDisplayName)」")
+                    if folderSync.bindSyncFile(url: url) {
+                        app.info("已连接并同步 iCloud 文件「\(url.lastPathComponent)」")
                     }
                 }
+            }
+        }
+        .onChange(of: isExportingSyncFile) { _, active in
+            guard active else { return }
+            do {
+                let tempURL = try folderSync.prepareExportableSyncFile()
+                IOSDocumentSyncPickerPresenter.shared.presentExportSyncFile(tempURL: tempURL) { exportedURL in
+                    isExportingSyncFile = false
+                    if let exportedURL {
+                        if folderSync.bindSyncFile(url: exportedURL) {
+                            app.info("已在 iCloud 创建并绑定「\(exportedURL.lastPathComponent)」")
+                        }
+                    }
+                }
+            } catch {
+                isExportingSyncFile = false
+                app.show(error)
             }
         }
         #else
@@ -478,8 +547,8 @@ struct ICloudSyncSubpage: View {
             }
         }
         #endif
-        .confirmationDialog("解除同步文件夹绑定？", isPresented: $confirmUnbind, titleVisibility: .visible) {
-            Button("解除绑定（保留本地与文件夹内数据）", role: .destructive) {
+        .confirmationDialog("解除 iCloud 同步绑定？", isPresented: $confirmUnbind, titleVisibility: .visible) {
+            Button("解除绑定（保留本地与云端文件）", role: .destructive) {
                 folderSync.unbindFolder()
             }
         }
@@ -487,25 +556,41 @@ struct ICloudSyncSubpage: View {
 }
 
 #if os(iOS)
-/// Presents `UIDocumentPickerViewController(forOpeningContentTypes: [.folder])` directly on the
-/// topmost UIViewController. Critically, does NOT call `controller.dismiss(animated:)` inside
-/// `didPickDocumentsAt` because UIKit already dismisses the picker automatically (calling dismiss
-/// twice on iOS 18/26 can drop the callback or stall the UI).
+/// Presents `UIDocumentPickerViewController` directly on the topmost UIViewController for
+/// single-file iCloud Drive open (`asCopy: false`) and export (`asCopy: false`).
+/// Single-file bookmarks work reliably even on sideloaded iOS builds where `.folder` pickers are blocked.
 @MainActor
-private final class IOSFolderPickerPresenter: NSObject, UIDocumentPickerDelegate {
-    static let shared = IOSFolderPickerPresenter()
+private final class IOSDocumentSyncPickerPresenter: NSObject, UIDocumentPickerDelegate {
+    static let shared = IOSDocumentSyncPickerPresenter()
     private var completion: ((URL?) -> Void)?
     private var activePicker: UIDocumentPickerViewController?
 
-    func present(completion: @escaping (URL?) -> Void) {
+    func presentOpenSyncFile(completion: @escaping (URL?) -> Void) {
         self.completion = completion
         guard let topVC = Self.topViewController() else {
             completion(nil)
             self.completion = nil
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .data], asCopy: false)
         picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = self
+        if let iCloudURL = FileManager.default.url(forUbiquityContainerIdentifier: nil) {
+            picker.directoryURL = iCloudURL
+        }
+        self.activePicker = picker
+        topVC.present(picker, animated: true)
+    }
+
+    func presentExportSyncFile(tempURL: URL, completion: @escaping (URL?) -> Void) {
+        self.completion = completion
+        guard let topVC = Self.topViewController() else {
+            completion(nil)
+            self.completion = nil
+            return
+        }
+        let picker = UIDocumentPickerViewController(forExporting: [tempURL], asCopy: false)
         picker.shouldShowFileExtensions = true
         picker.delegate = self
         if let iCloudURL = FileManager.default.url(forUbiquityContainerIdentifier: nil) {
@@ -546,6 +631,86 @@ private final class IOSFolderPickerPresenter: NSObject, UIDocumentPickerDelegate
     }
 }
 #endif
+
+// MARK: - Backup, Time Machine & Offline Archive Section (Merged from PowerToolsHub)
+
+private struct BackupAndTimeMachineSection: View {
+    @Environment(AppModel.self) private var app
+    @State private var showConflictSnapshots = false
+    @State private var showRestoreArchivePicker = false
+
+    var body: some View {
+        Section {
+            Button {
+                showConflictSnapshots = true
+            } label: {
+                SettingsRowLabel(title: "时光机与同步冲突安全快照", systemImage: "clock.arrow.circlepath")
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                exportOfflineArchive()
+            } label: {
+                SettingsRowLabel(title: "导出完整离线归档（.memtree-backup）", systemImage: "archivebox.fill")
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showRestoreArchivePicker = true
+            } label: {
+                SettingsRowLabel(title: "从离线归档恢复全部数据与媒体", systemImage: "arrow.down.doc.fill")
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("备份与时光机")
+        } footer: {
+            Text("每次多端合并前都会自动保留冲突安全快照；也可随时导出包含全部导图、卡片与媒体附件的 `.memtree-backup` 离线归档。")
+        }
+        .sheet(isPresented: $showConflictSnapshots) {
+            SyncConflictDiffSheet()
+        }
+        .fileImporter(
+            isPresented: $showRestoreArchivePicker,
+            allowedContentTypes: [.data, .zip],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first, let db = app.database {
+                do {
+                    let mediaDir = try? AppPaths.mediaDirectory()
+                    let restoredMedia = try FullArchiveBackupController.restoreArchive(at: url, into: db, mediaDirectory: mediaDir)
+                    app.info("已完整还原离线归档（含 \(restoredMedia) 个媒体文件）")
+                } catch {
+                    app.show(error)
+                }
+            }
+        }
+    }
+
+    private func exportOfflineArchive() {
+        guard let db = app.database else { return }
+        do {
+            let mediaDir = try? AppPaths.mediaDirectory()
+            let archiveURL = try FullArchiveBackupController.exportArchive(database: db, mediaDirectory: mediaDir)
+            #if os(macOS)
+            NSWorkspace.shared.activateFileViewerSelecting([archiveURL])
+            app.info("已导出完整离线归档至访达：\(archiveURL.lastPathComponent)")
+            #else
+            if let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+               var top = scene.keyWindow?.rootViewController {
+                while let presented = top.presentedViewController { top = presented }
+                let vc = UIActivityViewController(activityItems: [archiveURL], applicationActivities: nil)
+                if let pop = vc.popoverPresentationController {
+                    pop.sourceView = top.view
+                    pop.sourceRect = CGRect(x: top.view.bounds.midX, y: 80, width: 1, height: 1)
+                }
+                top.present(vc, animated: true)
+            }
+            #endif
+        } catch {
+            app.show(error)
+        }
+    }
+}
 
 // MARK: - Media Storage & Orphan Cleanup Section
 

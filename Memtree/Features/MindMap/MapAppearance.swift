@@ -1076,27 +1076,13 @@ private enum ThemeSwatchCache {
     static var images: [MapTheme: Image] = [:]
 }
 
-// MARK: - Unified Two-Tab `[ 结构 | 配色 ]` Inspector Panel
+// MARK: - Unified Single-Page「样式与显示」Inspector Panel
 
 struct MapAppearanceInspector: View {
-    private enum StudioTab: String, CaseIterable, Identifiable {
-        case structure = "结构"
-        case color = "色彩"
-        case style = "排版与线条"
-        var id: String { rawValue }
-    }
-
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     let store: DocumentStore
-    @State private var activeTab: StudioTab = .structure
-
-    private let threeColumns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-    ]
 
     private let twoColumns = [
         GridItem(.flexible(), spacing: 10),
@@ -1143,24 +1129,33 @@ struct MapAppearanceInspector: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
 
-            Picker("样式分区", selection: $activeTab) {
-                ForEach(StudioTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-
             ScrollView {
-                Group {
-                    switch activeTab {
-                    case .structure:
-                        structureTabContent
-                    case .color:
+                VStack(alignment: .leading, spacing: 20) {
+                    // 第一部分：主题（色彩）
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("主题")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.primary)
                         colorTabContent
-                    case .style:
+                    }
+
+                    Divider()
+
+                    // 第二部分：结构（精简为 8 种核心结构）
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("结构")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.primary)
+                        structureTabContent
+                    }
+
+                    Divider()
+
+                    // 第三部分：排版与线条
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("排版与线条")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 14) {
                             shapeAndLineTabContent
                             canvasLayoutTabContent
@@ -1182,7 +1177,7 @@ struct MapAppearanceInspector: View {
     private var studioHeader: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("样式工作台")
+                Text("样式与显示")
                     .font(.headline.weight(.bold))
                 Text("\(store.mapStructure.title) · \(store.mapRainbowScheme != .none ? store.mapRainbowScheme.title : store.mapTheme.title)")
                     .font(.caption)
@@ -1274,31 +1269,36 @@ struct MapAppearanceInspector: View {
         )
     }
 
-    // MARK: - Tab 1: Structure (All Categories Flattened Directly)
+    // MARK: - Section 2: Curated 8 Core Structures
+
+    private static let curatedStructures: [MapStructurePreset] = [
+        MapStructurePreset(structure: .balanced, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .right, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .left, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .down, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .up, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .timelineVertical, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .tree, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+        MapStructurePreset(structure: .treeLeft, nodeShape: .roundedRect, edgeStyle: .orthogonal),
+    ]
 
     private var structureTabContent: some View {
-        let current = store.currentStructurePreset
-        return VStack(alignment: .leading, spacing: 16) {
-            ForEach(MapStructureCategory.allCases) { category in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(category.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 2)
-
-                    LazyVGrid(columns: threeColumns, spacing: 10) {
-                        ForEach(MapStructurePreset.presets(in: category)) { preset in
-                            StructurePresetCard(
-                                preset: preset,
-                                isSelected: preset == current
-                            ) {
-                                store.setMapStructurePreset(preset)
-                                app.preferences.defaultMapStructure = preset.structure
-                                app.preferences.defaultMapNodeShape = preset.nodeShape
-                                app.preferences.defaultMapEdge = preset.edgeStyle
-                            }
-                        }
-                    }
+        let twoOrFourCols = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10),
+        ]
+        return LazyVGrid(columns: twoOrFourCols, spacing: 10) {
+            ForEach(Self.curatedStructures) { preset in
+                StructurePresetCard(
+                    preset: preset,
+                    isSelected: store.mapStructure == preset.structure
+                ) {
+                    store.setMapStructurePreset(preset)
+                    app.preferences.defaultMapStructure = preset.structure
+                    app.preferences.defaultMapNodeShape = preset.nodeShape
+                    app.preferences.defaultMapEdge = preset.edgeStyle
                 }
             }
         }

@@ -1133,10 +1133,10 @@ struct MindMapNotePreviewPopover: View {
                 HStack(spacing: 6) {
                     Image(systemName: "note.text")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0x7C8CFF))
+                        .foregroundStyle(Color(hex: 0x10B981))
                     Text("节点备注")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .foregroundStyle(Color.white.opacity(0.78))
                     Spacer(minLength: 8)
                     if !isLocked {
                         Button(action: onEdit) {
@@ -1155,17 +1155,217 @@ struct MindMapNotePreviewPopover: View {
                 }
 
                 ScrollView {
-                    Text(noteText)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.95))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if InlineRichText.containsInlineMarkup(noteText) {
+                        let attr = MindMapAttributedTextCache.shared.attributedString(
+                            for: noteText,
+                            fontSize: 12.5,
+                            isBold: false,
+                            isSemibold: false,
+                            isItalic: false,
+                            isUnderline: false,
+                            isStrike: false,
+                            baseColor: Color.white.opacity(0.95),
+                            colorHash: 991,
+                            isDark: true
+                        )
+                        Text(attr)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(noteText)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(Color.white.opacity(0.95))
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .frame(maxHeight: 160)
+                .frame(maxHeight: 180)
             }
-            .frame(width: 248, alignment: .leading)
+            .frame(width: 268, alignment: .leading)
         }
     }
 }
+
+// MARK: - 6. Floating Flashcard Preview Popover (Triggered by tapping Orange Card Badge)
+
+struct MindMapCardPreviewPopover: View {
+    let frontText: String
+    let backText: String
+    let isBranchCard: Bool
+    let masteryLevel: MasteryLevel
+    let triggerScreenRect: CGRect
+    let viewportSize: CGSize
+    let safeBottom: CGFloat
+    let isDarkCanvas: Bool
+    let onStartReview: () -> Void
+    let onClose: () -> Void
+
+    @State private var showBack = false
+
+    private var masteryLabel: (String, Color) {
+        switch masteryLevel {
+        case .mastered: ("已熟练", .green)
+        case .learning: ("学习中", .blue)
+        case .weak: ("待巩固", .orange)
+        case .newOnly: ("未学新卡", Color(hex: 0x38BDF8))
+        case .noCards: ("闪卡", Color(hex: 0xFF6B2B))
+        }
+    }
+
+    var body: some View {
+        let badge = masteryLabel
+        MindMapAnchoredFloatingCallout(
+            triggerScreenRect: triggerScreenRect,
+            viewportSize: viewportSize,
+            safeBottom: safeBottom,
+            preferredPlacement: .top,
+            isDarkCanvas: isDarkCanvas,
+            cornerRadius: 14
+        ) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xFF6B2B))
+                    Text(isBranchCard ? "分支卡片预览" : "卡片预览")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                    Text(badge.0)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(badge.1.opacity(0.85), in: Capsule())
+                    Spacer(minLength: 6)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(frontText.isEmpty ? "（无题干）" : frontText)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if showBack {
+                        Divider().background(Color.white.opacity(0.2))
+                        ScrollView {
+                            Text(backText.isEmpty ? "（暂无备注或子分支答案）" : backText)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.white.opacity(0.88))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 120)
+                    }
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.16)) { showBack.toggle() }
+                    } label: {
+                        Text(showBack ? "收起答案" : "翻面查看答案")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
+
+                    Button(action: onStartReview) {
+                        Label("开始复习", systemImage: "play.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: 0xFF6B2B), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(width: 276, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - 7. Snappy 120ms Hover Tooltip Modifier (macOS & iPadOS Pointer)
+
+struct FastHoverTooltipModifier: ViewModifier {
+    let text: String
+    let edge: Edge
+    @State private var isHovering = false
+    @State private var showTip = false
+    @State private var delayTask: Task<Void, Never>? = nil
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                isHovering = hovering
+                delayTask?.cancel()
+                if hovering {
+                    delayTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(120))
+                        if !Task.isCancelled && isHovering {
+                            withAnimation(.easeOut(duration: 0.12)) { showTip = true }
+                        }
+                    }
+                } else {
+                    withAnimation(.easeOut(duration: 0.08)) { showTip = false }
+                }
+            }
+            .overlay(alignment: alignmentForEdge) {
+                if showTip {
+                    Text(text)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(red: 0.12, green: 0.13, blue: 0.16).opacity(0.95))
+                                .shadow(color: .black.opacity(0.25), radius: 5, y: 2)
+                        )
+                        .offset(offsetForEdge)
+                        .allowsHitTesting(false)
+                        .zIndex(999)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+    }
+
+    private var alignmentForEdge: Alignment {
+        switch edge {
+        case .leading: .trailing
+        case .trailing: .leading
+        case .top: .bottom
+        case .bottom: .top
+        }
+    }
+
+    private var offsetForEdge: CGSize {
+        switch edge {
+        case .leading: CGSize(width: -38, height: 0)
+        case .trailing: CGSize(width: 38, height: 0)
+        case .top: CGSize(width: 0, height: -34)
+        case .bottom: CGSize(width: 0, height: 34)
+        }
+    }
+}
+
+extension View {
+    func fastHoverTooltip(_ text: String, edge: Edge = .leading) -> some View {
+        self.modifier(FastHoverTooltipModifier(text: text, edge: edge))
+    }
+}
+
 
 

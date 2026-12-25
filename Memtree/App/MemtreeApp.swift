@@ -8,6 +8,12 @@ import AppKit
 struct MemtreeApp: App {
     @State private var model = AppModel()
 
+    init() {
+        #if os(macOS)
+        UserDefaults.standard.set(150, forKey: "NSInitialToolTipDelay")
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
