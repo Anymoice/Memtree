@@ -780,7 +780,7 @@ private struct OutlineCardQuickPreviewPopover: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(mastery.title)
+                Text(mastery.label)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(mastery.color)
                     .padding(.horizontal, 7)
