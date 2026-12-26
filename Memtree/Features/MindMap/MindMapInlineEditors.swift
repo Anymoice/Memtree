@@ -9,7 +9,7 @@ import AppKit
 import UIKit
 #endif
 
-// MARK: - Isolated Inline Title & Inline Note Editors (Zero-Lag, Bounded Height, Paste-Filtered)
+// MARK: - Isolated Inline Title, Full-Height WYSIWYG Note & Table Editors
 
 struct InlineNodeEditorView: View {
     let nodeID: RowID
@@ -20,6 +20,7 @@ struct InlineNodeEditorView: View {
     let isSemibold: Bool
     let isItalic: Bool
     let textColor: Color
+    var isDark: Bool = false
     var database: AppDatabase? = nil
     let onCommit: (RowID, String, Int) -> Void
     let onCancel: () -> Void
@@ -42,6 +43,7 @@ struct InlineNodeEditorView: View {
         isSemibold: Bool,
         isItalic: Bool,
         textColor: Color,
+        isDark: Bool = false,
         database: AppDatabase? = nil,
         onCommit: @escaping (RowID, String, Int) -> Void,
         onCancel: @escaping () -> Void,
@@ -56,6 +58,7 @@ struct InlineNodeEditorView: View {
         self.isSemibold = isSemibold
         self.isItalic = isItalic
         self.textColor = textColor
+        self.isDark = isDark
         self.database = database
         self.onCommit = onCommit
         self.onCancel = onCancel
@@ -75,7 +78,10 @@ struct InlineNodeEditorView: View {
             textColor: textColor,
             commitsOnReturn: true,
             initialSeed: initialSeed,
-            maxHeight: 112,
+            maxHeight: 160,
+            lineSpacing: 2,
+            isDark: isDark,
+            isNoteEditor: false,
             onTypedDelta: { typedCount += $0 },
             onCommit: { finishCommit() },
             onCancel: {
@@ -93,26 +99,16 @@ struct InlineNodeEditorView: View {
         )
         .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .topLeading) {
-            if database != nil {
-                MindMapInlineRichFormatStrip(
-                    draftText: $draft,
-                    selectionRange: selectionRange,
-                    onOpenWikiLinkPicker: { showWikiLinkPicker = true },
-                    onAppliedCloze: {}
-                )
-                .fixedSize()
-                .offset(y: -38)
-            }
-        }
         .onChange(of: draft) { oldValue, newValue in
+            let oldPlain = InlineRichText.plainDisplayText(oldValue)
+            let newPlain = InlineRichText.plainDisplayText(newValue)
             if database != nil,
                !didAutoPromptWikiLink,
-               newValue.hasSuffix("[["),
-               !oldValue.hasSuffix("[[") {
+               newPlain.hasSuffix("[["),
+               !oldPlain.hasSuffix("[[") {
                 didAutoPromptWikiLink = true
                 showWikiLinkPicker = true
-            } else if !newValue.hasSuffix("[[") {
+            } else if !newPlain.hasSuffix("[[") {
                 didAutoPromptWikiLink = false
             }
         }
@@ -122,15 +118,15 @@ struct InlineNodeEditorView: View {
                     database: database,
                     excludeNodeID: nodeID > 0 ? nodeID : nil
                 ) { candidate in
-                    let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
-                    if draft.hasSuffix("[[") {
-                        draft = String(draft.dropLast(2)) + token
-                    } else if let r = selectionRange,
-                              r.location >= 0,
-                              r.location + r.length <= (draft as NSString).length {
-                        draft = (draft as NSString).replacingCharacters(in: r, with: token)
-                    } else {
-                        draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + token
+                    if !ActiveWYSIWYGEditorController.shared.send(
+                        .insertWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                    ) {
+                        let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                        if draft.hasSuffix("[[") {
+                            draft = String(draft.dropLast(2)) + token
+                        } else {
+                            draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + token
+                        }
                     }
                 }
             }
@@ -169,13 +165,12 @@ struct InlineNoteEditorView: View {
 
     var body: some View {
         let effectiveAccent = isRoot ? Color.white : accentColor
-        let cappedMaxH = max(44, min(maxEditorHeight, 138))
         HStack(alignment: .top, spacing: 6) {
             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                 .fill(effectiveAccent.opacity(isRoot ? 0.88 : (isDark ? 0.90 : 0.85)))
                 .frame(width: 2.5)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
                     Text("备注")
                         .font(.system(size: max(10, fontSize * 0.85), weight: .bold))
@@ -207,6 +202,7 @@ struct InlineNoteEditorView: View {
                     .buttonStyle(.plain)
                 }
 
+                // Unrestricted height (`maxHeight: nil`) + generous 5pt line spacing so the entire note stays visible while editing.
                 MindMapNativeTextEditor(
                     text: $draft,
                     placeholder: "直接在此输入备注…",
@@ -217,7 +213,10 @@ struct InlineNoteEditorView: View {
                     textColor: textColor,
                     commitsOnReturn: false,
                     initialSeed: nil,
-                    maxHeight: cappedMaxH,
+                    maxHeight: nil,
+                    lineSpacing: 5.0,
+                    isDark: isDark,
+                    isNoteEditor: true,
                     onTypedDelta: { typedCount += $0 },
                     onCommit: { finishCommit() },
                     onCancel: {
@@ -230,12 +229,12 @@ struct InlineNoteEditorView: View {
                     },
                     onSelectionChange: { selectionRange = $0 }
                 )
-                .frame(minWidth: 140, maxWidth: .infinity, minHeight: max(30, min(cappedMaxH, fontSize * 2.2)), maxHeight: cappedMaxH, alignment: .topLeading)
-                .clipped()
+                .frame(minWidth: 150, maxWidth: .infinity, minHeight: max(36, fontSize * 2.4), alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(
@@ -246,7 +245,6 @@ struct InlineNoteEditorView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(effectiveAccent.opacity(isRoot ? 0.45 : 0.48), lineWidth: 1)
         )
-        .clipped()
         .onDisappear {
             if !didFinish {
                 didFinish = true
@@ -283,16 +281,46 @@ struct InlineNodeTableEditorView: View {
                 HStack(spacing: 0) {
                     ForEach(0..<colCount, id: \.self) { c in
                         let isSelectedCell = (activeCell.row == r && activeCell.col == c)
-                        TextField(
-                            r == 0 ? "列 \(c + 1)" : "内容",
-                            text: cellBinding(row: r, col: c),
-                            onEditingChanged: { editing in
-                                if editing { activeCell = (r, c) }
+                        let rawValue = (rows.indices.contains(r) && rows[r].indices.contains(c)) ? rows[r][c] : ""
+                        Group {
+                            if isSelectedCell {
+                                MindMapNativeTextEditor(
+                                    text: cellBinding(row: r, col: c),
+                                    placeholder: r == 0 ? "列 \(c + 1)" : "内容",
+                                    fontSize: max(10.5, fontSize),
+                                    isBold: false,
+                                    isSemibold: r == 0,
+                                    isItalic: false,
+                                    textColor: textColor,
+                                    commitsOnReturn: true,
+                                    initialSeed: nil,
+                                    maxHeight: 68,
+                                    lineSpacing: 2,
+                                    isDark: isDark,
+                                    isNoteEditor: false,
+                                    autoFocus: true,
+                                    selectsAllOnDoubleTap: false,
+                                    onTypedDelta: { _ in },
+                                    onCommit: { onLiveChange() },
+                                    onCancel: {}
+                                )
+                            } else {
+                                let attr = MindMapAttributedTextCache.shared.attributedString(
+                                    for: rawValue.isEmpty ? (r == 0 ? "列 \(c + 1)" : " ") : rawValue,
+                                    fontSize: max(10.5, fontSize),
+                                    isBold: false,
+                                    isSemibold: r == 0,
+                                    isItalic: false,
+                                    isUnderline: false,
+                                    isStrike: false,
+                                    baseColor: rawValue.isEmpty ? textColor.opacity(0.4) : textColor,
+                                    colorHash: (r == 0 ? 1 : 2) * 31 + (isDark ? 1 : 0),
+                                    isDark: isDark
+                                )
+                                Text(attr)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: max(10.5, fontSize), weight: r == 0 ? .semibold : .regular))
-                        .foregroundStyle(textColor)
+                        }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 5)
                         .frame(minWidth: 56, maxWidth: .infinity, alignment: .leading)
@@ -308,6 +336,7 @@ struct InlineNodeTableEditorView: View {
                                     lineWidth: isSelectedCell ? 1.5 : 0.6
                                 )
                         )
+                        .contentShape(Rectangle())
                         .onTapGesture {
                             activeCell = (r, c)
                         }
@@ -338,6 +367,3 @@ struct InlineNodeTableEditorView: View {
         )
     }
 }
-
-// MARK: - Connectors & Trunk Stem Geometry
-

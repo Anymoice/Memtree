@@ -56,27 +56,34 @@ struct NodeAppearance: Equatable {
     }
 }
 
-/// Syntax styling for node text: cloze markup, `#tags`, `**bold**`, plus node formatting.
+/// WYSIWYG typography & attributed-string builder for Outliner titles and notes (`v0.30.0`).
 @MainActor
 enum OutlineTextStyler {
-    static func font(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> PlatformFont {
+    static func fontSize(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> CGFloat {
         #if os(macOS)
         let size: CGFloat = title ? 22 : (note ? 12.5 : 14.5)
         #else
         let size: CGFloat = title ? 24 : (note ? 14 : 16.5)
         #endif
         let a = note ? NodeAppearance.plain : appearance
-        let boosted = size + NodeHeading.sizeBoost(a.heading)
-        let weight: PlatformFont.Weight = title || a.textStyle.contains(.bold) ? .bold : (a.heading > 0 ? .semibold : .regular)
-        let base = PlatformFont.systemFont(ofSize: boosted, weight: weight)
-        guard a.textStyle.contains(.italic) else { return base }
-        #if os(macOS)
-        let descriptor = base.fontDescriptor.withSymbolicTraits(.italic)
-        return NSFont(descriptor: descriptor, size: boosted) ?? base
-        #else
-        guard let descriptor = base.fontDescriptor.withSymbolicTraits(.traitItalic) else { return base }
-        return UIFont(descriptor: descriptor, size: boosted)
-        #endif
+        return size + NodeHeading.sizeBoost(a.heading)
+    }
+
+    static func lineSpacing(note: Bool) -> CGFloat {
+        note ? 5.0 : 3.0
+    }
+
+    static func font(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> PlatformFont {
+        let a = note ? NodeAppearance.plain : appearance
+        let boosted = fontSize(note: note, title: title, appearance: a)
+        let isBold = title || a.textStyle.contains(.bold)
+        let isSemibold = !isBold && a.heading > 0
+        return WYSIWYGRichTextCodec.font(
+            size: boosted,
+            bold: isBold,
+            semibold: isSemibold,
+            italic: a.textStyle.contains(.italic)
+        )
     }
 
     static var textColor: PlatformColor {
@@ -95,78 +102,56 @@ enum OutlineTextStyler {
         #endif
     }
 
-    static var accent: PlatformColor {
-        #if os(macOS)
-        .controlAccentColor
-        #else
-        .tintColor
-        #endif
-    }
-
-    static let clozeColor = PlatformColor(red: 0.95, green: 0.55, blue: 0.10, alpha: 1)
-
-    static func baseAttributes(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> [NSAttributedString.Key: Any] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = note ? 2 : 3
+    static func resolvedBaseColor(note: Bool, appearance: NodeAppearance) -> PlatformColor {
         let a = note ? NodeAppearance.plain : appearance
         var color: PlatformColor = note ? secondaryColor : (a.textColor.map { PlatformColor($0.color) } ?? textColor)
         if a.isDone { color = color.withAlphaComponent(0.5) }
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: font(note: note, title: title, appearance: a),
-            .foregroundColor: color,
-            .paragraphStyle: paragraph,
-        ]
-        if a.textStyle.contains(.underline) { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        if a.textStyle.contains(.strikethrough) || a.isDone { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-        if let h = a.highlight { attrs[.backgroundColor] = PlatformColor(h.highlightColor) }
-        return attrs
+        return color
     }
 
-    /// Re-applies attributes over the whole storage (text unchanged → caret unchanged).
-    static func style(_ storage: NSMutableAttributedString, note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) {
-        let text = storage.string
-        let full = NSRange(location: 0, length: (text as NSString).length)
-        storage.beginEditing()
-        storage.setAttributes(baseAttributes(note: note, title: title, appearance: appearance), range: full)
-        let base = font(note: note, title: title, appearance: appearance)
-
-        for cloze in ClozeParser.clozes(in: text) {
-            let r = NSRange(cloze.range, in: text)
-            storage.addAttribute(.backgroundColor, value: clozeColor.withAlphaComponent(0.16), range: r)
-            // Dim the `{{cN::` / `::hint}}` scaffolding, keep the answer prominent.
-            let ns = text as NSString
-            let inner = ns.substring(with: r)
-            if let open = inner.range(of: "::") {
-                let openLen = (inner[..<open.upperBound] as Substring).utf16.count
-                let markup = [NSAttributedString.Key.foregroundColor: clozeColor.withAlphaComponent(0.55),
-                              .font: PlatformFont.monospacedSystemFont(ofSize: base.pointSize * 0.78, weight: .regular)] as [NSAttributedString.Key: Any]
-                storage.addAttributes(markup, range: NSRange(location: r.location, length: openLen))
-                let answerLen = cloze.answer.utf16.count
-                let answerRange = NSRange(location: r.location + openLen, length: min(answerLen, r.length - openLen))
-                storage.addAttribute(.foregroundColor, value: clozeColor, range: answerRange)
-                let tailStart = answerRange.location + answerRange.length
-                let tailLen = r.location + r.length - tailStart
-                if tailLen > 0 { storage.addAttributes(markup, range: NSRange(location: tailStart, length: tailLen)) }
-            }
-        }
-
-        // #tags
-        if let regex = tagRegex {
-            for m in regex.matches(in: text, range: full) {
-                storage.addAttribute(.foregroundColor, value: accent, range: m.range)
-            }
-        }
-        // **bold**
-        if let regex = boldRegex {
-            for m in regex.matches(in: text, range: full) {
-                storage.addAttribute(.font, value: PlatformFont.systemFont(ofSize: base.pointSize, weight: .semibold), range: m.range)
-            }
-        }
-        storage.endEditing()
+    static func baseAttributes(note: Bool, title: Bool = false, appearance: NodeAppearance = .plain) -> [NSAttributedString.Key: Any] {
+        let a = note ? NodeAppearance.plain : appearance
+        let size = fontSize(note: note, title: title, appearance: a)
+        let isBold = title || a.textStyle.contains(.bold)
+        let isSemibold = !isBold && a.heading > 0
+        return WYSIWYGRichTextCodec.baseAttributes(
+            fontSize: size,
+            baseBold: isBold,
+            baseSemibold: isSemibold,
+            baseItalic: a.textStyle.contains(.italic),
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone,
+            baseColor: resolvedBaseColor(note: note, appearance: a),
+            baseBackground: a.highlight.map { PlatformColor($0.highlightColor) },
+            lineSpacing: lineSpacing(note: note)
+        )
     }
 
-    private static let tagRegex = try? NSRegularExpression(pattern: "(?<=^|\\s)#[\\p{L}\\p{N}_/\\-]+", options: [])
-    private static let boldRegex = try? NSRegularExpression(pattern: "\\*\\*[^*\\n]+\\*\\*", options: [])
+    static func attributedString(
+        fromMarkup raw: String,
+        note: Bool,
+        title: Bool = false,
+        appearance: NodeAppearance = .plain,
+        isDark: Bool
+    ) -> NSMutableAttributedString {
+        let a = note ? NodeAppearance.plain : appearance
+        let size = fontSize(note: note, title: title, appearance: a)
+        let isBold = title || a.textStyle.contains(.bold)
+        let isSemibold = !isBold && a.heading > 0
+        return WYSIWYGRichTextCodec.attributedString(
+            fromMarkup: raw,
+            fontSize: size,
+            baseBold: isBold,
+            baseSemibold: isSemibold,
+            baseItalic: a.textStyle.contains(.italic),
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone,
+            baseColor: resolvedBaseColor(note: note, appearance: a),
+            baseBackground: a.highlight.map { PlatformColor($0.highlightColor) },
+            lineSpacing: lineSpacing(note: note),
+            isDark: isDark
+        )
+    }
 }
 
 // MARK: - Shared representable state
@@ -177,6 +162,7 @@ struct OutlineTextEditor {
     let text: String
     var isNote = false
     var isTitle = false
+    var isDark = false
     var placeholder: String = ""
     var appearance: NodeAppearance = .plain
     var focusRequest: FocusRequest?
@@ -188,8 +174,14 @@ struct OutlineTextEditor {
         var lastFocusToken: UUID?
         var isApplyingModel = false
         var wasComposingIME = false
+        var lastSyncedMarkup: String
+        var lastIsDark: Bool
 
-        init(_ parent: OutlineTextEditor) { self.parent = parent }
+        init(_ parent: OutlineTextEditor) {
+            self.parent = parent
+            self.lastSyncedMarkup = parent.text
+            self.lastIsDark = parent.isDark
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -214,15 +206,17 @@ struct OutlineTextEditor {
 
 #if os(macOS)
 
-// MARK: - macOS (NSTextView)
+// MARK: - macOS (NSTextView — Native WYSIWYG)
 
 final class OutlineNSTextView: NSTextView {
     var callbacks = OutlineEditorCallbacks()
     var isNote = false
+    var isTitle = false
     var nodeAppearance = NodeAppearance.plain
     var placeholder = ""
     var isPasting = false
     var pendingFocusCaret: CaretPosition?
+    var onKeyboardFormatCommand: ((WYSIWYGFormatCommand) -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -235,15 +229,17 @@ final class OutlineNSTextView: NSTextView {
                 window.makeFirstResponder(self)
                 let loc = OutlineTextEditor.caretOffset(caret, in: self.string)
                 self.setSelectedRange(NSRange(location: loc, length: 0))
-                self.scrollRangeToVisible(self.selectedRange())
             }
+        } else if window == nil {
+            ActiveWYSIWYGEditorController.shared.unregister(editor: self)
         }
     }
 
+    /// Sanitizes external rich paste so web/PDF font sizes and backgrounds never pollute outline text.
     override func paste(_ sender: Any?) {
         isPasting = true
         defer { isPasting = false }
-        super.paste(sender)
+        super.pasteAsPlainText(sender)
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
@@ -260,7 +256,10 @@ final class OutlineNSTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { callbacks.onFocusChange(false) }
+        if ok {
+            ActiveWYSIWYGEditorController.shared.unregister(editor: self)
+            callbacks.onFocusChange(false)
+        }
         return ok
     }
 
@@ -269,23 +268,18 @@ final class OutlineNSTextView: NSTextView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let caret = selectedRange().location
+        if flags == .command && key == "b" { onKeyboardFormatCommand?(.bold); return true }
+        if flags == .command && key == "i" { onKeyboardFormatCommand?(.italic); return true }
+        if flags == .command && key == "u" { onKeyboardFormatCommand?(.underline); return true }
+        if flags == [.command, .shift] && key == "x" { onKeyboardFormatCommand?(.strikethrough); return true }
+        if flags == .command && key == "\\" { onKeyboardFormatCommand?(.clearFormatting); return true }
         if flags == .command && key == "k" { callbacks.onToggleQA(); return true }
-        if flags == [.command, .shift] && key == "c" { applyCloze(sameCard: false); return true }
-        if flags == [.command, .shift, .option] && (key == "c" || event.keyCode == 8) { applyCloze(sameCard: true); return true }
+        if flags == [.command, .shift] && key == "c" { onKeyboardFormatCommand?(.cloze); return true }
         if flags == [.command, .option] && event.keyCode == 126 { callbacks.onMove(.up, caret); return true }
         if flags == [.command, .option] && event.keyCode == 125 { callbacks.onMove(.down, caret); return true }
         if flags == .command && key == "." { callbacks.onToggleCollapse(); return true }
         if flags == .command && key == "]" { callbacks.onHoist(); return true }
         return super.performKeyEquivalent(with: event)
-    }
-
-    func applyCloze(sameCard: Bool) {
-        guard let (text, caret) = callbacks.onCloze(string, selectedRange(), sameCard) else {
-            NSSound.beep(); return
-        }
-        string = text
-        OutlineTextStyler.style(textStorage!, note: isNote, appearance: nodeAppearance)
-        setSelectedRange(NSRange(location: caret, length: 0))
     }
 
     var isCaretOnFirstLine: Bool { caretLineRect().minY <= 1 }
@@ -310,13 +304,18 @@ final class OutlineNSTextView: NSTextView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if string.isEmpty, !placeholder.isEmpty, window?.firstResponder === self || isNote {
+        if string.isEmpty, !hasMarkedText(), !placeholder.isEmpty, window?.firstResponder === self || isNote {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font ?? OutlineTextStyler.font(note: isNote),
                 .foregroundColor: NSColor.placeholderTextColor,
             ]
-            NSString(string: placeholder).draw(at: NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0),
-                                                           y: textContainerInset.height), withAttributes: attrs)
+            NSString(string: placeholder).draw(
+                at: NSPoint(
+                    x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0),
+                    y: textContainerInset.height
+                ),
+                withAttributes: attrs
+            )
         }
     }
 }
@@ -325,7 +324,7 @@ extension OutlineTextEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> OutlineNSTextView {
         let view = OutlineNSTextView()
         view.delegate = context.coordinator
-        view.isRichText = false
+        view.isRichText = true
         view.importsGraphics = false
         view.allowsUndo = true
         view.drawsBackground = false
@@ -340,34 +339,76 @@ extension OutlineTextEditor: NSViewRepresentable {
         view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
         view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
         view.isNote = isNote
+        view.isTitle = isTitle
         view.nodeAppearance = appearance
         view.placeholder = placeholder
         view.callbacks = callbacks
-        view.string = text
-        OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
+        let attr = OutlineTextStyler.attributedString(
+            fromMarkup: text,
+            note: isNote,
+            title: isTitle,
+            appearance: appearance,
+            isDark: isDark
+        )
+        view.textStorage?.setAttributedString(attr)
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let coordinator = context.coordinator
+        view.onKeyboardFormatCommand = { [weak view, weak coordinator] cmd in
+            guard let view, let coordinator else { return }
+            _ = coordinator.applyFormatCommand(cmd, to: view)
+        }
         return view
     }
 
     func updateNSView(_ view: OutlineNSTextView, context: Context) {
-        context.coordinator.parent = self
+        let coordinator = context.coordinator
+        coordinator.parent = self
         view.callbacks = callbacks
         view.placeholder = placeholder
-        if view.nodeAppearance != appearance {
+        let appearanceChanged = (view.nodeAppearance != appearance || coordinator.lastIsDark != isDark)
+        if appearanceChanged {
+            let sel = view.selectedRange()
             view.nodeAppearance = appearance
+            coordinator.lastIsDark = isDark
             view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
             view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
-            OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
+            if !view.hasMarkedText() {
+                coordinator.isApplyingModel = true
+                let rebuilt = OutlineTextStyler.attributedString(
+                    fromMarkup: text,
+                    note: isNote,
+                    title: isTitle,
+                    appearance: appearance,
+                    isDark: isDark
+                )
+                view.textStorage?.setAttributedString(rebuilt)
+                let len = (view.string as NSString).length
+                let safeLoc = min(sel.location, len)
+                view.setSelectedRange(NSRange(location: safeLoc, length: min(sel.length, len - safeLoc)))
+                coordinator.lastSyncedMarkup = text
+                coordinator.isApplyingModel = false
+            }
+            view.invalidateIntrinsicContentSize()
+        } else if text != coordinator.lastSyncedMarkup, !view.hasMarkedText() {
+            coordinator.isApplyingModel = true
+            let sel = view.selectedRange()
+            let rebuilt = OutlineTextStyler.attributedString(
+                fromMarkup: text,
+                note: isNote,
+                title: isTitle,
+                appearance: appearance,
+                isDark: isDark
+            )
+            view.textStorage?.setAttributedString(rebuilt)
+            let len = (view.string as NSString).length
+            view.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
+            coordinator.lastSyncedMarkup = text
+            coordinator.isApplyingModel = false
             view.invalidateIntrinsicContentSize()
         }
-        let editing = view.window?.firstResponder === view
-        if view.string != text && (!editing || !view.hasMarkedText()) && !editing {
-            context.coordinator.isApplyingModel = true
-            view.string = text
-            OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
-            context.coordinator.isApplyingModel = false
-        }
-        if let req = pendingFocus(context.coordinator) {
+
+        if let req = pendingFocus(coordinator) {
             if view.window == nil {
                 view.pendingFocusCaret = req.caret
             }
@@ -377,13 +418,22 @@ extension OutlineTextEditor: NSViewRepresentable {
                     return
                 }
                 view.pendingFocusCaret = nil
-                if view.string != text {
-                    view.string = text
-                    OutlineTextStyler.style(view.textStorage!, note: isNote, title: isTitle, appearance: appearance)
+                if text != coordinator.lastSyncedMarkup, !view.hasMarkedText() {
+                    coordinator.isApplyingModel = true
+                    let rebuilt = OutlineTextStyler.attributedString(
+                        fromMarkup: text,
+                        note: isNote,
+                        title: isTitle,
+                        appearance: appearance,
+                        isDark: isDark
+                    )
+                    view.textStorage?.setAttributedString(rebuilt)
+                    coordinator.lastSyncedMarkup = text
+                    coordinator.isApplyingModel = false
                 }
                 window.makeFirstResponder(view)
+                coordinator.registerAsActiveEditor(view)
                 view.setSelectedRange(NSRange(location: Self.caretOffset(req.caret, in: view.string), length: 0))
-                view.scrollRangeToVisible(view.selectedRange())
             }
         }
     }
@@ -401,34 +451,153 @@ extension OutlineTextEditor: NSViewRepresentable {
 }
 
 extension OutlineTextEditor.Coordinator: NSTextViewDelegate {
+    private var effectiveAppearance: NodeAppearance {
+        parent.isNote ? .plain : parent.appearance
+    }
+
+    func registerAsActiveEditor(_ view: OutlineNSTextView) {
+        let a = effectiveAppearance
+        let storage = view.textStorage ?? NSTextStorage()
+        let fmt = WYSIWYGRichTextCodec.activeFormat(
+            in: storage,
+            typingAttributes: view.typingAttributes,
+            selectedRange: view.selectedRange(),
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone
+        )
+        ActiveWYSIWYGEditorController.shared.register(
+            editor: view,
+            isNote: parent.isNote,
+            format: fmt,
+            hasSelection: view.selectedRange().length > 0
+        ) { [weak self, weak view] cmd in
+            guard let self, let view else { return false }
+            return self.applyFormatCommand(cmd, to: view)
+        }
+    }
+
+    @discardableResult
+    func applyFormatCommand(_ command: WYSIWYGFormatCommand, to view: OutlineNSTextView) -> Bool {
+        guard let storage = view.textStorage, !view.hasMarkedText() else { return false }
+        let a = effectiveAppearance
+        let size = OutlineTextStyler.fontSize(note: parent.isNote, title: parent.isTitle, appearance: a)
+        let baseBold = parent.isTitle || a.textStyle.contains(.bold)
+        let baseSemibold = !baseBold && a.heading > 0
+        let baseUnderline = a.textStyle.contains(.underline)
+        let baseStrike = a.textStyle.contains(.strikethrough) || a.isDone
+
+        isApplyingModel = true
+        var typing = view.typingAttributes
+        let newRange = WYSIWYGRichTextCodec.apply(
+            command: command,
+            to: storage,
+            typingAttributes: &typing,
+            selectedRange: view.selectedRange(),
+            fontSize: size,
+            baseBold: baseBold,
+            baseSemibold: baseSemibold,
+            baseItalic: a.textStyle.contains(.italic),
+            baseUnderline: baseUnderline,
+            baseStrike: baseStrike,
+            baseColor: OutlineTextStyler.resolvedBaseColor(note: parent.isNote, appearance: a),
+            baseBackground: a.highlight.map { PlatformColor($0.highlightColor) },
+            lineSpacing: OutlineTextStyler.lineSpacing(note: parent.isNote),
+            isDark: parent.isDark
+        )
+        view.typingAttributes = typing
+        view.setSelectedRange(newRange)
+        let serialized = WYSIWYGRichTextCodec.markup(from: storage, baseUnderline: baseUnderline, baseStrike: baseStrike)
+        lastSyncedMarkup = serialized
+        isApplyingModel = false
+        view.invalidateIntrinsicContentSize()
+        parent.callbacks.onChange(serialized, false, false)
+
+        let fmt = WYSIWYGRichTextCodec.activeFormat(
+            in: storage,
+            typingAttributes: view.typingAttributes,
+            selectedRange: newRange,
+            baseUnderline: baseUnderline,
+            baseStrike: baseStrike
+        )
+        ActiveWYSIWYGEditorController.shared.updateState(editor: view, format: fmt, hasSelection: newRange.length > 0)
+        return true
+    }
+
+    func textDidBeginEditing(_ notification: Notification) {
+        if let view = notification.object as? OutlineNSTextView {
+            registerAsActiveEditor(view)
+        }
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard let view = notification.object as? OutlineNSTextView, !isApplyingModel else { return }
+        let a = effectiveAppearance
+        let storage = view.textStorage ?? NSTextStorage()
+        let fmt = WYSIWYGRichTextCodec.activeFormat(
+            in: storage,
+            typingAttributes: view.typingAttributes,
+            selectedRange: view.selectedRange(),
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone
+        )
+        ActiveWYSIWYGEditorController.shared.updateState(
+            editor: view,
+            format: fmt,
+            hasSelection: view.selectedRange().length > 0
+        )
+    }
+
     func textDidChange(_ notification: Notification) {
         guard let view = notification.object as? OutlineNSTextView, !isApplyingModel else { return }
         if view.hasMarkedText() {
             wasComposingIME = true
-            return // IME composition in progress
+            return
         }
         let hadIME = wasComposingIME
         wasComposingIME = false
-        OutlineTextStyler.style(view.textStorage!, note: parent.isNote, title: parent.isTitle, appearance: parent.appearance)
         view.invalidateIntrinsicContentSize()
-        parent.callbacks.onChange(view.string, view.isPasting, hadIME)
+        let a = effectiveAppearance
+        let serialized = view.textStorage.map {
+            WYSIWYGRichTextCodec.markup(
+                from: $0,
+                baseUnderline: a.textStyle.contains(.underline),
+                baseStrike: a.textStyle.contains(.strikethrough) || a.isDone
+            )
+        } ?? view.string
+        lastSyncedMarkup = serialized
+        parent.callbacks.onChange(serialized, view.isPasting, hadIME)
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard let view = textView as? OutlineNSTextView else { return false }
+        if view.hasMarkedText() { return false }
         let range = view.selectedRange()
         let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+        let a = effectiveAppearance
+        let baseUnderline = a.textStyle.contains(.underline)
+        let baseStrike = a.textStyle.contains(.strikethrough) || a.isDone
+
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             if shift { parent.callbacks.onToggleNote(); return true }
             if parent.isNote || parent.isTitle {
-                if parent.isTitle { parent.callbacks.onReturn(view.string, ""); return true }
-                return false // newline inside note
+                if parent.isTitle {
+                    let full = view.textStorage.map { WYSIWYGRichTextCodec.markup(from: $0, baseUnderline: baseUnderline, baseStrike: baseStrike) } ?? view.string
+                    parent.callbacks.onReturn(full, "")
+                    return true
+                }
+                return false
             }
-            let ns = view.string as NSString
-            let head = ns.substring(to: range.location)
-            let tail = ns.substring(from: range.location + range.length)
-            view.string = head
+            let storage = view.textStorage ?? NSTextStorage(string: view.string)
+            let headAttr = storage.attributedSubstring(from: NSRange(location: 0, length: range.location))
+            let tailStart = range.location + range.length
+            let tailAttr = storage.attributedSubstring(from: NSRange(location: tailStart, length: max(0, storage.length - tailStart)))
+            let head = WYSIWYGRichTextCodec.markup(from: headAttr, baseUnderline: baseUnderline, baseStrike: baseStrike)
+            let tail = WYSIWYGRichTextCodec.markup(from: tailAttr, baseUnderline: baseUnderline, baseStrike: baseStrike)
+            isApplyingModel = true
+            storage.setAttributedString(headAttr)
+            lastSyncedMarkup = head
+            isApplyingModel = false
             parent.callbacks.onChange(head, false, false)
             parent.callbacks.onReturn(head, tail)
             return true
@@ -463,7 +632,7 @@ extension OutlineTextEditor.Coordinator: NSTextViewDelegate {
 
 #else
 
-// MARK: - iOS (UITextView)
+// MARK: - iOS / iPadOS (UITextView — Native WYSIWYG)
 
 final class OutlineUITextView: UITextView {
     var callbacks = OutlineEditorCallbacks()
@@ -473,6 +642,7 @@ final class OutlineUITextView: UITextView {
     var isPasting = false
     var pendingFocusCaret: CaretPosition?
     let placeholderLabel = UILabel()
+    var onKeyboardFormatCommand: ((WYSIWYGFormatCommand) -> Void)?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -483,13 +653,20 @@ final class OutlineUITextView: UITextView {
                 _ = self.becomeFirstResponder()
                 self.selectedRange = NSRange(location: OutlineTextEditor.caretOffset(caret, in: self.text), length: 0)
             }
+        } else if window == nil {
+            ActiveWYSIWYGEditorController.shared.unregister(editor: self)
         }
     }
 
+    /// Sanitizes external rich paste from web/PDF into clean plain text inheriting current editor typography.
     override func paste(_ sender: Any?) {
         isPasting = true
         defer { isPasting = false }
-        super.paste(sender)
+        if let plain = UIPasteboard.general.string {
+            insertText(plain)
+        } else {
+            super.paste(sender)
+        }
     }
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -499,17 +676,17 @@ final class OutlineUITextView: UITextView {
         addSubview(placeholderLabel)
         NSLayoutConstraint.activate([
             placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: textContainerInset.top),
+            placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: 2),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func refreshPlaceholder() { placeholderLabel.isHidden = !text.isEmpty }
+    func refreshPlaceholder() { placeholderLabel.isHidden = !text.isEmpty || markedTextRange != nil }
 
     override func deleteBackward() {
         let r = selectedRange
-        if r.location == 0 && r.length == 0 && !isTitle {
+        if markedTextRange == nil && r.location == 0 && r.length == 0 && !isTitle {
             callbacks.onBackspaceAtStart(text.isEmpty)
             return
         }
@@ -524,11 +701,13 @@ final class OutlineUITextView: UITextView {
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { callbacks.onFocusChange(false) }
+        if ok {
+            ActiveWYSIWYGEditorController.shared.unregister(editor: self)
+            callbacks.onFocusChange(false)
+        }
         return ok
     }
 
-    // Hardware keyboard (iPad Magic Keyboard etc.)
     override var keyCommands: [UIKeyCommand]? {
         let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(kIndent))
         tab.wantsPriorityOverSystemBehavior = true
@@ -540,8 +719,13 @@ final class OutlineUITextView: UITextView {
         let cloze = UIKeyCommand(title: "挖空", action: #selector(kCloze), input: "c", modifierFlags: [.command, .shift])
         let note = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(kNote))
         let collapse = UIKeyCommand(input: ".", modifierFlags: .command, action: #selector(kCollapse))
-        for c in [up, down, qa, cloze, note, collapse] { c.wantsPriorityOverSystemBehavior = true }
-        return [tab, backtab, up, down, qa, cloze, note, collapse]
+        let cmdB = UIKeyCommand(input: "b", modifierFlags: .command, action: #selector(kBold))
+        let cmdI = UIKeyCommand(input: "i", modifierFlags: .command, action: #selector(kItalic))
+        let cmdU = UIKeyCommand(input: "u", modifierFlags: .command, action: #selector(kUnderline))
+        let cmdX = UIKeyCommand(input: "x", modifierFlags: [.command, .shift], action: #selector(kStrike))
+        let cmdClear = UIKeyCommand(input: "\\", modifierFlags: .command, action: #selector(kClear))
+        for c in [up, down, qa, cloze, note, collapse, cmdB, cmdI, cmdU, cmdX, cmdClear] { c.wantsPriorityOverSystemBehavior = true }
+        return [tab, backtab, up, down, qa, cloze, note, collapse, cmdB, cmdI, cmdU, cmdX, cmdClear]
     }
 
     @objc func kIndent() { callbacks.onIndent(selectedRange.location) }
@@ -549,22 +733,15 @@ final class OutlineUITextView: UITextView {
     @objc func kMoveUp() { callbacks.onMove(.up, selectedRange.location) }
     @objc func kMoveDown() { callbacks.onMove(.down, selectedRange.location) }
     @objc func kQA() { callbacks.onToggleQA() }
-    @objc func kCloze() { applyCloze() }
+    @objc func kCloze() { onKeyboardFormatCommand?(.cloze) }
     @objc func kNote() { callbacks.onToggleNote() }
     @objc func kCollapse() { callbacks.onToggleCollapse() }
+    @objc func kBold() { onKeyboardFormatCommand?(.bold) }
+    @objc func kItalic() { onKeyboardFormatCommand?(.italic) }
+    @objc func kUnderline() { onKeyboardFormatCommand?(.underline) }
+    @objc func kStrike() { onKeyboardFormatCommand?(.strikethrough) }
+    @objc func kClear() { onKeyboardFormatCommand?(.clearFormatting) }
 
-    func applyCloze(sameCard: Bool = false) {
-        guard let (newText, caret) = callbacks.onCloze(text, selectedRange, sameCard) else {
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            return
-        }
-        text = newText
-        OutlineTextStyler.style(textStorage, note: isNote, title: isTitle, appearance: nodeAppearance)
-        selectedRange = NSRange(location: caret, length: 0)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-
-    /// Compact unified capsule keyboard accessory bar matching MindMap's bottom toolbar style.
     func installAccessoryToolbar() {
         let container = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 48))
         container.backgroundColor = .clear
@@ -629,8 +806,9 @@ extension OutlineTextEditor: UIViewRepresentable {
         let view = OutlineUITextView(frame: .zero, textContainer: nil)
         view.delegate = context.coordinator
         view.isScrollEnabled = false
+        view.allowsEditingTextAttributes = true
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
+        view.textContainerInset = UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
         view.textContainer.lineFragmentPadding = 0
         view.autocorrectionType = .default
         view.smartQuotesType = .no
@@ -641,37 +819,75 @@ extension OutlineTextEditor: UIViewRepresentable {
         view.isTitle = isTitle
         view.nodeAppearance = appearance
         view.callbacks = callbacks
-        view.text = text
         view.placeholderLabel.text = placeholder
         view.placeholderLabel.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
+        view.attributedText = OutlineTextStyler.attributedString(
+            fromMarkup: text,
+            note: isNote,
+            title: isTitle,
+            appearance: appearance,
+            isDark: isDark
+        )
         view.refreshPlaceholder()
-        OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if !isTitle { view.installAccessoryToolbar() }
+
+        let coordinator = context.coordinator
+        view.onKeyboardFormatCommand = { [weak view, weak coordinator] cmd in
+            guard let view, let coordinator else { return }
+            _ = coordinator.applyFormatCommand(cmd, to: view)
+        }
         return view
     }
 
     func updateUIView(_ view: OutlineUITextView, context: Context) {
-        context.coordinator.parent = self
+        let coordinator = context.coordinator
+        coordinator.parent = self
         view.callbacks = callbacks
         view.placeholderLabel.text = placeholder
-        if view.nodeAppearance != appearance {
+        let appearanceChanged = (view.nodeAppearance != appearance || coordinator.lastIsDark != isDark)
+        if appearanceChanged {
             let selection = view.selectedRange
             view.nodeAppearance = appearance
+            coordinator.lastIsDark = isDark
             view.font = OutlineTextStyler.font(note: isNote, title: isTitle, appearance: appearance)
             view.typingAttributes = OutlineTextStyler.baseAttributes(note: isNote, title: isTitle, appearance: appearance)
-            OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
-            view.selectedRange = selection
+            if view.markedTextRange == nil {
+                coordinator.isApplyingModel = true
+                view.attributedText = OutlineTextStyler.attributedString(
+                    fromMarkup: text,
+                    note: isNote,
+                    title: isTitle,
+                    appearance: appearance,
+                    isDark: isDark
+                )
+                let len = ((view.text ?? "") as NSString).length
+                let safeLoc = min(selection.location, len)
+                view.selectedRange = NSRange(location: safeLoc, length: min(selection.length, len - safeLoc))
+                coordinator.lastSyncedMarkup = text
+                view.refreshPlaceholder()
+                coordinator.isApplyingModel = false
+            }
+            view.invalidateIntrinsicContentSize()
+        } else if text != coordinator.lastSyncedMarkup, view.markedTextRange == nil {
+            coordinator.isApplyingModel = true
+            let selection = view.selectedRange
+            view.attributedText = OutlineTextStyler.attributedString(
+                fromMarkup: text,
+                note: isNote,
+                title: isTitle,
+                appearance: appearance,
+                isDark: isDark
+            )
+            let len = ((view.text ?? "") as NSString).length
+            view.selectedRange = NSRange(location: min(selection.location, len), length: 0)
+            coordinator.lastSyncedMarkup = text
+            view.refreshPlaceholder()
+            coordinator.isApplyingModel = false
             view.invalidateIntrinsicContentSize()
         }
-        if view.text != text && !view.isFirstResponder {
-            context.coordinator.isApplyingModel = true
-            view.text = text
-            OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
-            view.refreshPlaceholder()
-            context.coordinator.isApplyingModel = false
-        }
-        if let req = pendingFocus(context.coordinator) {
+
+        if let req = pendingFocus(coordinator) {
             if view.window == nil {
                 view.pendingFocusCaret = req.caret
             }
@@ -681,12 +897,22 @@ extension OutlineTextEditor: UIViewRepresentable {
                     return
                 }
                 view.pendingFocusCaret = nil
-                if view.text != text {
-                    view.text = text
-                    OutlineTextStyler.style(view.textStorage, note: isNote, title: isTitle, appearance: appearance)
+                if text != coordinator.lastSyncedMarkup, view.markedTextRange == nil {
+                    coordinator.isApplyingModel = true
+                    view.attributedText = OutlineTextStyler.attributedString(
+                        fromMarkup: text,
+                        note: isNote,
+                        title: isTitle,
+                        appearance: appearance,
+                        isDark: isDark
+                    )
+                    coordinator.lastSyncedMarkup = text
+                    view.refreshPlaceholder()
+                    coordinator.isApplyingModel = false
                 }
                 _ = view.becomeFirstResponder()
-                view.selectedRange = NSRange(location: Self.caretOffset(req.caret, in: view.text), length: 0)
+                coordinator.registerAsActiveEditor(view)
+                view.selectedRange = NSRange(location: Self.caretOffset(req.caret, in: view.text ?? ""), length: 0)
             }
         }
     }
@@ -699,18 +925,124 @@ extension OutlineTextEditor: UIViewRepresentable {
 }
 
 extension OutlineTextEditor.Coordinator: UITextViewDelegate {
+    private var effectiveAppearance: NodeAppearance {
+        parent.isNote ? .plain : parent.appearance
+    }
+
+    func registerAsActiveEditor(_ view: OutlineUITextView) {
+        let a = effectiveAppearance
+        let fmt = WYSIWYGRichTextCodec.activeFormat(
+            in: view.textStorage,
+            typingAttributes: view.typingAttributes,
+            selectedRange: view.selectedRange,
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone
+        )
+        ActiveWYSIWYGEditorController.shared.register(
+            editor: view,
+            isNote: parent.isNote,
+            format: fmt,
+            hasSelection: view.selectedRange.length > 0
+        ) { [weak self, weak view] cmd in
+            guard let self, let view else { return false }
+            return self.applyFormatCommand(cmd, to: view)
+        }
+    }
+
+    @discardableResult
+    func applyFormatCommand(_ command: WYSIWYGFormatCommand, to view: OutlineUITextView) -> Bool {
+        guard view.markedTextRange == nil else { return false }
+        let a = effectiveAppearance
+        let size = OutlineTextStyler.fontSize(note: parent.isNote, title: parent.isTitle, appearance: a)
+        let baseBold = parent.isTitle || a.textStyle.contains(.bold)
+        let baseSemibold = !baseBold && a.heading > 0
+        let baseUnderline = a.textStyle.contains(.underline)
+        let baseStrike = a.textStyle.contains(.strikethrough) || a.isDone
+
+        isApplyingModel = true
+        var typing = view.typingAttributes
+        let newRange = WYSIWYGRichTextCodec.apply(
+            command: command,
+            to: view.textStorage,
+            typingAttributes: &typing,
+            selectedRange: view.selectedRange,
+            fontSize: size,
+            baseBold: baseBold,
+            baseSemibold: baseSemibold,
+            baseItalic: a.textStyle.contains(.italic),
+            baseUnderline: baseUnderline,
+            baseStrike: baseStrike,
+            baseColor: OutlineTextStyler.resolvedBaseColor(note: parent.isNote, appearance: a),
+            baseBackground: a.highlight.map { PlatformColor($0.highlightColor) },
+            lineSpacing: OutlineTextStyler.lineSpacing(note: parent.isNote),
+            isDark: parent.isDark
+        )
+        view.typingAttributes = typing
+        view.selectedRange = newRange
+        let serialized = WYSIWYGRichTextCodec.markup(from: view.textStorage, baseUnderline: baseUnderline, baseStrike: baseStrike)
+        lastSyncedMarkup = serialized
+        view.refreshPlaceholder()
+        isApplyingModel = false
+        view.invalidateIntrinsicContentSize()
+        parent.callbacks.onChange(serialized, false, false)
+
+        let fmt = WYSIWYGRichTextCodec.activeFormat(
+            in: view.textStorage,
+            typingAttributes: view.typingAttributes,
+            selectedRange: newRange,
+            baseUnderline: baseUnderline,
+            baseStrike: baseStrike
+        )
+        ActiveWYSIWYGEditorController.shared.updateState(editor: view, format: fmt, hasSelection: newRange.length > 0)
+        return true
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        if let view = textView as? OutlineUITextView {
+            registerAsActiveEditor(view)
+        }
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard let view = textView as? OutlineUITextView, !isApplyingModel else { return }
+        let a = effectiveAppearance
+        let fmt = WYSIWYGRichTextCodec.activeFormat(
+            in: view.textStorage,
+            typingAttributes: view.typingAttributes,
+            selectedRange: view.selectedRange,
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone
+        )
+        ActiveWYSIWYGEditorController.shared.updateState(
+            editor: view,
+            format: fmt,
+            hasSelection: view.selectedRange.length > 0
+        )
+    }
+
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard textView.markedTextRange == nil else { return true }
+        let a = effectiveAppearance
+        let baseUnderline = a.textStyle.contains(.underline)
+        let baseStrike = a.textStyle.contains(.strikethrough) || a.isDone
+
         if text == "\n" {
             if parent.isNote { return true }
-            let ns = textView.text as NSString
             if parent.isTitle {
-                parent.callbacks.onReturn(textView.text, "")
+                let full = WYSIWYGRichTextCodec.markup(from: textView.textStorage, baseUnderline: baseUnderline, baseStrike: baseStrike)
+                parent.callbacks.onReturn(full, "")
                 return false
             }
-            let head = ns.substring(to: range.location)
-            let tail = ns.substring(from: range.location + range.length)
-            textView.text = head
+            let storage = textView.textStorage
+            let headAttr = storage.attributedSubstring(from: NSRange(location: 0, length: range.location))
+            let tailStart = range.location + range.length
+            let tailAttr = storage.attributedSubstring(from: NSRange(location: tailStart, length: max(0, storage.length - tailStart)))
+            let head = WYSIWYGRichTextCodec.markup(from: headAttr, baseUnderline: baseUnderline, baseStrike: baseStrike)
+            let tail = WYSIWYGRichTextCodec.markup(from: tailAttr, baseUnderline: baseUnderline, baseStrike: baseStrike)
+            isApplyingModel = true
+            storage.setAttributedString(headAttr)
+            lastSyncedMarkup = head
+            isApplyingModel = false
             parent.callbacks.onChange(head, false, false)
             parent.callbacks.onReturn(head, tail)
             return false
@@ -727,15 +1059,19 @@ extension OutlineTextEditor.Coordinator: UITextViewDelegate {
         view.refreshPlaceholder()
         if view.markedTextRange != nil {
             wasComposingIME = true
-            return // IME composition
+            return
         }
         let hadIME = wasComposingIME
         wasComposingIME = false
-        let selection = view.selectedRange
-        OutlineTextStyler.style(view.textStorage, note: parent.isNote, title: parent.isTitle, appearance: parent.appearance)
-        view.selectedRange = selection
         view.invalidateIntrinsicContentSize()
-        parent.callbacks.onChange(view.text, view.isPasting, hadIME)
+        let a = effectiveAppearance
+        let serialized = WYSIWYGRichTextCodec.markup(
+            from: view.textStorage,
+            baseUnderline: a.textStyle.contains(.underline),
+            baseStrike: a.textStyle.contains(.strikethrough) || a.isDone
+        )
+        lastSyncedMarkup = serialized
+        parent.callbacks.onChange(serialized, view.isPasting, hadIME)
     }
 }
 

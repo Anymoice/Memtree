@@ -2,78 +2,168 @@ import MindAnkiCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct OutlinerActiveRowRectKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        if let next = nextValue() {
+            value = next
+        }
+    }
+}
+
 /// Outliner: infinite nesting, hoist/zoom with breadcrumbs, full keyboard
-/// control (via `OutlineTextEditor`), node formatting, card badges and heat colours.
+/// control (via `OutlineTextEditor`), zero-jump floating toolbar, framed notes, card badges and heat colours.
 struct OutlinerView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: DocumentStore
 
+    @State private var activeRowRect: CGRect? = nil
+    @State private var viewportSize: CGSize = .zero
+    @State private var lastTappedNodeID: RowID? = nil
+    @State private var wikiLinkTargetNodeID: RowID? = nil
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if store.isLocked {
-                        HStack(spacing: 6) {
-                            Image(systemName: "lock.fill")
+        GeometryReader { outerGeo in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if store.isLocked {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption.weight(.semibold))
+                                Text("当前文档已锁定为只读模式")
+                                    .font(.caption.weight(.medium))
+                                Spacer()
+                                Button("解锁") {
+                                    store.setLocked(false)
+                                }
                                 .font(.caption.weight(.semibold))
-                            Text("当前文档已锁定为只读模式")
-                                .font(.caption.weight(.medium))
-                            Spacer()
-                            Button("解锁") {
-                                store.setLocked(false)
+                                .buttonStyle(.borderless)
                             }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.borderless)
+                            .foregroundStyle(Color.orange)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(.bottom, 10)
                         }
-                        .foregroundStyle(Color.orange)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .padding(.bottom, 10)
-                    }
-                    header
-                        .padding(.bottom, 10)
-                        .disabled(store.isLocked)
-                    ForEach(store.visibleRows) { row in
-                        OutlineRowView(
-                            store: store,
-                            row: row,
-                            database: app.database,
-                            onOpenWikiLink: { targetNodeID in
-                                Task {
-                                    guard let db = app.database else { return }
-                                    let loc = await Task.detached(priority: .userInitiated) {
-                                        try? OutlineRepository(db).nodeLocation(nodeID: targetNodeID)
-                                    }.value
-                                    if let loc {
-                                        app.open(loc.documentID, revealing: targetNodeID)
+                        header
+                            .padding(.bottom, 10)
+                            .disabled(store.isLocked)
+                        ForEach(store.visibleRows) { row in
+                            OutlineRowView(
+                                store: store,
+                                row: row,
+                                database: app.database,
+                                onUserTapRow: { tappedID in
+                                    lastTappedNodeID = tappedID
+                                },
+                                onOpenWikiLink: { targetNodeID in
+                                    Task {
+                                        guard let db = app.database else { return }
+                                        let loc = await Task.detached(priority: .userInitiated) {
+                                            try? OutlineRepository(db).nodeLocation(nodeID: targetNodeID)
+                                        }.value
+                                        if let loc {
+                                            app.open(loc.documentID, revealing: targetNodeID)
+                                        }
                                     }
                                 }
-                            }
-                        )
-                        .id(row.id)
-                        .disabled(store.isLocked)
+                            )
+                            .id(row.id)
+                            .disabled(store.isLocked)
+                        }
+                        if !store.isLocked {
+                            addRowButton
+                        }
                     }
-                    if !store.isLocked {
-                        addRowButton
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, 26)
+                    .padding(.bottom, 64)
+                    .frame(maxWidth: 860, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: store.focusRequest) { _, req in
+                    guard let req else { return }
+                    // Never yank the scroll position when the user directly clicked a visible row or note.
+                    if lastTappedNodeID == req.nodeID {
+                        lastTappedNodeID = nil
+                        return
+                    }
+                    withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(req.nodeID, anchor: .center) }
+                }
+                .onChange(of: store.focusedNodeID) { _, id in
+                    if id == nil {
+                        activeRowRect = nil
+                    }
+                    guard store.viewMode == .split, let id else { return }
+                    if lastTappedNodeID == id {
+                        lastTappedNodeID = nil
+                        return
+                    }
+                    withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
+            .coordinateSpace(name: "outlinerViewportSpace")
+            .onPreferenceChange(OutlinerActiveRowRectKey.self) { newRect in
+                if activeRowRect != newRect {
+                    activeRowRect = newRect
+                }
+            }
+            .overlay {
+                if !store.isLocked,
+                   let focusedID = store.focusedNodeID,
+                   store.tree[focusedID] != nil,
+                   let rowRect = activeRowRect,
+                   rowRect.maxY > 4,
+                   rowRect.minY < outerGeo.size.height - 8 {
+                    MindMapAnchoredFloatingCallout(
+                        triggerScreenRect: CGRect(
+                            x: rowRect.minX + 36,
+                            y: rowRect.minY,
+                            width: min(rowRect.width - 40, 380),
+                            height: min(rowRect.height, 34)
+                        ),
+                        viewportSize: outerGeo.size,
+                        safeTop: 8,
+                        safeBottom: 24,
+                        preferredPlacement: .topLeft,
+                        isDarkCanvas: colorScheme == .dark
+                    ) {
+                        OutlinerUnifiedFloatingBar(
+                            store: store,
+                            nodeID: focusedID,
+                            onOpenWikiLinkPicker: { wikiLinkTargetNodeID = focusedID }
+                        )
                     }
                 }
-                .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, 18)
-                .frame(maxWidth: 860, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: store.focusRequest) { _, req in
-                guard let req else { return }
-                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(req.nodeID, anchor: .center) }
-            }
-            .onChange(of: store.focusedNodeID) { _, id in
-                guard store.viewMode == .split, let id else { return }
-                withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(id, anchor: .center) }
-            }
+            .onAppear { viewportSize = outerGeo.size }
+            .onChange(of: outerGeo.size) { _, newSize in viewportSize = newSize }
         }
         .background(Theme.windowBackground)
+        .sheet(isPresented: Binding(
+            get: { wikiLinkTargetNodeID != nil },
+            set: { if !$0 { wikiLinkTargetNodeID = nil } }
+        )) {
+            if let db = app.database, let targetID = wikiLinkTargetNodeID {
+                WikiLinkPickerSheet(database: db, excludeNodeID: targetID) { candidate in
+                    if !ActiveWYSIWYGEditorController.shared.send(
+                        .insertWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                    ) {
+                        let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                        var current = store.tree[targetID]?.content ?? ""
+                        if current.hasSuffix("[[") {
+                            current = String(current.dropLast(2)) + token
+                        } else {
+                            current += (current.isEmpty || current.hasSuffix(" ") ? "" : " ") + token
+                        }
+                        store.setContent(targetID, current)
+                    }
+                }
+            }
+        }
     }
 
     private var horizontalPadding: CGFloat {
@@ -92,7 +182,7 @@ struct OutlinerView: View {
             }
             if let hoisted = store.hoisted, let node = store.tree[hoisted] {
                 OutlineTextEditor(
-                    nodeID: hoisted, text: node.content, isTitle: true, placeholder: "未命名",
+                    nodeID: hoisted, text: node.content, isTitle: true, isDark: colorScheme == .dark, placeholder: "未命名",
                     focusRequest: store.focusRequest,
                     callbacks: OutlineEditorCallbacks(
                         onChange: { text, isPaste, hadIME in store.setContent(hoisted, text, isPaste: isPaste, hadIME: hadIME) },
@@ -105,7 +195,7 @@ struct OutlinerView: View {
                 )
             } else {
                 OutlineTextEditor(
-                    nodeID: -1, text: store.title, isTitle: true, placeholder: "文档标题",
+                    nodeID: -1, text: store.title, isTitle: true, isDark: colorScheme == .dark, placeholder: "文档标题",
                     focusRequest: store.focusRequest,
                     callbacks: OutlineEditorCallbacks(
                         onChange: { text, isPaste, hadIME in store.rename(text, isPaste: isPaste, hadIME: hadIME) },
@@ -163,17 +253,18 @@ struct BreadcrumbBar: View {
     }
 }
 
-/// One outline row: indent guides, 6-dot paragraph handle, collapse chevron, bullet (hoist), editors, badges.
+/// One outline row: indent guides, 6-dot paragraph handle, collapse chevron, bullet (hoist), WYSIWYG editors, framed notes, clickable card badges.
 struct OutlineRowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: DocumentStore
     let row: OutlineTree.Row
     let database: AppDatabase?
+    let onUserTapRow: (RowID) -> Void
     let onOpenWikiLink: (RowID) -> Void
     @State private var isHovering = false
     @State private var isDropTarget = false
     @State private var showParagraphPopover = false
-    @State private var showWikiLinkPicker = false
+    @State private var showCardPreviewPopover = false
 
     private var id: RowID { row.id }
     private var node: OutlineNode? { store.tree[id] }
@@ -197,7 +288,7 @@ struct OutlineRowView: View {
                 paragraphHandleButton(node)
                 chevron
                 bullet(node)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .top, spacing: 6) {
                         if !node.markerList.isEmpty {
                             HStack(spacing: 3) {
@@ -215,9 +306,13 @@ struct OutlineRowView: View {
                         }
                         if isRowActive {
                             OutlineTextEditor(
-                                nodeID: id, text: node.content, placeholder: "",
+                                nodeID: id,
+                                text: node.content,
+                                isDark: colorScheme == .dark,
+                                placeholder: "",
                                 appearance: NodeAppearance(node: node),
-                                focusRequest: store.focusRequest, callbacks: contentCallbacks
+                                focusRequest: store.focusRequest,
+                                callbacks: contentCallbacks
                             )
                             .padding(.top, node.clampedHeading > 0 ? 2 : 0)
                         } else {
@@ -226,6 +321,7 @@ struct OutlineRowView: View {
                         }
                         if node.hasNote && !shouldShowInlineNote {
                             Button {
+                                onUserTapRow(id)
                                 store.toggleNote(id)
                             } label: {
                                 MapNoteIndicatorIcon(size: 16)
@@ -235,14 +331,6 @@ struct OutlineRowView: View {
                             .help("点击展开并编辑备注")
                         }
                         badges(node)
-                    }
-                    if isRowActive && !store.isLocked {
-                        OutlinerUnifiedFloatingBar(
-                            store: store,
-                            nodeID: id,
-                            onOpenWikiLinkPicker: { showWikiLinkPicker = true }
-                        )
-                        .padding(.top, 4)
                     }
                     let wikiLinks = InlineRichText.extractWikiLinks(node.content + "\n" + (node.note ?? ""))
                     if !wikiLinks.isEmpty {
@@ -266,40 +354,28 @@ struct OutlineRowView: View {
                                 }
                             }
                         }
-                        .padding(.top, 2)
                     }
                     if shouldShowInlineNote {
-                        if isRowActive {
-                            OutlineTextEditor(
-                                nodeID: id, text: node.note ?? "", isNote: true, placeholder: "备注（问答卡的答案）",
-                                focusRequest: store.focusRequest, callbacks: noteCallbacks
-                            )
-                        } else {
-                            unfocusedNoteDisplay(node)
-                        }
+                        framedNoteContainer(node)
                     }
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 4)
             }
-            .padding(.trailing, 4)
+            .padding(.trailing, 6)
             .background(rowBackground)
+            .background {
+                if store.focusedNodeID == id {
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: OutlinerActiveRowRectKey.self,
+                            value: geo.frame(in: .named("outlinerViewportSpace"))
+                        )
+                    }
+                }
+            }
             .contentShape(Rectangle())
             .onHover { isHovering = $0 }
             .contextMenu { NodeContextMenu(store: store, nodeID: id) }
-            .sheet(isPresented: $showWikiLinkPicker) {
-                if let db = database {
-                    WikiLinkPickerSheet(database: db, excludeNodeID: id) { candidate in
-                        let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
-                        var current = store.tree[id]?.content ?? node.content
-                        if current.hasSuffix("[[") {
-                            current = String(current.dropLast(2)) + token
-                        } else {
-                            current += (current.isEmpty || current.hasSuffix(" ") ? "" : " ") + token
-                        }
-                        store.setContent(id, current)
-                    }
-                }
-            }
             .draggable(DraggedNode(id: id)) {
                 Text(ClozeRenderer.plainText(node.content).isEmpty ? "节点" : ClozeRenderer.plainText(node.content))
                     .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
@@ -310,6 +386,41 @@ struct OutlineRowView: View {
                 return true
             } isTargeted: { isDropTarget = $0 }
         }
+    }
+
+    /// Unified monochrome light-fill + hairline-stroke note frame shared 1:1 between active editing and display
+    /// so clicking a note produces zero vertical/horizontal layout shift.
+    @ViewBuilder
+    private func framedNoteContainer(_ node: OutlineNode) -> some View {
+        let fill = Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.038)
+        let border = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+        Group {
+            if isRowActive {
+                OutlineTextEditor(
+                    nodeID: id,
+                    text: node.note ?? "",
+                    isNote: true,
+                    isDark: colorScheme == .dark,
+                    placeholder: "备注（问答卡的答案）",
+                    focusRequest: store.focusRequest,
+                    callbacks: noteCallbacks
+                )
+            } else {
+                unfocusedNoteDisplay(node)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(fill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(border, lineWidth: 0.75)
+        )
+        .padding(.top, 2)
     }
 
     private func unfocusedContentDisplay(_ node: OutlineNode) -> some View {
@@ -363,6 +474,7 @@ struct OutlineRowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture {
+            onUserTapRow(id)
             store.focus(id, caret: .end)
         }
     }
@@ -395,19 +507,21 @@ struct OutlineRowView: View {
                     .foregroundStyle(noteText.isEmpty ? Color.secondary.opacity(0.5) : Color.secondary)
             }
         }
-        .lineSpacing(2)
+        .lineSpacing(5)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture {
+            onUserTapRow(id)
             store.focus(id, caret: .end, note: true)
         }
     }
 
     private var rowBackground: some View {
+        let isActive = store.focusedNodeID == id || showParagraphPopover
         let accent = store.mapTheme.uiIconTint(for: colorScheme)
-        return RoundedRectangle(cornerRadius: 6)
-            .fill((store.focusedNodeID == id || showParagraphPopover) ? accent.opacity(0.08) : .clear)
+        return RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(isActive ? Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.032) : .clear)
             .overlay(alignment: .bottom) {
                 if isDropTarget { Rectangle().fill(accent).frame(height: 2) }
             }
@@ -438,6 +552,7 @@ struct OutlineRowView: View {
 
     private func paragraphHandleButton(_ node: OutlineNode) -> some View {
         Button {
+            onUserTapRow(id)
             store.focusedNodeID = id
             showParagraphPopover.toggle()
         } label: {
@@ -539,28 +654,47 @@ struct OutlineRowView: View {
         if !cards.isEmpty {
             let level = store.mastery[id] ?? MasteryLevel.noCards
             let tint: Color = store.heatmap ? level.color : store.mapTheme.uiIconTint(for: colorScheme)
-            HStack(spacing: 4) {
-                if node.qaCardMode != .none {
-                    Pill(text: node.isBranchCard ? "分支卡" : "问答卡", systemImage: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle", tint: tint)
+            Button {
+                showCardPreviewPopover.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    if node.qaCardMode != .none {
+                        Pill(text: node.isBranchCard ? "分支卡" : "问答卡", systemImage: node.isBranchCard ? "rectangle.stack.fill" : "rectangle.on.rectangle", tint: tint)
+                    }
+                    let clozes = cards.filter { $0.cardType == .cloze }.count
+                    if clozes > 0 {
+                        Pill(text: "挖空\(clozes > 1 ? "×\(clozes)" : "")", systemImage: "rectangle.dashed", tint: store.heatmap ? tint : Theme.clozeOrange)
+                    }
                 }
-                let clozes = cards.filter { $0.cardType == .cloze }.count
-                if clozes > 0 {
-                    Pill(text: "挖空\(clozes > 1 ? "×\(clozes)" : "")", systemImage: "rectangle.dashed", tint: store.heatmap ? tint : Theme.clozeOrange)
-                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .padding(.top, 4)
             .fixedSize()
+            .help("点击直接预览闪卡正反面")
+            .popover(isPresented: $showCardPreviewPopover, arrowEdge: .trailing) {
+                OutlineCardQuickPreviewPopover(
+                    node: node,
+                    branchItems: CardProjection.branch(of: id, in: store.tree, limit: 60).0,
+                    mastery: level
+                )
+                .presentationCompactAdaptation(.popover)
+            }
         }
     }
 
     // MARK: Callbacks
 
     private var contentCallbacks: OutlineEditorCallbacks {
-        let store = store, id = id
+        let store = store, id = id, onTap = onUserTapRow
         return OutlineEditorCallbacks(
             onChange: { text, isPaste, hadIME in store.setContent(id, text, isPaste: isPaste, hadIME: hadIME) },
             onReturn: { head, tail in store.split(id, head: head, tail: tail) },
-            onToggleNote: { store.toggleNote(id) },
+            onToggleNote: {
+                onTap(id)
+                store.expandedNotes.insert(id)
+                store.focus(id, caret: .end, note: true)
+            },
             onIndent: { store.indent(id, caret: $0) },
             onOutdent: { store.outdent(id, caret: $0) },
             onBackspaceAtStart: { isEmpty in
@@ -583,23 +717,203 @@ struct OutlineRowView: View {
     }
 
     private var noteCallbacks: OutlineEditorCallbacks {
-        let store = store, id = id
+        let store = store, id = id, onTap = onUserTapRow
         return OutlineEditorCallbacks(
             onChange: { text, isPaste, hadIME in store.setNote(id, text, isPaste: isPaste, hadIME: hadIME) },
-            onToggleNote: { store.toggleNote(id) },
+            onToggleNote: {
+                onTap(id)
+                store.focus(id, caret: .end, note: false)
+            },
             onBackspaceAtStart: { isEmpty in
                 if isEmpty {
+                    onTap(id)
                     store.expandedNotes.remove(id)
                     store.focus(id, caret: .end)
                 }
             },
-            onArrowUp: { store.focus(id, caret: .end) },
+            onArrowUp: {
+                onTap(id)
+                store.focus(id, caret: .end)
+            },
             onArrowDown: {
                 if let n = store.tree.visibleSuccessor(of: id, hoisted: store.hoisted) { store.focus(n, caret: .start) }
             },
             onFocusChange: { focused in if focused { store.focusedNodeID = id } },
-            onEscape: { store.toggleNote(id) }
+            onEscape: {
+                onTap(id)
+                store.focus(id, caret: .end, note: false)
+            }
         )
+    }
+}
+
+/// Compact flashcard front/back preview popover launched by tapping a card badge in Outliner.
+private struct OutlineCardQuickPreviewPopover: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let node: OutlineNode
+    let branchItems: [CardProjection.BranchItem]
+    let mastery: MasteryLevel
+    @State private var showBack = false
+
+    private var splitNote: (mnemonic: String, body: String) {
+        let raw = node.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard raw.contains("【助记】") else { return ("", raw) }
+        var mnemonics: [String] = []
+        var bodyLines: [String] = []
+        for line in raw.components(separatedBy: .newlines) {
+            if let r = line.range(of: "【助记】") {
+                let before = String(line[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                let after = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if !before.isEmpty { bodyLines.append(before) }
+                if !after.isEmpty { mnemonics.append(after) }
+            } else if !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                bodyLines.append(line)
+            }
+        }
+        return (mnemonics.joined(separator: "；"), bodyLines.joined(separator: "\n"))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(node.isBranchCard || !branchItems.isEmpty ? "分支卡预览" : "闪卡预览", systemImage: "rectangle.stack.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(mastery.title)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(mastery.color)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(mastery.color.opacity(0.14), in: Capsule())
+            }
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Front
+                    HStack(alignment: .top, spacing: 6) {
+                        if !node.markerList.isEmpty {
+                            HStack(spacing: 3) {
+                                ForEach(node.markerList) { m in
+                                    NodeMarkerBadgeView(marker: m, size: 15)
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                        Text(
+                            MindMapAttributedTextCache.shared.attributedString(
+                                for: node.content,
+                                fontSize: 15,
+                                isBold: true,
+                                isSemibold: false,
+                                isItalic: false,
+                                isUnderline: false,
+                                isStrike: false,
+                                baseColor: .primary,
+                                colorHash: 11,
+                                isDark: colorScheme == .dark
+                            )
+                        )
+                        .lineSpacing(3)
+                    }
+
+                    if showBack {
+                        Divider()
+                        let parts = splitNote
+                        if !parts.mnemonic.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label("助记", systemImage: "lightbulb.fill")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.orange)
+                                Text(parts.mnemonic)
+                                    .font(.callout)
+                                    .lineSpacing(4)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.orange.opacity(colorScheme == .dark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+
+                        if !parts.body.isEmpty {
+                            Text(
+                                MindMapAttributedTextCache.shared.attributedString(
+                                    for: parts.body,
+                                    fontSize: 13,
+                                    isBold: false,
+                                    isSemibold: false,
+                                    isItalic: false,
+                                    isUnderline: false,
+                                    isStrike: false,
+                                    baseColor: .primary.opacity(0.86),
+                                    colorHash: 22,
+                                    isDark: colorScheme == .dark
+                                )
+                            )
+                            .lineSpacing(5)
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11), lineWidth: 0.75)
+                            )
+                        }
+
+                        if !branchItems.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(branchItems) { item in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(alignment: .top, spacing: 5) {
+                                            Text("•")
+                                                .foregroundStyle(.secondary)
+                                            Text(InlineRichText.plainDisplayText(item.text))
+                                                .font(.callout)
+                                                .lineSpacing(3)
+                                        }
+                                        if let itemNote = item.note?.trimmingCharacters(in: .whitespacesAndNewlines), !itemNote.isEmpty {
+                                            Text(InlineRichText.plainDisplayText(itemNote))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineSpacing(4)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 5)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11), lineWidth: 0.7)
+                                                )
+                                                .padding(.leading, 12)
+                                        }
+                                    }
+                                    .padding(.leading, CGFloat(max(0, item.depth - 1)) * 12)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showBack.toggle()
+                }
+            } label: {
+                Text(showBack ? "收起背面" : "预览卡片")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.monoOnInk(colorScheme))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(Theme.monoInk(colorScheme), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(width: 320)
+        .background(Theme.cardBackground)
     }
 }
 
@@ -1044,7 +1358,7 @@ private struct OutlineParagraphPopover: View {
     }
 }
 
-/// Dark floating action bar for Outliner matching `MindMapSelectionActionPopover` 1:1.
+/// Compact floating action bar content rendered inside `MindMapAnchoredFloatingCallout` for Outliner.
 private struct OutlinerUnifiedFloatingBar: View {
     let store: DocumentStore
     let nodeID: RowID
@@ -1053,15 +1367,42 @@ private struct OutlinerUnifiedFloatingBar: View {
     @State private var showColorPopover = false
     @State private var showMarkerPopover = false
 
+    private var wysiwyg: ActiveWYSIWYGEditorController {
+        ActiveWYSIWYGEditorController.shared
+    }
+
     var body: some View {
         let node = store.tree[nodeID]
-        let heading = node?.heading ?? 0
-        let style = node?.textStyle ?? []
-        let activeColor = node?.textColor
-        let activeHighlight = node?.highlight
-        let hasStyle = activeColor != nil || activeHighlight != nil
+        let isEditingNote = wysiwyg.activeIsNote
 
-        ScrollView(.horizontal, showsIndicators: false) {
+        if isEditingNote {
+            MindMapInlineRichFormatStrip(
+                draftText: Binding(
+                    get: { store.tree[nodeID]?.note ?? "" },
+                    set: { store.setNote(nodeID, $0) }
+                ),
+                selectionRange: nil,
+                embeddedInCallout: true,
+                showNoteExtras: true,
+                onOpenWikiLinkPicker: onOpenWikiLinkPicker,
+                onAppliedCloze: {}
+            )
+            .fixedSize()
+        } else {
+            let heading = node?.heading ?? 0
+            let nodeStyle = node?.textStyle ?? []
+            let useSelection = wysiwyg.hasActiveSelection
+            let liveFmt = wysiwyg.activeFormat
+            let activeBold = useSelection ? liveFmt.isBold : nodeStyle.contains(.bold)
+            let activeItalic = useSelection ? liveFmt.isItalic : nodeStyle.contains(.italic)
+            let activeUnderline = useSelection ? liveFmt.isUnderline : nodeStyle.contains(.underline)
+            let activeStrike = useSelection ? liveFmt.isStrike : nodeStyle.contains(.strikethrough)
+            let activeColor = node?.textColor
+            let activeHighlight = node?.highlight
+            let hasStyle = activeColor != nil || activeHighlight != nil || liveFmt.textColorHex != nil || liveFmt.highlightColorHex != nil
+            let hasChildren = store.tree.hasChildren(nodeID)
+            let isCollapsed = node?.isCollapsed == true
+
             HStack(spacing: 2) {
                 Menu {
                     ForEach(Array(NodeHeading.range), id: \.self) { level in
@@ -1085,22 +1426,50 @@ private struct OutlinerUnifiedFloatingBar: View {
                 .buttonStyle(.plain)
                 .help("标题字号 (H1-H4 / 正文)")
 
-                fmtBtn("B", bold: true, active: style.contains(.bold)) { store.toggleStyle(.bold, ids: [nodeID]) }
-                fmtBtn("I", italic: true, active: style.contains(.italic)) { store.toggleStyle(.italic, ids: [nodeID]) }
-                fmtBtn("U", underline: true, active: style.contains(.underline)) { store.toggleStyle(.underline, ids: [nodeID]) }
-                fmtBtn("S", strike: true, active: style.contains(.strikethrough)) { store.toggleStyle(.strikethrough, ids: [nodeID]) }
+                fmtBtn("B", bold: true, active: activeBold) {
+                    if wysiwyg.hasActiveSelection {
+                        _ = wysiwyg.send(.bold)
+                    } else {
+                        store.toggleStyle(.bold, ids: [nodeID])
+                    }
+                }
+                .help("加粗 (⌘B)")
+                fmtBtn("I", italic: true, active: activeItalic) {
+                    if wysiwyg.hasActiveSelection {
+                        _ = wysiwyg.send(.italic)
+                    } else {
+                        store.toggleStyle(.italic, ids: [nodeID])
+                    }
+                }
+                .help("斜体 (⌘I)")
+                fmtBtn("U", underline: true, active: activeUnderline) {
+                    if wysiwyg.hasActiveSelection {
+                        _ = wysiwyg.send(.underline)
+                    } else {
+                        store.toggleStyle(.underline, ids: [nodeID])
+                    }
+                }
+                .help("下划线 (⌘U)")
+                fmtBtn("S", strike: true, active: activeStrike) {
+                    if wysiwyg.hasActiveSelection {
+                        _ = wysiwyg.send(.strikethrough)
+                    } else {
+                        store.toggleStyle(.strikethrough, ids: [nodeID])
+                    }
+                }
+                .help("删除线 (⇧⌘X)")
 
                 Button {
                     showColorPopover.toggle()
                 } label: {
                     HStack(spacing: 3) {
                         Circle()
-                            .fill(activeColor?.color ?? Color.white.opacity(0.88))
+                            .fill(liveFmt.textColorHex.map { Color(hex: $0) } ?? activeColor?.color ?? Color.white.opacity(0.88))
                             .frame(width: 11, height: 11)
                             .overlay(
                                 Circle().strokeBorder(
-                                    activeHighlight?.color ?? Color.white.opacity(0.36),
-                                    lineWidth: activeHighlight == nil ? 0.9 : 2.1
+                                    liveFmt.highlightColorHex.map { Color(hex: $0) } ?? activeHighlight?.color ?? Color.white.opacity(0.36),
+                                    lineWidth: (liveFmt.highlightColorHex == nil && activeHighlight == nil) ? 0.9 : 2.1
                                 )
                             )
                         Image(systemName: "chevron.down")
@@ -1158,9 +1527,10 @@ private struct OutlinerUnifiedFloatingBar: View {
                 iconOnlyBtn(
                     icon: "note.text",
                     tint: !(node?.note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? Color(hex: 0x38BDF8) : .white,
-                    help: "展开或编辑备注"
+                    help: "展开或编辑备注 (⇧Return)"
                 ) {
-                    store.toggleNote(nodeID)
+                    store.expandedNotes.insert(nodeID)
+                    store.focus(nodeID, caret: .end, note: true)
                 }
 
                 iconOnlyBtn(
@@ -1175,7 +1545,7 @@ private struct OutlinerUnifiedFloatingBar: View {
                 iconOnlyBtn(
                     icon: hasCard ? "rectangle.stack.fill" : "rectangle.stack.badge.plus",
                     tint: hasCard ? Color(hex: 0x38BDF8) : .white,
-                    help: hasCard ? "已制卡（点击切换）" : "制作闪卡"
+                    help: hasCard ? "已制卡（点击切换）" : "制作闪卡 (⌘K)"
                 ) {
                     store.toggleBranchCard(nodeID)
                 }
@@ -1183,20 +1553,20 @@ private struct OutlinerUnifiedFloatingBar: View {
                 iconOnlyBtn(icon: "link.badge.plus", tint: .white, help: "插入双向链接") {
                     onOpenWikiLinkPicker()
                 }
+
+                if hasChildren {
+                    divider
+                    iconOnlyBtn(
+                        icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle",
+                        tint: .white,
+                        help: isCollapsed ? "展开子节点" : "收缩子节点"
+                    ) {
+                        store.toggleCollapsed(nodeID)
+                    }
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .fixedSize()
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .background(
-            Capsule()
-                .fill(Color(red: 0.11, green: 0.12, blue: 0.15).opacity(0.96))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
     }
 
     private var divider: some View {

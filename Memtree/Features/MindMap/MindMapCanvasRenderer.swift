@@ -372,26 +372,40 @@ final class MindMapMeasurer {
         }
 
         if style.isEditingNote {
-            let editorNote = style.noteText ?? "输入备注…"
-            let noteAvailWidth = max(176, availableContentWidth - 14)
-            let noteRect = NSAttributedString(string: editorNote, attributes: [.font: MapNodeStyle.notePlatformFont])
-                .boundingRect(
-                    with: CGSize(width: noteAvailWidth, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    context: nil
-                )
-            contentWidth = max(contentWidth, 210)
-            contentHeight += 8 + max(68, min(ceil(noteRect.height) + 34, 168))
+            let editorNote = InlineRichText.plainDisplayText(style.noteText ?? "输入备注…")
+            let noteAvailWidth = max(176, availableContentWidth - 18)
+            let notePara = NSMutableParagraphStyle()
+            notePara.lineSpacing = 5.0
+            let noteRect = NSAttributedString(
+                string: editorNote.isEmpty ? "输入备注…" : editorNote,
+                attributes: [
+                    .font: MapNodeStyle.notePlatformFont,
+                    .paragraphStyle: notePara,
+                ]
+            ).boundingRect(
+                with: CGSize(width: noteAvailWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            )
+            contentWidth = max(contentWidth, min(availableContentWidth, max(220, ceil(noteRect.width) + 24)))
+            contentHeight += 8 + max(72, min(ceil(noteRect.height) + 46, 1200))
         } else if let note = style.noteText, !note.isEmpty {
-            let noteAvailWidth = max(56, availableContentWidth - 14)
-            let noteRect = NSAttributedString(string: note, attributes: [.font: MapNodeStyle.notePlatformFont])
-                .boundingRect(
-                    with: CGSize(width: noteAvailWidth, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    context: nil
-                )
-            let noteBoxWidth = ceil(min(noteRect.width, noteAvailWidth)) + 16
-            let noteBoxHeight = min(ceil(noteRect.height), maxNoteHeight) + 10
+            let noteAvailWidth = max(56, availableContentWidth - 16)
+            let notePara = NSMutableParagraphStyle()
+            notePara.lineSpacing = 5.0
+            let noteRect = NSAttributedString(
+                string: InlineRichText.plainDisplayText(note),
+                attributes: [
+                    .font: MapNodeStyle.notePlatformFont,
+                    .paragraphStyle: notePara,
+                ]
+            ).boundingRect(
+                with: CGSize(width: noteAvailWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            )
+            let noteBoxWidth = ceil(min(noteRect.width, noteAvailWidth)) + 18
+            let noteBoxHeight = min(ceil(noteRect.height), 96) + 12
             contentWidth = max(contentWidth, noteBoxWidth)
             contentHeight += 6 + noteBoxHeight
         }
@@ -715,12 +729,12 @@ struct MindMapCanvas: View {
         let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
         let anchorY = isUnderline ? r.maxY : r.midY
         switch frame.direction {
-        case .right: return CGPoint(x: r.maxX + 11, y: anchorY)
-        case .left: return CGPoint(x: r.minX - 11, y: anchorY)
-        case .down: return CGPoint(x: r.midX, y: r.maxY + 11)
-        case .up: return CGPoint(x: r.midX, y: r.minY - 11)
-        case .indent: return CGPoint(x: r.minX - 12, y: r.midY)
-        case .indentLeft: return CGPoint(x: r.maxX + 12, y: r.midY)
+        case .right: return CGPoint(x: r.maxX + 18, y: anchorY)
+        case .left: return CGPoint(x: r.minX - 18, y: anchorY)
+        case .down: return CGPoint(x: r.midX, y: r.maxY + 17)
+        case .up: return CGPoint(x: r.midX, y: r.minY - 17)
+        case .indent: return CGPoint(x: r.minX - 18, y: r.midY)
+        case .indentLeft: return CGPoint(x: r.maxX + 18, y: r.midY)
         }
     }
 
@@ -1848,7 +1862,7 @@ struct MindMapCanvas: View {
 
             if let note = style.noteText, !note.isEmpty {
                 let noteTop = bodyBottomY + 5
-                let noteHeight = min(84, max(18, r.maxY - style.padding.height - noteTop))
+                let noteHeight = min(108, max(20, r.maxY - style.padding.height - noteTop))
                 let noteBox = CGRect(
                     x: r.minX + style.padding.width,
                     y: noteTop,
@@ -2023,23 +2037,71 @@ struct MindMapCanvas: View {
         for key in visibleKeys {
             guard let id = key, let frame = result.frames[key], frame.depth > 0 else { continue }
             guard tree.hasChildren(id) && frame.hasHiddenChildren else { continue }
-            let pt = Self.collapsePillCenter(for: frame, isUnderline: isUnderline(frame, key: id), margin: m)
-            if let cullRect, !cullRect.insetBy(dx: -24, dy: -24).contains(pt) { continue }
+            let underline = isUnderline(frame, key: id)
+            let pt = Self.collapsePillCenter(for: frame, isUnderline: underline, margin: m)
+            if let cullRect, !cullRect.insetBy(dx: -32, dy: -32).contains(pt) { continue }
 
             let branch = palette.branchColor(frame.branchIndex)
             let countText = "\(tree.subtree(of: id).count - 1)"
             let resolved = ctx.resolve(
                 Text(countText)
-                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(branch)
             )
-            let tSize = resolved.measure(in: CGSize(width: 48, height: 20))
-            let w = max(18, ceil(tSize.width) + 8)
-            let pillRect = CGRect(x: pt.x - w / 2, y: pt.y - 9, width: w, height: 18)
-            let pill = Path(roundedRect: pillRect, cornerRadius: 9)
+            let tSize = resolved.measure(in: CGSize(width: 56, height: 22))
+            let pillH: CGFloat = 20
+            let pillW = max(22, ceil(tSize.width) + 12)
+
+            // Position the pill so a crisp ~7pt stem line always bridges the node outer edge and the pill border.
+            let r = frame.rect.offsetBy(dx: m.x, dy: m.y)
+            let anchorY = underline ? r.maxY : r.midY
+            let stemLen: CGFloat = 7
+            let pillCenter: CGPoint
+            let stemStart: CGPoint
+            let stemEnd: CGPoint
+
+            switch frame.direction {
+            case .right, .indentLeft:
+                let startX = r.maxX
+                let endX = startX + stemLen
+                pillCenter = CGPoint(x: endX + pillW * 0.5, y: anchorY)
+                stemStart = CGPoint(x: startX, y: anchorY)
+                stemEnd = CGPoint(x: endX + 0.5, y: anchorY)
+            case .left, .indent:
+                let startX = r.minX
+                let endX = startX - stemLen
+                pillCenter = CGPoint(x: endX - pillW * 0.5, y: anchorY)
+                stemStart = CGPoint(x: startX, y: anchorY)
+                stemEnd = CGPoint(x: endX - 0.5, y: anchorY)
+            case .down:
+                let startY = r.maxY
+                let endY = startY + stemLen
+                pillCenter = CGPoint(x: r.midX, y: endY + pillH * 0.5)
+                stemStart = CGPoint(x: r.midX, y: startY)
+                stemEnd = CGPoint(x: r.midX, y: endY + 0.5)
+            case .up:
+                let startY = r.minY
+                let endY = startY - stemLen
+                pillCenter = CGPoint(x: r.midX, y: endY - pillH * 0.5)
+                stemStart = CGPoint(x: r.midX, y: startY)
+                stemEnd = CGPoint(x: r.midX, y: endY - 0.5)
+            }
+
+            var stem = Path()
+            stem.move(to: stemStart)
+            stem.addLine(to: stemEnd)
+            ctx.stroke(stem, with: .color(branch.opacity(0.85)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+
+            let pillRect = CGRect(
+                x: pillCenter.x - pillW * 0.5,
+                y: pillCenter.y - pillH * 0.5,
+                width: pillW,
+                height: pillH
+            )
+            let pill = Path(roundedRect: pillRect, cornerRadius: pillH * 0.5)
             ctx.fill(pill, with: .color(palette.canvas))
-            ctx.stroke(pill, with: .color(branch), lineWidth: 1.35)
-            ctx.draw(resolved, at: pt, anchor: .center)
+            ctx.stroke(pill, with: .color(branch), lineWidth: 1.6)
+            ctx.draw(resolved, at: pillCenter, anchor: .center)
         }
     }
 

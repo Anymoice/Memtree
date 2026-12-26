@@ -231,7 +231,7 @@ struct MindMapAnchoredFloatingCallout<Content: View>: View {
             safeTop: safeTop,
             safeBottom: safeBottom,
             preferred: preferredPlacement,
-            marginOffset: 11
+            marginOffset: 18
         )
         let surfaceBg = isDarkCanvas ? Color(hex: 0x262932) : Color(hex: 0x1F2229)
         let borderTint = Color.white.opacity(0.14)
@@ -362,16 +362,6 @@ struct MindMapTopicFloatingToolbar: View {
                     let hasNote = !(node?.note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     let isTodo = node?.isTodo == true
                     let hasCard = (node?.qaCardMode ?? QACardMode.none) != QACardMode.none
-
-                    if hasChildren {
-                        iconOnlyBarButton(
-                            icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle",
-                            help: isCollapsed ? "展开子节点" : "收缩子节点"
-                        ) {
-                            store.toggleCollapsed(id)
-                        }
-                        barDivider
-                    }
 
                     Menu {
                         ForEach(Array(NodeHeading.range), id: \.self) { level in
@@ -623,6 +613,16 @@ struct MindMapTopicFloatingToolbar: View {
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
                     .help("更多节点操作")
+
+                    if hasChildren {
+                        barDivider
+                        iconOnlyBarButton(
+                            icon: isCollapsed ? "chevron.down.circle" : "chevron.right.circle",
+                            help: isCollapsed ? "展开子节点" : "收缩子节点"
+                        ) {
+                            store.toggleCollapsed(id)
+                        }
+                    }
                 }
             }
         }
@@ -1230,12 +1230,14 @@ struct MindMapNotePreviewPopover: View {
                             isDark: true
                         )
                         Text(attr)
+                            .lineSpacing(5)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Text(noteText)
                             .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(Color.white.opacity(0.95))
+                            .lineSpacing(5)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

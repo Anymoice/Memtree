@@ -866,14 +866,18 @@ struct MindMapView: View {
             )
             .sheet(isPresented: $showNoteWikiLinkPicker) {
                 if let database = app.database {
-                    WikiLinkPickerSheet(database: database, excludeNodeID: noteEditing) { candidate in
-                        let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
-                        if let r = inlineNoteSelection,
-                           r.location >= 0,
-                           r.location + r.length <= (inlineNoteDraft as NSString).length {
-                            inlineNoteDraft = (inlineNoteDraft as NSString).replacingCharacters(in: r, with: token)
-                        } else {
-                            inlineNoteDraft += (inlineNoteDraft.isEmpty || inlineNoteDraft.hasSuffix(" ") ? "" : " ") + token
+                    WikiLinkPickerSheet(database: database, excludeNodeID: editing ?? noteEditing) { candidate in
+                        if !ActiveWYSIWYGEditorController.shared.send(
+                            .insertWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                        ) {
+                            let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                            if let r = inlineNoteSelection,
+                               r.location >= 0,
+                               r.location + r.length <= (inlineNoteDraft as NSString).length {
+                                inlineNoteDraft = (inlineNoteDraft as NSString).replacingCharacters(in: r, with: token)
+                            } else {
+                                inlineNoteDraft += (inlineNoteDraft.isEmpty || inlineNoteDraft.hasSuffix(" ") ? "" : " ") + token
+                            }
                         }
                     }
                 }
@@ -1503,25 +1507,64 @@ struct MindMapView: View {
             }
         }
 
-        // 0b. Active Inline Text Editing Floating Format Bar (`T / B / I / U / S / 颜色`)
+        // 0b. Active Inline Text Editing Floating Format Bar (Single Unified Capsule: T + WYSIWYG B/I/U/S/Color/Cloze/Formula/Link/Clear)
         if !store.isLocked,
            let editID = editing,
            let editFrame = layout.frames[editID] {
             let screenRect = camera.stageToScreen(editFrame.rect)
             if screenRect.intersects(CGRect(origin: .zero, size: viewportSize).insetBy(dx: -40, dy: -40)) {
-                MindMapTextFormatFloatingBar(
-                    store: store,
-                    nodeIDs: [editID],
+                let heading = store.tree[editID]?.heading ?? 0
+                MindMapAnchoredFloatingCallout(
                     triggerScreenRect: screenRect,
                     viewportSize: viewportSize,
                     safeBottom: safeBottom,
                     preferredPlacement: .top,
                     isDarkCanvas: isDarkCanvas
-                )
+                ) {
+                    HStack(spacing: 2) {
+                        Menu {
+                            ForEach(Array(NodeHeading.range), id: \.self) { level in
+                                Button {
+                                    store.setHeading(level, ids: [editID])
+                                } label: {
+                                    if heading == level {
+                                        Label(NodeHeading.title(level), systemImage: "checkmark")
+                                    } else {
+                                        Text(NodeHeading.title(level))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(heading > 0 ? "H\(heading)" : "T")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(heading > 0 ? Color(hex: 0x38BDF8) : Color.white)
+                                .frame(width: 24, height: 24)
+                        }
+                        .menuIndicator(.hidden)
+                        .buttonStyle(.plain)
+                        .help("标题字号 (H1-H4 / 正文)")
+
+                        Rectangle()
+                            .fill(Color.white.opacity(0.18))
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 2)
+
+                        MindMapInlineRichFormatStrip(
+                            draftText: Binding(
+                                get: { store.tree[editID]?.content ?? "" },
+                                set: { store.setContent(editID, $0) }
+                            ),
+                            selectionRange: nil,
+                            embeddedInCallout: true,
+                            onOpenWikiLinkPicker: app.database != nil ? { showNoteWikiLinkPicker = true } : nil,
+                            onAppliedCloze: {}
+                        )
+                    }
+                }
             }
         }
 
-        // 0c. Active Inline Note Editing Floating Rich-Format Strip (outside node frame so never clipped)
+        // 0c. Active Inline Note Editing Floating Rich-Format Strip (Unified Capsule matching Node Toolbar + Numbering & Icon Insert)
         if !store.isLocked,
            let noteEditID = noteEditing,
            let noteFrame = layout.frames[noteEditID] {
@@ -1532,21 +1575,21 @@ struct MindMapView: View {
                     viewportSize: viewportSize,
                     safeBottom: safeBottom,
                     preferredPlacement: .top,
-                    isDarkCanvas: isDarkCanvas,
-                    cornerRadius: 12
+                    isDarkCanvas: isDarkCanvas
                 ) {
                     MindMapInlineRichFormatStrip(
                         draftText: $inlineNoteDraft,
                         selectionRange: inlineNoteSelection,
                         embeddedInCallout: true,
-                        onOpenWikiLinkPicker: { showNoteWikiLinkPicker = true },
+                        showNoteExtras: true,
+                        onOpenWikiLinkPicker: app.database != nil ? { showNoteWikiLinkPicker = true } : nil,
                         onAppliedCloze: {}
                     )
                 }
             }
         }
 
-        // 0d. Active Inline Table Editing Floating Controls Bar (row/col + cell styling + done)
+        // 0d. Active Inline Table Editing Floating Controls Bar (Unified Capsule)
         if !store.isLocked,
            let tableEditID = editingTableNodeID,
            let tableFrame = layout.frames[tableEditID] {
@@ -1557,8 +1600,7 @@ struct MindMapView: View {
                     viewportSize: viewportSize,
                     safeBottom: safeBottom,
                     preferredPlacement: .top,
-                    isDarkCanvas: isDarkCanvas,
-                    cornerRadius: 12
+                    isDarkCanvas: isDarkCanvas
                 ) {
                     inlineTableFloatingToolbar(for: tableEditID)
                 }
@@ -1896,6 +1938,7 @@ struct MindMapView: View {
                         isSemibold: style.isSemibold,
                         isItalic: style.textStyle.contains(.italic),
                         textColor: effectiveEditTextColor,
+                        isDark: palette.isDark,
                         database: app.database,
                         onCommit: commitEdit,
                         onCancel: {
@@ -1939,13 +1982,12 @@ struct MindMapView: View {
                     }
                 )
             } else if isEditingNote {
-                let reservedNoteH = max(56, screenRect.height - max(32, style.fontSize * s * 1.5) - max(12, style.padding.height * s * 2) - 34)
                 InlineNoteEditorView(
                     nodeID: id,
                     draft: $inlineNoteDraft,
                     selectionRange: $inlineNoteSelection,
-                    fontSize: max(11, MapNodeStyle.noteFontSize * s),
-                    maxEditorHeight: reservedNoteH,
+                    fontSize: max(11.5, MapNodeStyle.noteFontSize * s),
+                    maxEditorHeight: 1200,
                     isRoot: isRoot || (rainbow != nil && store.mapBranchColorMode == .tinted && frame.depth == 1),
                     isDark: palette.isDark,
                     accentColor: rainbow?.line ?? branch,
@@ -1972,7 +2014,7 @@ struct MindMapView: View {
                     Text(
                         MindMapAttributedTextCache.shared.attributedString(
                             for: existingNote,
-                            fontSize: max(11, MapNodeStyle.noteFontSize * s),
+                            fontSize: max(11.5, MapNodeStyle.noteFontSize * s),
                             isBold: false,
                             isSemibold: false,
                             isItalic: false,
@@ -1983,13 +2025,12 @@ struct MindMapView: View {
                             isDark: palette.isDark
                         )
                     )
-                        .lineLimit(6)
+                        .lineSpacing(5.0)
+                        .lineLimit(nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .frame(maxHeight: max(60, 152 * s), alignment: .topLeading)
-                .clipped()
+                .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(noteAccent.opacity(isRoot ? 0.14 : (palette.isDark ? 0.14 : 0.08)))
@@ -2001,9 +2042,9 @@ struct MindMapView: View {
             }
         }
         .padding(.horizontal, max(9, style.padding.width * s))
-        .padding(.vertical, max(6, style.padding.height * s))
-        .frame(width: cardWidth, alignment: .leading)
-        .frame(minHeight: screenRect.height, alignment: .center)
+        .padding(.vertical, max(7, style.padding.height * s))
+        .frame(width: cardWidth, alignment: .topLeading)
+        .frame(minHeight: screenRect.height, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(shape)
         .background {
@@ -2617,7 +2658,7 @@ struct MindMapView: View {
             guard store.tree.hasChildren(id) && frame.hasHiddenChildren else { continue }
             let underline = isNodeUnderlineInCurrentTheme(frame, id: id)
             let center = MindMapCanvas.collapsePillCenter(for: frame, isUnderline: underline, margin: .zero)
-            if hypot(pt.x - center.x, pt.y - center.y) <= 17 {
+            if hypot(pt.x - center.x, pt.y - center.y) <= 22 {
                 Haptics.softTap(enabled: app.preferences.enableHaptics)
                 toggleCollapsedPreservingAnchor(id, in: layout)
                 return

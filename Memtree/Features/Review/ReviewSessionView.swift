@@ -955,6 +955,9 @@ struct ReviewSessionView: View {
                             commitsOnReturn: false,
                             initialSeed: nil,
                             maxHeight: 160,
+                            lineSpacing: 3.0,
+                            isDark: colorScheme == .dark,
+                            isNoteEditor: false,
                             autoFocus: true,
                             selectsAllOnDoubleTap: false,
                             onTypedDelta: { editTypedChars += $0 },
@@ -980,7 +983,10 @@ struct ReviewSessionView: View {
                             textColor: .primary,
                             commitsOnReturn: false,
                             initialSeed: nil,
-                            maxHeight: 240,
+                            maxHeight: nil,
+                            lineSpacing: 5.0,
+                            isDark: colorScheme == .dark,
+                            isNoteEditor: true,
                             autoFocus: false,
                             selectsAllOnDoubleTap: false,
                             onTypedDelta: { editTypedChars += $0 },
@@ -1019,6 +1025,7 @@ struct ReviewSessionView: View {
                                 draftText: activeEditDraftBinding,
                                 selectionRange: activeEditSelection,
                                 adaptiveLightDark: true,
+                                showNoteExtras: activeEditField == .note,
                                 onOpenWikiLinkPicker: app.database != nil ? { showEditWikiLinkPicker = true } : nil,
                                 onAppliedCloze: {}
                             )
@@ -1046,11 +1053,15 @@ struct ReviewSessionView: View {
                 .sheet(isPresented: $showEditWikiLinkPicker) {
                     if let database = app.database {
                         WikiLinkPickerSheet(database: database, excludeNodeID: session.currentNode?.id) { candidate in
-                            let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
-                            if activeEditField == .content {
-                                editContent += (editContent.isEmpty || editContent.hasSuffix(" ") ? "" : " ") + token
-                            } else {
-                                editNote += (editNote.isEmpty || editNote.hasSuffix(" ") ? "" : " ") + token
+                            if !ActiveWYSIWYGEditorController.shared.send(
+                                .insertWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                            ) {
+                                let token = InlineRichText.makeWikiLink(title: candidate.nodeTitle, targetNodeID: candidate.nodeID)
+                                if activeEditField == .content {
+                                    editContent += (editContent.isEmpty || editContent.hasSuffix(" ") ? "" : " ") + token
+                                } else {
+                                    editNote += (editNote.isEmpty || editNote.hasSuffix(" ") ? "" : " ") + token
+                                }
                             }
                         }
                     }

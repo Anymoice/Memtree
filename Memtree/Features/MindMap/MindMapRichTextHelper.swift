@@ -102,13 +102,20 @@ struct MindMapInlineRichFormatStrip: View {
     var selectionRange: NSRange?
     var embeddedInCallout: Bool = false
     var adaptiveLightDark: Bool = false
+    /// Shows line numbering (`list.number`) & inline icon/sticker insert (`face.smiling`) — used for notes.
+    var showNoteExtras: Bool = false
     var onOpenWikiLinkPicker: (() -> Void)? = nil
     var onAppliedCloze: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var showColorPopover = false
+    @State private var showIconPopover = false
     @State private var lastPickedTextHex: UInt32? = nil
     @State private var lastPickedBgHex: UInt32? = nil
+
+    private var activeFormat: ActiveRichTextFormat {
+        ActiveWYSIWYGEditorController.shared.activeFormat
+    }
 
     private static let paletteSwatches: [(name: String, hex: UInt32)] = [
         ("红", 0xE5484D),
@@ -121,6 +128,13 @@ struct MindMapInlineRichFormatStrip: View {
         ("灰", 0x8A8F98),
     ]
 
+    private static let quickIcons: [(category: String, items: [String])] = [
+        ("重点标记", ["⭐️", "❗️", "❓", "💡", "🔥", "📌", "✅", "❌"]),
+        ("逻辑箭头", ["➡️", "⬅️", "⬆️", "⬇️", "🔄", "⚡️", "🎯", "🔑"]),
+        ("学习符号", ["📖", "✏️", "🧠", "💎", "🏆", "⏰", "📊", "📝"]),
+        ("序号徽章", ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]),
+    ]
+
     private var iconTint: Color {
         if adaptiveLightDark {
             return colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.86)
@@ -128,11 +142,18 @@ struct MindMapInlineRichFormatStrip: View {
         return Color.white
     }
 
+    private var activeTint: Color {
+        if adaptiveLightDark {
+            return colorScheme == .dark ? Color(hex: 0x38BDF8) : Color.black
+        }
+        return Color(hex: 0x38BDF8)
+    }
+
     private var subtleFill: Color {
         if adaptiveLightDark {
-            return colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+            return colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
         }
-        return Color.white.opacity(0.14)
+        return Color.white.opacity(0.16)
     }
 
     private var dividerTint: Color {
@@ -143,18 +164,23 @@ struct MindMapInlineRichFormatStrip: View {
     }
 
     var body: some View {
+        let fmt = activeFormat
+        let shownTextHex = fmt.textColorHex ?? lastPickedTextHex
+        let shownBgHex = fmt.highlightColorHex ?? lastPickedBgHex
+        let hasColorActive = fmt.textColorHex != nil || fmt.highlightColorHex != nil
+
         let content = HStack(spacing: 2) {
-            typoButton("B", bold: true, help: "加粗 (**文字**)") {
-                apply(.bold)
+            typoButton("B", bold: true, active: fmt.isBold, help: "加粗 (⌘B)") {
+                dispatch(.bold, fallback: .bold)
             }
-            typoButton("I", italic: true, help: "斜体 (<i>文字</i>)") {
-                apply(.italic)
+            typoButton("I", italic: true, active: fmt.isItalic, help: "斜体 (⌘I)") {
+                dispatch(.italic, fallback: .italic)
             }
-            typoButton("U", underline: true, help: "下划线 (<u>文字</u>)") {
-                apply(.underline)
+            typoButton("U", underline: true, active: fmt.isUnderline, help: "下划线 (⌘U)") {
+                dispatch(.underline, fallback: .underline)
             }
-            typoButton("S", strike: true, help: "删除线 (~~文字~~)") {
-                apply(.strikethrough)
+            typoButton("S", strike: true, active: fmt.isStrike, help: "删除线 (⇧⌘X)") {
+                dispatch(.strikethrough, fallback: .strikethrough)
             }
 
             Button {
@@ -162,12 +188,12 @@ struct MindMapInlineRichFormatStrip: View {
             } label: {
                 HStack(spacing: 3) {
                     Circle()
-                        .fill(lastPickedTextHex.map { Color(hex: $0) } ?? iconTint.opacity(0.88))
+                        .fill(shownTextHex.map { Color(hex: $0) } ?? iconTint.opacity(0.88))
                         .frame(width: 11, height: 11)
                         .overlay(
                             Circle().strokeBorder(
-                                lastPickedBgHex.map { Color(hex: $0) } ?? iconTint.opacity(0.36),
-                                lineWidth: lastPickedBgHex == nil ? 0.9 : 2.1
+                                shownBgHex.map { Color(hex: $0) } ?? iconTint.opacity(0.36),
+                                lineWidth: shownBgHex == nil ? 0.9 : 2.1
                             )
                         )
                     Image(systemName: "chevron.down")
@@ -175,10 +201,10 @@ struct MindMapInlineRichFormatStrip: View {
                         .foregroundStyle(iconTint.opacity(0.75))
                 }
                 .padding(.horizontal, 6)
-                .frame(height: 26)
+                .frame(height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(showColorPopover ? subtleFill : Color.clear)
+                        .fill((showColorPopover || hasColorActive) ? subtleFill : Color.clear)
                 )
                 .contentShape(Rectangle())
             }
@@ -189,25 +215,75 @@ struct MindMapInlineRichFormatStrip: View {
                     .presentationCompactAdaptation(.popover)
             }
 
+            if showNoteExtras {
+                Rectangle()
+                    .fill(dividerTint)
+                    .frame(width: 1, height: 14)
+                    .padding(.horizontal, 3)
+
+                Menu {
+                    ForEach(InlineRichText.NoteListStyle.allCases, id: \.self) { listStyle in
+                        Button {
+                            if !ActiveWYSIWYGEditorController.shared.send(.applyNoteListStyle(listStyle)) {
+                                draftText = InlineRichText.applyNoteListStyle(listStyle, to: draftText)
+                            }
+                        } label: {
+                            Label(listStyle.title, systemImage: listStyle.systemImage)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "list.number")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(iconTint)
+                        .frame(width: 26, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .help("备注排序与列表编号")
+
+                Button {
+                    showIconPopover.toggle()
+                } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(showIconPopover ? activeTint : iconTint)
+                        .frame(width: 26, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(showIconPopover ? subtleFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("插入图标与符号")
+                .popover(isPresented: $showIconPopover, arrowEdge: .bottom) {
+                    inlineIconPickerPopover
+                        .presentationCompactAdaptation(.popover)
+                }
+            }
+
             Rectangle()
                 .fill(dividerTint)
                 .frame(width: 1, height: 14)
                 .padding(.horizontal, 3)
 
-            iconButton("rectangle.dashed", help: "选中词一键挖空 ({{c1::文字}})") {
-                apply(.cloze)
+            iconButton("rectangle.dashed", help: "选中词一键挖空") {
+                dispatch(.cloze, fallback: .cloze)
                 onAppliedCloze()
             }
-            iconButton("function", help: "行内公式 ($公式$)") {
-                apply(.formula)
+            iconButton("function", help: "行内公式") {
+                dispatch(.formula, fallback: .formula)
             }
             if let onOpenWikiLinkPicker {
-                iconButton("link.badge.plus", help: "插入双向链接 ([[节点]])") {
+                iconButton("link.badge.plus", help: "插入双向链接") {
                     onOpenWikiLinkPicker()
                 }
             }
-            iconButton("eraser", help: "清除选中格式") {
-                apply(.clearFormatting)
+            iconButton("eraser", help: "清除选中格式 (⌘\\)") {
+                lastPickedTextHex = nil
+                lastPickedBgHex = nil
+                dispatch(.clearFormatting, fallback: .clearFormatting)
             }
         }
 
@@ -229,17 +305,63 @@ struct MindMapInlineRichFormatStrip: View {
         }
     }
 
+    private var inlineIconPickerPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Self.quickIcons, id: \.category) { group in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(group.category)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(group.items, id: \.self) { symbol in
+                            Button {
+                                if !ActiveWYSIWYGEditorController.shared.send(.insertText(symbol)) {
+                                    draftText += symbol
+                                }
+                                showIconPopover = false
+                            } label: {
+                                Text(symbol)
+                                    .font(.system(size: 16))
+                                    .frame(width: 28, height: 28)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(Color.primary.opacity(0.05))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Theme.cardBackground)
+    }
+
     private var inlineColorPalettePopover: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("文字颜色")
-                    .font(.caption.weight(.semibold))
+                HStack {
+                    Text("文字颜色")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("默认") {
+                        lastPickedTextHex = nil
+                        if !ActiveWYSIWYGEditorController.shared.send(.color(nil)) {
+                            applyFallback(.clearFormatting)
+                        }
+                        showColorPopover = false
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
+                }
                 HStack(spacing: 8) {
                     ForEach(Self.paletteSwatches, id: \.hex) { item in
                         Button {
                             lastPickedTextHex = item.hex
-                            apply(.color(item.hex))
+                            dispatch(.color(item.hex), fallback: .color(item.hex))
                             showColorPopover = false
                         } label: {
                             Circle()
@@ -247,8 +369,8 @@ struct MindMapInlineRichFormatStrip: View {
                                 .frame(width: 22, height: 22)
                                 .overlay(
                                     Circle().strokeBorder(
-                                        lastPickedTextHex == item.hex ? Color.primary : Color.primary.opacity(0.14),
-                                        lineWidth: lastPickedTextHex == item.hex ? 2 : 0.8
+                                        (activeFormat.textColorHex ?? lastPickedTextHex) == item.hex ? Color.primary : Color.primary.opacity(0.14),
+                                        lineWidth: (activeFormat.textColorHex ?? lastPickedTextHex) == item.hex ? 2 : 0.8
                                     )
                                 )
                         }
@@ -267,19 +389,27 @@ struct MindMapInlineRichFormatStrip: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("默认黄") {
-                        lastPickedBgHex = 0xFACC15
-                        apply(.highlight)
+                        lastPickedBgHex = WYSIWYGRichTextCodec.defaultHighlightHex
+                        dispatch(.highlight(WYSIWYGRichTextCodec.defaultHighlightHex, isDefaultYellow: true), fallback: .highlight)
                         showColorPopover = false
                     }
                     .font(.caption2.weight(.semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(.primary)
+                    Button("无") {
+                        lastPickedBgHex = nil
+                        _ = ActiveWYSIWYGEditorController.shared.send(.highlight(nil, isDefaultYellow: false))
+                        showColorPopover = false
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 8) {
                     ForEach(Self.paletteSwatches, id: \.hex) { item in
                         Button {
                             lastPickedBgHex = item.hex
-                            apply(.highlightColor(item.hex))
+                            dispatch(.highlight(item.hex, isDefaultYellow: false), fallback: .highlightColor(item.hex))
                             showColorPopover = false
                         } label: {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -300,7 +430,13 @@ struct MindMapInlineRichFormatStrip: View {
         .background(Theme.cardBackground)
     }
 
-    private func apply(_ style: InlineRichStyleKind) {
+    private func dispatch(_ command: WYSIWYGFormatCommand, fallback: InlineRichStyleKind) {
+        if !ActiveWYSIWYGEditorController.shared.send(command) {
+            applyFallback(fallback)
+        }
+    }
+
+    private func applyFallback(_ style: InlineRichStyleKind) {
         let res = InlineRichText.applyStyle(style, to: draftText, utf16Range: selectionRange)
         draftText = res.newText
     }
@@ -311,17 +447,22 @@ struct MindMapInlineRichFormatStrip: View {
         italic: Bool = false,
         underline: Bool = false,
         strike: Bool = false,
+        active: Bool = false,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Text(symbol)
-                .font(.system(size: 12.5, weight: bold ? .black : .semibold, design: italic ? .serif : .rounded))
+                .font(.system(size: 12, weight: bold ? .heavy : .semibold, design: .serif))
                 .italic(italic)
                 .underline(underline)
                 .strikethrough(strike)
-                .foregroundStyle(iconTint)
-                .frame(width: 26, height: 26)
+                .foregroundStyle(active ? activeTint : iconTint)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(active ? subtleFill : Color.clear)
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -333,7 +474,7 @@ struct MindMapInlineRichFormatStrip: View {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(iconTint)
-                .frame(width: 26, height: 26)
+                .frame(width: 25, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -15,6 +15,7 @@ public struct InlineRichSpan: Sendable, Hashable {
     public var wikiLinkTargetNodeID: RowID?
     public var wikiLinkTitle: String?
     public var clozeOrdinal: Int?
+    public var clozeHint: String?
 
     public init(
         text: String,
@@ -27,7 +28,8 @@ public struct InlineRichSpan: Sendable, Hashable {
         hexColor: UInt32? = nil,
         wikiLinkTargetNodeID: RowID? = nil,
         wikiLinkTitle: String? = nil,
-        clozeOrdinal: Int? = nil
+        clozeOrdinal: Int? = nil,
+        clozeHint: String? = nil
     ) {
         self.text = text
         self.isBold = isBold
@@ -40,6 +42,22 @@ public struct InlineRichSpan: Sendable, Hashable {
         self.wikiLinkTargetNodeID = wikiLinkTargetNodeID
         self.wikiLinkTitle = wikiLinkTitle
         self.clozeOrdinal = clozeOrdinal
+        self.clozeHint = clozeHint
+    }
+
+    /// True if two spans have identical visual and semantic metadata so they can be merged cleanly.
+    public func hasSameStyle(as other: InlineRichSpan) -> Bool {
+        isBold == other.isBold
+            && isItalic == other.isItalic
+            && isUnderline == other.isUnderline
+            && isStrike == other.isStrike
+            && isHighlight == other.isHighlight
+            && highlightHexColor == other.highlightHexColor
+            && hexColor == other.hexColor
+            && wikiLinkTargetNodeID == other.wikiLinkTargetNodeID
+            && wikiLinkTitle == other.wikiLinkTitle
+            && clozeOrdinal == other.clozeOrdinal
+            && clozeHint == other.clozeHint
     }
 }
 
@@ -60,25 +78,63 @@ public enum InlineRichStyleKind: Sendable, Hashable {
 /// Lightweight, zero-overhead parser and formatter for inline node rich text, clozes, and `[[...]]` wiki-links.
 public enum InlineRichText {
 
+    /// Line-level list numbering styles supported by the note editing toolbar.
+    public enum NoteListStyle: String, CaseIterable, Sendable, Hashable {
+        case decimal
+        case circled
+        case bullet
+        case none
+
+        public var title: String {
+            switch self {
+            case .decimal: "数字编号 (1. 2. 3.)"
+            case .circled: "圆圈编号 (① ② ③)"
+            case .bullet: "项目圆点 (• )"
+            case .none: "清除编号"
+            }
+        }
+
+        public var systemImage: String {
+            switch self {
+            case .decimal: "list.number"
+            case .circled: "1.circle"
+            case .bullet: "list.bullet"
+            case .none: "text.alignleft"
+            }
+        }
+    }
+
     /// Fast check whether a string contains any inline markup tokens.
     public static func containsInlineMarkup(_ raw: String) -> Bool {
         raw.contains("**")
             || raw.contains("==")
             || raw.contains("~~")
+            || raw.contains("<b>")
             || raw.contains("<i>")
             || raw.contains("<u>")
+            || raw.contains("<s>")
             || raw.contains("<c:#")
             || raw.contains("<bg:#")
             || raw.contains("[[")
             || raw.contains("{{c")
     }
 
-    /// Parses inline markup into an ordered list of styled spans.
-    /// Plain strings without markup hit an O(1) fast path with zero regex overhead.
+    /// Parses inline markup (including nested combined styles such as bold + underline + color)
+    /// into an ordered list of styled spans. Plain strings hit an O(1) fast path.
     public static func parse(_ raw: String) -> [InlineRichSpan] {
         guard !raw.isEmpty else { return [] }
         guard containsInlineMarkup(raw) else {
             return [InlineRichSpan(text: raw)]
+        }
+        return parseRecursive(raw, inherited: InlineRichSpan(text: ""), depth: 0)
+    }
+
+    private static func parseRecursive(_ raw: String, inherited: InlineRichSpan, depth: Int) -> [InlineRichSpan] {
+        guard !raw.isEmpty else { return [] }
+        if depth >= 8 || !containsInlineMarkup(raw) {
+            var leaf = inherited
+            leaf.text = raw
+            return [leaf]
         }
 
         var spans: [InlineRichSpan] = []
@@ -87,7 +143,9 @@ public enum InlineRichText {
 
         func flushPlain() {
             if !plainBuffer.isEmpty {
-                spans.append(InlineRichSpan(text: plainBuffer))
+                var leaf = inherited
+                leaf.text = plainBuffer
+                spans.append(leaf)
                 plainBuffer.removeAll(keepingCapacity: true)
             }
         }
@@ -95,14 +153,28 @@ public enum InlineRichText {
         while idx < raw.endIndex {
             let remaining = raw[idx...]
 
-            // 1. Partial bold: **text**
+            // 1. Partial bold: **text** or <b>text</b>
             if remaining.hasPrefix("**"),
                let contentStart = raw.index(idx, offsetBy: 2, limitedBy: raw.endIndex),
                let closeRange = raw[contentStart...].range(of: "**"),
                closeRange.lowerBound > contentStart {
                 flushPlain()
                 let inner = String(raw[contentStart..<closeRange.lowerBound])
-                spans.append(InlineRichSpan(text: inner, isBold: true))
+                var next = inherited
+                next.isBold = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
+                idx = closeRange.upperBound
+                continue
+            }
+            if remaining.hasPrefix("<b>"),
+               let contentStart = raw.index(idx, offsetBy: 3, limitedBy: raw.endIndex),
+               let closeRange = raw[contentStart...].range(of: "</b>"),
+               closeRange.lowerBound > contentStart {
+                flushPlain()
+                let inner = String(raw[contentStart..<closeRange.lowerBound])
+                var next = inherited
+                next.isBold = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                 idx = closeRange.upperBound
                 continue
             }
@@ -114,7 +186,9 @@ public enum InlineRichText {
                closeRange.lowerBound > contentStart {
                 flushPlain()
                 let inner = String(raw[contentStart..<closeRange.lowerBound])
-                spans.append(InlineRichSpan(text: inner, isItalic: true))
+                var next = inherited
+                next.isItalic = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                 idx = closeRange.upperBound
                 continue
             }
@@ -126,19 +200,35 @@ public enum InlineRichText {
                closeRange.lowerBound > contentStart {
                 flushPlain()
                 let inner = String(raw[contentStart..<closeRange.lowerBound])
-                spans.append(InlineRichSpan(text: inner, isUnderline: true))
+                var next = inherited
+                next.isUnderline = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                 idx = closeRange.upperBound
                 continue
             }
 
-            // 4. Partial strikethrough: ~~text~~
+            // 4. Partial strikethrough: ~~text~~ or <s>text</s>
             if remaining.hasPrefix("~~"),
                let contentStart = raw.index(idx, offsetBy: 2, limitedBy: raw.endIndex),
                let closeRange = raw[contentStart...].range(of: "~~"),
                closeRange.lowerBound > contentStart {
                 flushPlain()
                 let inner = String(raw[contentStart..<closeRange.lowerBound])
-                spans.append(InlineRichSpan(text: inner, isStrike: true))
+                var next = inherited
+                next.isStrike = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
+                idx = closeRange.upperBound
+                continue
+            }
+            if remaining.hasPrefix("<s>"),
+               let contentStart = raw.index(idx, offsetBy: 3, limitedBy: raw.endIndex),
+               let closeRange = raw[contentStart...].range(of: "</s>"),
+               closeRange.lowerBound > contentStart {
+                flushPlain()
+                let inner = String(raw[contentStart..<closeRange.lowerBound])
+                var next = inherited
+                next.isStrike = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                 idx = closeRange.upperBound
                 continue
             }
@@ -150,7 +240,9 @@ public enum InlineRichText {
                closeRange.lowerBound > contentStart {
                 flushPlain()
                 let inner = String(raw[contentStart..<closeRange.lowerBound])
-                spans.append(InlineRichSpan(text: inner, isHighlight: true))
+                var next = inherited
+                next.isHighlight = true
+                spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                 idx = closeRange.upperBound
                 continue
             }
@@ -164,7 +256,10 @@ public enum InlineRichText {
                 if hexStr.count == 6, let hexVal = UInt32(hexStr, radix: 16) {
                     flushPlain()
                     let inner = String(raw[raw.index(after: tagEnd)..<closeRange.lowerBound])
-                    spans.append(InlineRichSpan(text: inner, isHighlight: true, highlightHexColor: hexVal))
+                    var next = inherited
+                    next.isHighlight = true
+                    next.highlightHexColor = hexVal
+                    spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                     idx = closeRange.upperBound
                     continue
                 }
@@ -179,7 +274,9 @@ public enum InlineRichText {
                 if hexStr.count == 6, let hexVal = UInt32(hexStr, radix: 16) {
                     flushPlain()
                     let inner = String(raw[raw.index(after: tagEnd)..<closeRange.lowerBound])
-                    spans.append(InlineRichSpan(text: inner, hexColor: hexVal))
+                    var next = inherited
+                    next.hexColor = hexVal
+                    spans.append(contentsOf: parseRecursive(inner, inherited: next, depth: depth + 1))
                     idx = closeRange.upperBound
                     continue
                 }
@@ -192,24 +289,22 @@ public enum InlineRichText {
                closeRange.lowerBound > contentStart {
                 flushPlain()
                 let inner = String(raw[contentStart..<closeRange.lowerBound])
+                var span = inherited
                 if let pipeIdx = inner.lastIndex(of: "|") {
                     let title = String(inner[..<pipeIdx]).trimmingCharacters(in: .whitespaces)
                     let idStr = String(inner[inner.index(after: pipeIdx)...]).trimmingCharacters(in: .whitespaces)
                     let targetID = RowID(idStr)
                     let display = title.isEmpty ? inner : title
-                    spans.append(InlineRichSpan(
-                        text: display,
-                        wikiLinkTargetNodeID: targetID,
-                        wikiLinkTitle: display
-                    ))
+                    span.text = display
+                    span.wikiLinkTargetNodeID = targetID
+                    span.wikiLinkTitle = display
                 } else {
                     let display = inner.trimmingCharacters(in: .whitespaces)
-                    spans.append(InlineRichSpan(
-                        text: display,
-                        wikiLinkTargetNodeID: nil,
-                        wikiLinkTitle: display
-                    ))
+                    span.text = display
+                    span.wikiLinkTargetNodeID = nil
+                    span.wikiLinkTitle = display
                 }
+                spans.append(span)
                 idx = closeRange.upperBound
                 continue
             }
@@ -223,8 +318,15 @@ public enum InlineRichText {
                 if let ord = Int(ordStr), ord > 0 {
                     flushPlain()
                     let payload = String(raw[sepRange.upperBound..<closeRange.lowerBound])
-                    let answer = payload.components(separatedBy: "::").first ?? payload
-                    spans.append(InlineRichSpan(text: answer, isHighlight: true, clozeOrdinal: ord))
+                    let parts = payload.components(separatedBy: "::")
+                    let answer = parts.first ?? payload
+                    let hint = parts.count > 1 ? parts.dropFirst().joined(separator: "::") : nil
+                    var span = inherited
+                    span.text = answer
+                    span.isHighlight = true
+                    span.clozeOrdinal = ord
+                    span.clozeHint = hint
+                    spans.append(span)
                     idx = closeRange.upperBound
                     continue
                 }
@@ -236,6 +338,113 @@ public enum InlineRichText {
 
         flushPlain()
         return spans
+    }
+
+    /// Serializes styled spans back into canonical `InlineRichText` storage markup, coalescing adjacent identical runs.
+    public static func serialize(_ spans: [InlineRichSpan]) -> String {
+        guard !spans.isEmpty else { return "" }
+        var merged: [InlineRichSpan] = []
+        merged.reserveCapacity(spans.count)
+        for span in spans {
+            guard !span.text.isEmpty else { continue }
+            if let last = merged.last,
+               last.clozeOrdinal == nil,
+               last.wikiLinkTitle == nil,
+               span.clozeOrdinal == nil,
+               span.wikiLinkTitle == nil,
+               last.hasSameStyle(as: span) {
+                merged[merged.count - 1].text += span.text
+            } else {
+                merged.append(span)
+            }
+        }
+
+        var output = ""
+        for span in merged {
+            if let title = span.wikiLinkTitle {
+                let label = span.text.isEmpty ? title : span.text
+                if let targetID = span.wikiLinkTargetNodeID {
+                    output += "[[\(label)|\(targetID)]]"
+                } else {
+                    output += "[[\(label)]]"
+                }
+                continue
+            }
+            if let ord = span.clozeOrdinal, ord > 0 {
+                if let hint = span.clozeHint, !hint.isEmpty {
+                    output += "{{c\(ord)::\(span.text)::\(hint)}}"
+                } else {
+                    output += "{{c\(ord)::\(span.text)}}"
+                }
+                continue
+            }
+
+            var chunk = span.text
+            if let hex = span.hexColor {
+                chunk = "<c:#\(String(format: "%06X", hex & 0xFFFFFF))>\(chunk)</c>"
+            }
+            if let bgHex = span.highlightHexColor {
+                chunk = "<bg:#\(String(format: "%06X", bgHex & 0xFFFFFF))>\(chunk)</bg>"
+            } else if span.isHighlight {
+                chunk = "==\(chunk)=="
+            }
+            if span.isStrike {
+                chunk = "~~\(chunk)~~"
+            }
+            if span.isUnderline {
+                chunk = "<u>\(chunk)</u>"
+            }
+            if span.isItalic {
+                chunk = "<i>\(chunk)</i>"
+            }
+            if span.isBold {
+                chunk = "**\(chunk)**"
+            }
+            output += chunk
+        }
+        return output
+    }
+
+    /// Applies or clears line-by-line list prefixes (`1. `, `① `, `• `) on plain or rich note text.
+    public static func applyNoteListStyle(_ style: NoteListStyle, to text: String) -> String {
+        let circledDigits = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩",
+                             "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳"]
+        let lines = text.components(separatedBy: "\n")
+        var counter = 0
+        let transformed = lines.map { rawLine -> String in
+            let stripped = stripLineListPrefix(rawLine)
+            let trimmed = stripped.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty || lines.count == 1 else { return rawLine }
+            switch style {
+            case .none:
+                return stripped
+            case .decimal:
+                counter += 1
+                return "\(counter). \(stripped)"
+            case .circled:
+                counter += 1
+                let token = counter <= circledDigits.count ? circledDigits[counter - 1] : "(\(counter))"
+                return "\(token) \(stripped)"
+            case .bullet:
+                return "• \(stripped)"
+            }
+        }
+        return transformed.joined(separator: "\n")
+    }
+
+    private static func stripLineListPrefix(_ line: String) -> String {
+        let patterns = [
+            #"^\s*\d+[.、)]\s*"#,
+            #"^\s*\(\d+\)\s*"#,
+            #"^\s*[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]\s*"#,
+            #"^\s*[•·▪︎◦\-*]\s+"#,
+        ]
+        for pat in patterns {
+            if let range = line.range(of: pat, options: .regularExpression) {
+                return String(line[range.upperBound...])
+            }
+        }
+        return line
     }
 
     /// Returns the human-readable visible text with inline markup tokens stripped.
