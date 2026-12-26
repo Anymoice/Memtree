@@ -47,7 +47,7 @@ struct MindMapNativeTextEditor {
         PlatformColor(textColor)
     }
 
-    fileprivate struct StyleSignature: Equatable {
+    struct StyleSignature: Equatable {
         let fontSize10: Int
         let isBold: Bool
         let isSemibold: Bool
@@ -56,7 +56,7 @@ struct MindMapNativeTextEditor {
         let isDark: Bool
     }
 
-    fileprivate var styleSignature: StyleSignature {
+    var styleSignature: StyleSignature {
         StyleSignature(
             fontSize10: Int((fontSize * 10).rounded()),
             isBold: isBold,

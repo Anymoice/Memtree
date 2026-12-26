@@ -751,7 +751,7 @@ struct OutlineRowView: View {
 private struct OutlineCardQuickPreviewPopover: View {
     @Environment(\.colorScheme) private var colorScheme
     let node: OutlineNode
-    let branchItems: [CardProjection.BranchItem]
+    let branchItems: [BranchItem]
     let mastery: MasteryLevel
     @State private var showBack = false
 
@@ -863,11 +863,19 @@ private struct OutlineCardQuickPreviewPopover: View {
 
                         if !branchItems.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                ForEach(branchItems) { item in
+                                ForEach(Array(branchItems.enumerated()), id: \.offset) { _, item in
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(alignment: .top, spacing: 5) {
                                             Text("•")
                                                 .foregroundStyle(.secondary)
+                                            if !item.markers.isEmpty {
+                                                HStack(spacing: 2) {
+                                                    ForEach(item.markers) { m in
+                                                        NodeMarkerBadgeView(marker: m, size: 13)
+                                                    }
+                                                }
+                                                .padding(.top, 2)
+                                            }
                                             Text(InlineRichText.plainDisplayText(item.text))
                                                 .font(.callout)
                                                 .lineSpacing(3)
@@ -888,7 +896,7 @@ private struct OutlineCardQuickPreviewPopover: View {
                                                 .padding(.leading, 12)
                                         }
                                     }
-                                    .padding(.leading, CGFloat(max(0, item.depth - 1)) * 12)
+                                    .padding(.leading, CGFloat(max(0, item.depth)) * 12)
                                 }
                             }
                         }
