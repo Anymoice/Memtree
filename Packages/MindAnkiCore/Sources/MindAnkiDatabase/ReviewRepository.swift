@@ -28,6 +28,8 @@ public enum ReviewScope: Sendable, Hashable, Codable {
     case grade(CardGrade)
     /// Explicit multi-selected card IDs from the card browser.
     case custom([RowID])
+    /// Exam-day forgetting-risk priority queue sorted by lowest predicted FSRS retrievability on exam day.
+    case examRisk(daysUntilExam: Int, maxRetrievability: Double, documentID: RowID?, folderID: RowID?)
 
     public var isDaily: Bool {
         switch self {
@@ -71,14 +73,16 @@ public enum MasteryLevel: Int, Sendable, Hashable, Comparable, CaseIterable {
     public static func < (l: MasteryLevel, r: MasteryLevel) -> Bool { l.rawValue < r.rawValue }
 }
 
-/// Snapshot needed to undo one review or familiar action.
+/// Snapshot needed to undo one review, sibling bury, or familiar action.
 public struct ReviewUndo: Sendable, Hashable {
     public var before: Flashcard
     public var logID: RowID?
+    public var buriedSiblings: [Flashcard]
 
-    public init(before: Flashcard, logID: RowID? = nil) {
+    public init(before: Flashcard, logID: RowID? = nil, buriedSiblings: [Flashcard] = []) {
         self.before = before
         self.logID = logID
+        self.buriedSiblings = buriedSiblings
     }
 }
 
@@ -173,7 +177,20 @@ public struct ReviewRepository: Sendable {
     /// Ordered card IDs for a session.
     /// Cards marked `is_familiar = 1` are never scheduled for review.
     public func queue(_ scope: ReviewScope, now: Date = .now) throws -> [Flashcard] {
-        try database.reader.read { db in try queue(db, scope, now: now) }
+        if case .examRisk(let daysUntilExam, let maxRetrievability, let documentID, let folderID) = scope {
+            let items = try ReviewAnalyticsSupport.examRiskCards(
+                database: database,
+                daysUntilExam: daysUntilExam,
+                maxRetrievability: maxRetrievability,
+                includeNewCards: true,
+                documentID: documentID,
+                folderID: folderID,
+                limit: 160,
+                now: now
+            )
+            return items.map(\.card)
+        }
+        return try database.reader.read { db in try queue(db, scope, now: now) }
     }
 
     func queue(_ db: Database, _ scope: ReviewScope, now: Date) throws -> [Flashcard] {
@@ -233,6 +250,51 @@ public struct ReviewRepository: Sendable {
             let fetched = try Flashcard.filter(ids.contains(Column("id"))).fetchAll(db)
             let byID = Dictionary(uniqueKeysWithValues: fetched.compactMap { c in c.id.map { ($0, c) } })
             return ids.compactMap { byID[$0] }
+        case .examRisk:
+            return []
+        }
+    }
+
+    /// Defers sibling cards sharing the same `nodeID` (e.g. `c2`, `c3` cloze siblings of `c1`)
+    /// until the start of the next study day so reviewing one card does not immediately spoil its siblings.
+    /// Returns the original `Flashcard` records before deferral so `undo(_:)` can restore them cleanly.
+    public func burySiblings(
+        of cardID: RowID,
+        nodeID: RowID,
+        deferInDatabase: Bool = true,
+        now: Date = .now
+    ) throws -> [Flashcard] {
+        let nextDayStart = studyDay.end(of: now)
+        if !deferInDatabase {
+            return try database.reader.read { db in
+                try Flashcard.fetchAll(db, sql: """
+                    SELECT * FROM flashcards
+                    WHERE node_id = ? AND id != ? AND is_suspended = 0 AND is_familiar = 0
+                    """, arguments: [nodeID, cardID])
+            }
+        }
+        return try database.writer.write { db in
+            let siblings = try Flashcard.fetchAll(db, sql: """
+                SELECT * FROM flashcards
+                WHERE node_id = ? AND id != ? AND is_suspended = 0 AND is_familiar = 0
+                  AND due_at < ?
+                """, arguments: [nodeID, cardID, nextDayStart.timeIntervalSince1970])
+            guard !siblings.isEmpty else { return [] }
+            for var sib in siblings {
+                sib.dueAt = nextDayStart
+                try sib.update(db)
+            }
+            return siblings
+        }
+    }
+
+    /// Returns all active sibling card IDs sharing `nodeID` other than `cardID`.
+    public func siblingCardIDs(of cardID: RowID, nodeID: RowID) throws -> [RowID] {
+        try database.reader.read { db in
+            try RowID.fetchAll(db, sql: """
+                SELECT id FROM flashcards
+                WHERE node_id = ? AND id != ? AND is_suspended = 0 AND is_familiar = 0
+                """, arguments: [nodeID, cardID])
         }
     }
 
@@ -306,11 +368,16 @@ public struct ReviewRepository: Sendable {
         }
     }
 
-    /// Reverts a `grade` or `markFamiliar` call.
+    /// Reverts a `grade`, sibling bury, or `markFamiliar` call.
     public func undo(_ undo: ReviewUndo) throws {
         try database.writer.write { db in
             if try Flashcard.exists(db, key: undo.before.id ?? -1) {
                 try undo.before.update(db)
+            }
+            for sibling in undo.buriedSiblings {
+                if try Flashcard.exists(db, key: sibling.id ?? -1) {
+                    try sibling.update(db)
+                }
             }
             if let logID = undo.logID { _ = try ReviewLog.deleteOne(db, key: logID) }
         }

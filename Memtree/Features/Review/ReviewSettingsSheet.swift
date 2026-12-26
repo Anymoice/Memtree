@@ -251,13 +251,19 @@ struct ReviewSettingsSheet: View {
                 }
 
                 // 5. 其他复习设置
-                Section("其他复习设置") {
+                Section {
+                    Toggle("自动延后同节点兄弟卡（防串联提示）", isOn: $prefs.burySiblingCards)
+                    Toggle("多子节点卡默认开启列表顺序遮罩", isOn: $prefs.listOverlapMode)
                     Toggle("显示下次复习间隔", isOn: $prefs.showIntervalPreview)
                     Toggle("允许滑动卡片评分", isOn: $prefs.enableSwipeToGrade)
                     Toggle("多分支卡片逐条揭晓", isOn: $prefs.progressiveBranchReveal)
                     Toggle("显示顶部路径面包屑", isOn: $prefs.showCardBreadcrumb)
                     Toggle("切换卡片时自动收起画板", isOn: $prefs.autoCloseScratchpadOnNextCard)
                     Toggle("「困难」触发重新学习", isOn: $prefs.hardTriggersRelearn)
+                } header: {
+                    Text("其他复习设置")
+                } footer: {
+                    Text("开启「兄弟卡延后」后，同一节点的多个填空卡今天只练一张，其余自动延至明天，避免互相提示；「列表顺序遮罩」会在背诵长条列要点时保留上一条作线索、遮住当前条。")
                 }
             }
             .formStyle(.grouped)

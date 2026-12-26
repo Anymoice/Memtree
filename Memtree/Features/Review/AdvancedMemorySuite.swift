@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
+import MediaPlayer
 import MindAnkiCore
+import NaturalLanguage
 import SwiftUI
 
 // MARK: - 1. Local FSRS-5 Personal Parameter Optimizer
@@ -113,161 +115,489 @@ struct FSRSOptimizerSheet: View {
     }
 }
 
-// MARK: - 2. Hands-Free Audio Review Player (听觉磨耳朵模式)
+// MARK: - 2. Hands-Free Audio Review Player (沉浸式听觉磨耳朵模式 · 支持后台与锁屏线控)
 
 @MainActor
 @Observable
 final class HandsFreeAudioReviewController: NSObject, AVSpeechSynthesizerDelegate {
+    enum PlaybackStage: String {
+        case idle = "已暂停"
+        case prompt = "朗读题干"
+        case thinking = "思考停顿"
+        case mnemonic = "播报助记"
+        case answer = "朗读答案"
+    }
+
     private let synthesizer = AVSpeechSynthesizer()
-    var cards: [(prompt: String, answer: String)] = []
+    var cards: [ReviewAnalyticsSupport.AudioReviewCardItem] = []
     var currentIndex: Int = 0
     var isPlaying: Bool = false
     var showingAnswer: Bool = false
+    var stage: PlaybackStage = .idle
+    var thinkingSecondsLeft: Int = 0
     var pauseSeconds: Double = 4.0
     var speechRate: Float = 0.50
-    private var loopTask: Task<Void, Never>?
+    var readMnemonic: Bool = true
+    var loopPlayback: Bool = true
+
+    @ObservationIgnored private var loopTask: Task<Void, Never>?
+    @ObservationIgnored private var speechContinuation: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var remoteTargetsInstalled = false
 
     override init() {
         super.init()
         synthesizer.delegate = self
     }
 
-    func start(cards: [(prompt: String, answer: String)]) {
-        self.cards = cards
-        self.currentIndex = 0
-        guard !cards.isEmpty else { return }
-        isPlaying = true
-        runLoop()
+    var currentCard: ReviewAnalyticsSupport.AudioReviewCardItem? {
+        guard !cards.isEmpty else { return nil }
+        return cards[min(max(currentIndex, 0), cards.count - 1)]
     }
 
     func togglePlayPause() {
         if isPlaying {
-            stop()
+            pause()
         } else if !cards.isEmpty {
-            isPlaying = true
-            runLoop()
+            play()
         }
+    }
+
+    func play() {
+        guard !cards.isEmpty else { return }
+        isPlaying = true
+        configureAudioSessionAndRemoteControls()
+        runLoop()
+    }
+
+    func pause() {
+        isPlaying = false
+        stage = .idle
+        thinkingSecondsLeft = 0
+        loopTask?.cancel()
+        loopTask = nil
+        cancelActiveSpeech()
+        updateNowPlayingInfo()
     }
 
     func skipNext() {
         guard !cards.isEmpty else { return }
-        synthesizer.stopSpeaking(at: .immediate)
+        loopTask?.cancel()
+        loopTask = nil
         currentIndex = (currentIndex + 1) % cards.count
+        showingAnswer = false
+        cancelActiveSpeech()
+        updateNowPlayingInfo()
         if isPlaying { runLoop() }
+    }
+
+    func skipPrevious() {
+        guard !cards.isEmpty else { return }
+        loopTask?.cancel()
+        loopTask = nil
+        currentIndex = (currentIndex - 1 + cards.count) % cards.count
+        showingAnswer = false
+        cancelActiveSpeech()
+        updateNowPlayingInfo()
+        if isPlaying { runLoop() }
+    }
+
+    func toggleStarCurrent(database: AppDatabase?) {
+        guard let db = database, cards.indices.contains(currentIndex) else { return }
+        let cid = cards[currentIndex].cardID
+        if let starred = try? ReviewRepository(db).toggleStarred(cid) {
+            cards[currentIndex].isStarred = starred
+        }
     }
 
     func stop() {
         isPlaying = false
+        stage = .idle
+        thinkingSecondsLeft = 0
         loopTask?.cancel()
         loopTask = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        cancelActiveSpeech()
+        tearDownRemoteControls()
     }
 
     private func runLoop() {
         loopTask?.cancel()
         loopTask = Task { @MainActor [weak self] in
             while let self, self.isPlaying, !self.cards.isEmpty, !Task.isCancelled {
-                let item = self.cards[self.currentIndex]
+                let item = self.cards[min(self.currentIndex, self.cards.count - 1)]
                 self.showingAnswer = false
-                self.speak(item.prompt)
-                try? await Task.sleep(for: .seconds(max(1.5, Double(item.prompt.count) * 0.14 + self.pauseSeconds)))
+                self.stage = .prompt
+                self.thinkingSecondsLeft = 0
+                self.updateNowPlayingInfo()
+
+                if !item.prompt.isEmpty {
+                    await self.speakAndWait(item.prompt)
+                }
+                guard self.isPlaying, !Task.isCancelled else { break }
+
+                // Silent recall thinking countdown
+                self.stage = .thinking
+                let totalSecs = max(1, Int(self.pauseSeconds.rounded()))
+                for remaining in stride(from: totalSecs, through: 1, by: -1) {
+                    guard self.isPlaying, !Task.isCancelled else { break }
+                    self.thinkingSecondsLeft = remaining
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                self.thinkingSecondsLeft = 0
                 guard self.isPlaying, !Task.isCancelled else { break }
 
                 self.showingAnswer = true
+                if self.readMnemonic, !item.mnemonic.isEmpty {
+                    self.stage = .mnemonic
+                    await self.speakAndWait("助记：\(item.mnemonic)")
+                    guard self.isPlaying, !Task.isCancelled else { break }
+                    try? await Task.sleep(for: .milliseconds(450))
+                }
+
                 if !item.answer.isEmpty {
-                    self.speak(item.answer)
-                    try? await Task.sleep(for: .seconds(max(2.0, Double(item.answer.count) * 0.14 + 1.5)))
+                    self.stage = .answer
+                    await self.speakAndWait(item.answer)
                 }
                 guard self.isPlaying, !Task.isCancelled else { break }
-                self.currentIndex = (self.currentIndex + 1) % self.cards.count
+
+                try? await Task.sleep(for: .milliseconds(900))
+                guard self.isPlaying, !Task.isCancelled else { break }
+
+                if self.currentIndex + 1 < self.cards.count {
+                    self.currentIndex += 1
+                } else if self.loopPlayback {
+                    self.currentIndex = 0
+                } else {
+                    self.pause()
+                    break
+                }
             }
         }
     }
 
-    private func speak(_ text: String) {
+    private func speakAndWait(_ text: String) async {
         let clean = InlineRichText.plainDisplayText(ClozeRenderer.plainText(text))
+            .replacingOccurrences(of: #"[*_`~]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        synthesizer.stopSpeaking(at: .immediate)
-        let u = AVSpeechUtterance(string: clean)
-        u.rate = speechRate
-        let hasCJK = clean.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
-        u.voice = AVSpeechSynthesisVoice(language: hasCJK ? "zh-CN" : "en-US")
-        synthesizer.speak(u)
+
+        cancelActiveSpeech()
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.speechContinuation = continuation
+            let utterance = AVSpeechUtterance(string: clean)
+            utterance.rate = self.speechRate
+            utterance.voice = AVSpeechSynthesisVoice(language: Self.detectLanguage(for: clean))
+            self.synthesizer.speak(utterance)
+        }
+    }
+
+    private func cancelActiveSpeech() {
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        finishCurrentUtterance()
+    }
+
+    private func finishCurrentUtterance() {
+        if let cont = speechContinuation {
+            speechContinuation = nil
+            cont.resume()
+        }
+    }
+
+    private static func detectLanguage(for text: String) -> String {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let dominant = recognizer.dominantLanguage else { return "zh-CN" }
+        return switch dominant {
+        case .simplifiedChinese: "zh-CN"
+        case .traditionalChinese: "zh-TW"
+        case .english: "en-US"
+        case .japanese: "ja-JP"
+        case .korean: "ko-KR"
+        default: dominant.rawValue
+        }
+    }
+
+    // MARK: Background Audio Session & Lock-Screen / Headphone Remote Controls
+
+    private func configureAudioSessionAndRemoteControls() {
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+
+        guard !remoteTargetsInstalled else {
+            updateNowPlayingInfo()
+            return
+        }
+        remoteTargetsInstalled = true
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.isEnabled = true
+        cc.pauseCommand.isEnabled = true
+        cc.togglePlayPauseCommand.isEnabled = true
+        cc.nextTrackCommand.isEnabled = true
+        cc.previousTrackCommand.isEnabled = true
+
+        cc.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.play() }
+            return .success
+        }
+        cc.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.pause() }
+            return .success
+        }
+        cc.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.togglePlayPause() }
+            return .success
+        }
+        cc.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.skipNext() }
+            return .success
+        }
+        cc.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.skipPrevious() }
+            return .success
+        }
+        updateNowPlayingInfo()
+    }
+
+    private func tearDownRemoteControls() {
+        guard remoteTargetsInstalled else { return }
+        remoteTargetsInstalled = false
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.removeTarget(nil)
+        cc.pauseCommand.removeTarget(nil)
+        cc.togglePlayPauseCommand.removeTarget(nil)
+        cc.nextTrackCommand.removeTarget(nil)
+        cc.previousTrackCommand.removeTarget(nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func updateNowPlayingInfo() {
+        guard let item = currentCard else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: item.prompt.isEmpty ? "Memtree 闪卡" : item.prompt,
+            MPMediaItemPropertyArtist: "Memtree 磨耳朵 · \(item.documentTitle.isEmpty ? "全部闪卡" : item.documentTitle)",
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+        ]
+        if cards.count > 0 {
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = cards.count
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = currentIndex
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: AVSpeechSynthesizerDelegate
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.finishCurrentUtterance()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.finishCurrentUtterance()
+        }
     }
 }
 
 struct HandsFreeAudioReviewSheet: View {
+    enum SourceMode: String, CaseIterable, Identifiable {
+        case dueFirst = "到期优先"
+        case examRisk = "考前高危"
+        case starred = "收藏卡片"
+
+        var id: String { rawValue }
+    }
+
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var player = HandsFreeAudioReviewController()
+    @State private var sourceMode: SourceMode
+    var examDaysForRisk: Int = 14
+
+    init(initialSource: SourceMode = .dueFirst, examDaysForRisk: Int = 14) {
+        _sourceMode = State(initialValue: initialSource)
+        self.examDaysForRisk = examDaysForRisk
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                if player.cards.isEmpty {
-                    ContentUnavailableView("暂无可朗读的闪卡", systemImage: "headphones", description: Text("先在导图或牌组中创建闪卡后再开启磨耳朵模式。"))
-                } else {
-                    let cur = player.cards[min(player.currentIndex, player.cards.count - 1)]
-                    Text("第 \(player.currentIndex + 1) / \(player.cards.count) 张")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-
-                    VStack(spacing: 14) {
-                        Text(cur.prompt)
-                            .font(.title3.weight(.bold))
-                            .multilineTextAlignment(.center)
-                        if player.showingAnswer {
-                            Divider()
-                            Text(cur.answer.isEmpty ? "（无背面解析）" : cur.answer)
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .transition(.opacity)
-                        } else {
-                            Text("思考中… \(Int(player.pauseSeconds)) 秒后自动播报答案")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
+            VStack(spacing: 16) {
+                Picker("听卡范围", selection: $sourceMode) {
+                    ForEach(SourceMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
                     }
-                    .padding(24)
-                    .frame(maxWidth: .infinity, minHeight: 200)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 18)
+
+                if player.cards.isEmpty {
+                    Spacer()
+                    ContentUnavailableView(
+                        "暂无可朗读的闪卡",
+                        systemImage: "headphones",
+                        description: Text("当前筛选范围内没有闪卡，可切换范围或在导图中创建闪卡。")
+                    )
+                    Spacer()
+                } else if let cur = player.currentCard {
+                    HStack(spacing: 8) {
+                        Text(cur.documentTitle.isEmpty ? "闪卡" : cur.documentTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(player.stage == .thinking ? "思考倒计时 \(player.thinkingSecondsLeft)s" : player.stage.rawValue)
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(player.isPlaying ? Theme.monoOnInk(colorScheme) : .secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                player.isPlaying ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08),
+                                in: Capsule()
+                            )
+                        Text("\(player.currentIndex + 1)/\(player.cards.count)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 20)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(cur.prompt.isEmpty ? "（无题干）" : cur.prompt)
+                                .font(.title3.weight(.bold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if player.showingAnswer {
+                                Divider()
+                                if !cur.mnemonic.isEmpty {
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Image(systemName: "lightbulb.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.orange)
+                                            .padding(.top, 2)
+                                        Text(cur.mnemonic)
+                                            .font(.callout)
+                                            .foregroundStyle(.primary)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.8)
+                                    )
+                                }
+                                Text(cur.answer.isEmpty ? "（无背面解析）" : cur.answer)
+                                    .font(.body)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                Text(player.isPlaying
+                                     ? (player.stage == .thinking ? "思考中… \(player.thinkingSecondsLeft) 秒后揭晓答案" : "正在朗读题干，请先在脑中回忆…")
+                                     : "点击下方开始播放，支持锁屏与耳机线控切卡")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.top, 6)
+                            }
+                        }
+                        .padding(20)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 280)
+                    .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.8)
+                    )
                     .padding(.horizontal, 18)
 
                     VStack(spacing: 10) {
                         HStack {
                             Text("思考停顿：\(Int(player.pauseSeconds)) 秒")
                                 .font(.caption)
-                            Slider(value: $player.pauseSeconds, in: 2...10, step: 1)
+                                .foregroundStyle(.secondary)
+                            Slider(value: $player.pauseSeconds, in: 1...12, step: 1)
                         }
                         HStack {
-                            Text("播报语速")
-                                .font(.caption)
+                            Text("播报语速：\(String(format: "%.2f", player.speechRate))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                             Slider(value: $player.speechRate, in: 0.35...0.65)
                         }
+                        HStack(spacing: 14) {
+                            Toggle("播报助记", isOn: $player.readMnemonic)
+                                .font(.caption)
+                                .toggleStyle(.switch)
+                            Toggle("列表循环", isOn: $player.loopPlayback)
+                                .font(.caption)
+                                .toggleStyle(.switch)
+                        }
                     }
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 22)
 
-                    HStack(spacing: 24) {
+                    HStack(spacing: 18) {
+                        Button {
+                            player.skipPrevious()
+                        } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.title3)
+                                .frame(width: 44, height: 44)
+                                .background(Color.primary.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("上一张")
+
                         Button {
                             player.togglePlayPause()
                         } label: {
-                            Label(player.isPlaying ? "暂停" : "开始磨耳朵", systemImage: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.headline)
+                            HStack(spacing: 6) {
+                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                Text(player.isPlaying ? "暂停" : "开始听卡")
+                                    .fontWeight(.semibold)
+                            }
+                            .foregroundStyle(Theme.monoOnInk(colorScheme))
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 12)
+                            .background(Theme.monoInk(colorScheme), in: Capsule())
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.plain)
 
                         Button {
                             player.skipNext()
                         } label: {
-                            Label("下一张", systemImage: "forward.fill")
+                            Image(systemName: "forward.fill")
+                                .font(.title3)
+                                .frame(width: 44, height: 44)
+                                .background(Color.primary.opacity(0.08), in: Circle())
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.plain)
+                        .help("下一张")
+
+                        Button {
+                            Haptics.softTap(enabled: app.preferences.enableHaptics)
+                            player.toggleStarCurrent(database: app.database)
+                        } label: {
+                            Image(systemName: cur.isStarred ? "star.fill" : "star")
+                                .font(.title3)
+                                .foregroundStyle(cur.isStarred ? .orange : .primary)
+                                .frame(width: 44, height: 44)
+                                .background(Color.primary.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(cur.isStarred ? "取消收藏" : "收藏此卡")
                     }
+                    .padding(.top, 4)
                 }
             }
-            .padding(.vertical, 16)
-            .navigationTitle("听觉磨耳朵复习")
+            .padding(.vertical, 14)
+            .background(Theme.groupedBackground)
+            .navigationTitle("听卡 · 磨耳朵模式")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -281,15 +611,190 @@ struct HandsFreeAudioReviewSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 460, minHeight: 420)
+        .frame(minWidth: 480, minHeight: 520)
         #endif
-        .onAppear { loadDueCards() }
+        .onAppear {
+            player.speechRate = Float(app.preferences.reviewSpeechRate)
+            loadCards()
+        }
+        .onChange(of: sourceMode) { _, _ in
+            player.stop()
+            loadCards()
+        }
         .onDisappear { player.stop() }
     }
 
-    private func loadDueCards() {
+    private func loadCards() {
         guard let db = app.database else { return }
-        player.cards = (try? ReviewAnalyticsSupport.audioReviewCards(database: db, limit: 60)) ?? []
+        let filter: ReviewAnalyticsSupport.AudioReviewFilter = switch sourceMode {
+        case .dueFirst: .dueFirst
+        case .examRisk: .examRisk(daysUntilExam: max(1, examDaysForRisk), threshold: 0.85)
+        case .starred: .starred
+        }
+        player.cards = (try? ReviewAnalyticsSupport.audioReviewItems(database: db, filter: filter, limit: 80)) ?? []
+        player.currentIndex = 0
+        player.showingAnswer = false
+    }
+}
+
+// MARK: - 2B. Exam-Day Forgetting-Risk Priority Sprint (考前遗忘预警智能排程 · v0.29.0)
+
+struct ExamRiskSprintSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    var documentID: RowID? = nil
+    var folderID: RowID? = nil
+
+    @State private var daysUntilExam: Int = 14
+    @State private var thresholdPercent: Double = 85
+    @State private var includeNewCards: Bool = true
+    @State private var updatesSchedule: Bool = true
+    @State private var riskCards: [ReviewAnalyticsSupport.ExamRiskCardItem] = []
+    @State private var showAudioForRisk = false
+
+    private var threshold: Double { thresholdPercent / 100.0 }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper("距离考试：\(daysUntilExam) 天", value: $daysUntilExam, in: 1...180, step: 1)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("遗忘预警阈值")
+                            Spacer()
+                            Text("考日记忆率 ≤ \(Int(thresholdPercent))%")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $thresholdPercent, in: 55...95, step: 5)
+                    }
+
+                    Toggle("包含尚未学过的新卡", isOn: $includeNewCards)
+                    Toggle("复习评分同步更新 FSRS-5 排期", isOn: $updatesSchedule)
+                } header: {
+                    Text("考前压力模型（FSRS-5 记忆率预测）")
+                } footer: {
+                    Text("系统按每张卡在 \(daysUntilExam) 天后考试当天的预测回忆概率 R(t) 从低到高排序，优先巩固考前最容易遗忘的高危卡片。")
+                }
+
+                Section("高危遗忘预警（命中 \(riskCards.count) 张）") {
+                    if riskCards.isEmpty {
+                        Label("太稳了！在当前阈值下没有高危遗忘卡片。", systemImage: "checkmark.seal.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button {
+                            let scope = ReviewScope.examRisk(
+                                daysUntilExam: daysUntilExam,
+                                maxRetrievability: threshold,
+                                documentID: documentID,
+                                folderID: folderID
+                            )
+                            dismiss()
+                            DispatchQueue.main.async {
+                                app.startReview(scope, updatesSchedule: updatesSchedule)
+                            }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("开始考前高危专攻（\(riskCards.count) 张）", systemImage: "flame.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.monoOnInk(colorScheme))
+                                Spacer()
+                            }
+                            .padding(.vertical, 8)
+                            .background(Theme.monoInk(colorScheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showAudioForRisk = true
+                        } label: {
+                            Label("用「磨耳朵」连续听这些高危卡", systemImage: "headphones")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                        }
+
+                        ForEach(riskCards.prefix(15)) { item in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.prompt.isEmpty ? "（无题干）" : item.prompt)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                    Text(item.documentTitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                let pct = Int((item.examRetrievability * 100).rounded())
+                                Text(item.card.state == .new ? "未学新卡" : "考日 \(pct)%")
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(pct < 60 && item.card.state != .new ? Color.red : Color.orange)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        (pct < 60 && item.card.state != .new ? Color.red : Color.orange).opacity(0.12),
+                                        in: Capsule()
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("考前遗忘预警排程")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showAudioForRisk) {
+                HandsFreeAudioReviewSheet(initialSource: .examRisk, examDaysForRisk: daysUntilExam)
+                    .environment(app)
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 520, minHeight: 520)
+        #endif
+        .onAppear {
+            seedExamDaysFromCountdown()
+            reloadRiskCards()
+        }
+        .onChange(of: daysUntilExam) { _, _ in reloadRiskCards() }
+        .onChange(of: thresholdPercent) { _, _ in reloadRiskCards() }
+        .onChange(of: includeNewCards) { _, _ in reloadRiskCards() }
+    }
+
+    private func seedExamDaysFromCountdown() {
+        if let goal = app.countdownGoal {
+            let remaining = goal.remainingDays(from: .now)
+            if remaining >= 1 && remaining <= 180 {
+                daysUntilExam = remaining
+            }
+        }
+    }
+
+    private func reloadRiskCards() {
+        guard let db = app.database else { return }
+        let params = SettingsRepository(db).fsrsParameters()
+        riskCards = (try? ReviewAnalyticsSupport.examRiskCards(
+            database: db,
+            daysUntilExam: daysUntilExam,
+            maxRetrievability: threshold,
+            includeNewCards: includeNewCards,
+            documentID: documentID,
+            folderID: folderID,
+            parameters: params,
+            limit: 120,
+            now: .now
+        )) ?? []
     }
 }
 

@@ -22,9 +22,15 @@ final class ReviewSession: Identifiable {
     private(set) var revealed = false
     /// Number of branch sub-items currently unveiled when reviewing a `.qaChildren` branch card.
     private(set) var revealedBranchCount = 0
+    /// Multi-item list overlap mode ("列表顺序遮罩"): keeps the preceding item as a cue,
+    /// masks the active item at `overlapFocusIndex`, and hides subsequent items until reached.
+    var isListOverlapMode = false
+    private(set) var overlapFocusIndex = 0
+    private(set) var overlapItemRevealed = false
     private(set) var reviewedCount = 0
     private(set) var hardCount = 0
     private(set) var familiarMarkedCount = 0
+    private(set) var buriedSiblingsCount = 0
     private(set) var finished = false
     /// Incremented on each grade — drives haptics.
     private(set) var gradeTick = 0
@@ -32,7 +38,7 @@ final class ReviewSession: Identifiable {
 
     var showContext = false
     var isEditing = false
-    /// Optional type-in recall check mode ("默写校验").
+    /// Optional type-in / voice recall check mode ("默写与口述校验").
     var isScratchpadEnabled = false
     var scratchpadInput = ""
 
@@ -49,8 +55,11 @@ final class ReviewSession: Identifiable {
         var reviewedCount: Int
         var hardCount: Int
         var familiarMarkedCount: Int
+        var buriedSiblingsCount: Int
         var wasRevealed: Bool
         var revealedBranchCount: Int
+        var overlapFocusIndex: Int
+        var overlapItemRevealed: Bool
     }
 
     init(app: AppModel, database: AppDatabase, scope: ReviewScope, cards: [Flashcard], updatesSchedule: Bool) {
@@ -58,6 +67,7 @@ final class ReviewSession: Identifiable {
         self.database = database
         self.scope = scope
         self.updatesSchedule = updatesSchedule
+        self.isListOverlapMode = app.preferences.listOverlapMode
         self.queue = cards.compactMap(\.id)
         loadCurrent()
     }
@@ -70,8 +80,32 @@ final class ReviewSession: Identifiable {
     var canUndo: Bool { !undoStack.isEmpty }
     var totalBranchItems: Int { projection?.branch.count ?? 0 }
 
+    var canUseListOverlap: Bool {
+        projection?.cardType == .qaChildren && totalBranchItems >= 2
+    }
+
+    var isOverlapActiveForCurrentCard: Bool {
+        isListOverlapMode && canUseListOverlap
+    }
+
     var hasMoreBranchItemsToReveal: Bool {
-        revealed && projection?.cardType == .qaChildren && revealedBranchCount < totalBranchItems
+        guard revealed, projection?.cardType == .qaChildren, totalBranchItems > 0 else { return false }
+        if isOverlapActiveForCurrentCard {
+            return overlapFocusIndex < totalBranchItems - 1 || !overlapItemRevealed
+        }
+        return revealedBranchCount < totalBranchItems
+    }
+
+    /// Predicted exam-day recall probability string when running an `.examRisk` sprint session.
+    var currentCardExamRiskText: String? {
+        guard case .examRisk(let days, _, _, _) = scope, let card else { return nil }
+        if card.state == .new {
+            return "未学新卡 · 距离考试 \(days) 天"
+        }
+        let examDate = Date.now.addingTimeInterval(Double(max(1, days)) * 86_400)
+        let r = app.scheduler.retrievability(of: card.fsrsCard, at: examDate)
+        let pct = Int((r * 100).rounded())
+        return "考日预计记忆率 \(pct)%（\(days)天后）"
     }
 
     var isCurrentDocumentCardDeck: Bool {
@@ -92,6 +126,7 @@ final class ReviewSession: Identifiable {
             if let flag, flag != .none { "\(app.preferences.flagName(flag))旗标" } else { "旗标卡片" }
         case .grade(let g): "\(g.title)卡片"
         case .custom: "批量所选卡片"
+        case .examRisk(let days, _, _, _): "考前预警 · \(days)天"
         }
     }
 
@@ -230,9 +265,13 @@ final class ReviewSession: Identifiable {
         guard card != nil, !revealed else { return }
         revealed = true
         revealedAt = Date()
-        if projection?.cardType == .qaChildren,
-           app.preferences.progressiveBranchReveal,
-           totalBranchItems > 1 {
+        if isOverlapActiveForCurrentCard {
+            overlapFocusIndex = 0
+            overlapItemRevealed = false
+            revealedBranchCount = 0
+        } else if projection?.cardType == .qaChildren,
+                  app.preferences.progressiveBranchReveal,
+                  totalBranchItems > 1 {
             revealedBranchCount = 1
         } else {
             revealedBranchCount = totalBranchItems
@@ -242,13 +281,40 @@ final class ReviewSession: Identifiable {
         }
     }
 
+    func toggleListOverlapMode() {
+        isListOverlapMode.toggle()
+        if revealed && isOverlapActiveForCurrentCard {
+            overlapFocusIndex = 0
+            overlapItemRevealed = false
+            revealedBranchCount = 0
+        } else if revealed {
+            revealedBranchCount = totalBranchItems
+        }
+    }
+
     func stepBranchReveal() {
-        guard revealed, revealedBranchCount < totalBranchItems else { return }
+        guard revealed else { return }
+        if isOverlapActiveForCurrentCard {
+            if !overlapItemRevealed {
+                overlapItemRevealed = true
+                revealedBranchCount = min(totalBranchItems, overlapFocusIndex + 1)
+            } else if overlapFocusIndex < totalBranchItems - 1 {
+                overlapFocusIndex += 1
+                overlapItemRevealed = false
+                revealedBranchCount = overlapFocusIndex
+            }
+            return
+        }
+        guard revealedBranchCount < totalBranchItems else { return }
         revealedBranchCount += 1
     }
 
     func revealAllBranchItems() {
         guard revealed else { return }
+        if isOverlapActiveForCurrentCard {
+            overlapFocusIndex = max(0, totalBranchItems - 1)
+            overlapItemRevealed = true
+        }
         revealedBranchCount = totalBranchItems
     }
 
@@ -263,7 +329,10 @@ final class ReviewSession: Identifiable {
             undo: nil, queue: queue, position: position,
             reviewedCount: reviewedCount, hardCount: hardCount,
             familiarMarkedCount: familiarMarkedCount,
-            wasRevealed: true, revealedBranchCount: revealedBranchCount
+            buriedSiblingsCount: buriedSiblingsCount,
+            wasRevealed: true, revealedBranchCount: revealedBranchCount,
+            overlapFocusIndex: overlapFocusIndex,
+            overlapItemRevealed: overlapItemRevealed
         )
         do {
             if updatesSchedule {
@@ -283,6 +352,15 @@ final class ReviewSession: Identifiable {
                     queue.append(cardID)
                 }
             }
+
+            // Bury sibling cards from the same outline node so reviewing c1 does not immediately spoil c2/c3.
+            if app.preferences.burySiblingCards {
+                let buried = try buryRemainingSiblings(of: cardID, nodeID: card.nodeID)
+                if !buried.isEmpty {
+                    entry.undo?.buriedSiblings = buried
+                }
+            }
+
             undoStack.append(entry)
             reviewedCount += 1
             if choice == .hard { hardCount += 1 }
@@ -302,10 +380,19 @@ final class ReviewSession: Identifiable {
             undo: nil, queue: queue, position: position,
             reviewedCount: reviewedCount, hardCount: hardCount,
             familiarMarkedCount: familiarMarkedCount,
-            wasRevealed: revealed, revealedBranchCount: revealedBranchCount
+            buriedSiblingsCount: buriedSiblingsCount,
+            wasRevealed: revealed, revealedBranchCount: revealedBranchCount,
+            overlapFocusIndex: overlapFocusIndex,
+            overlapItemRevealed: overlapItemRevealed
         )
         do {
-            let undo = try app.review.markFamiliar(cardID)
+            var undo = try app.review.markFamiliar(cardID)
+            if app.preferences.burySiblingCards {
+                let buried = try buryRemainingSiblings(of: cardID, nodeID: card.nodeID)
+                if !buried.isEmpty {
+                    undo.buriedSiblings = buried
+                }
+            }
             var saved = entry
             saved.undo = undo
             undoStack.append(saved)
@@ -318,6 +405,29 @@ final class ReviewSession: Identifiable {
         } catch {
             app.show(error)
         }
+    }
+
+    private func buryRemainingSiblings(of cardID: RowID, nodeID: RowID) throws -> [Flashcard] {
+        let siblingIDs = Set(try app.review.siblingCardIDs(of: cardID, nodeID: nodeID))
+        guard !siblingIDs.isEmpty else { return [] }
+        let futureSlice = (position + 1 < queue.count) ? queue[(position + 1)...] : []
+        let removedFromQueueCount = futureSlice.filter { siblingIDs.contains($0) }.count
+        if removedFromQueueCount > 0 {
+            let head = Array(queue.prefix(position + 1))
+            let tail = futureSlice.filter { !siblingIDs.contains($0) }
+            queue = head + tail
+        }
+        let deferredInDB = try app.review.burySiblings(
+            of: cardID,
+            nodeID: nodeID,
+            deferInDatabase: updatesSchedule && scope.isDaily
+        )
+        let effectiveCount = max(removedFromQueueCount, deferredInDB.count)
+        if effectiveCount > 0 {
+            buriedSiblingsCount += effectiveCount
+            app.info("已延后同节点 \(effectiveCount) 张兄弟卡至次日，防止串联提示")
+        }
+        return deferredInDB
     }
 
     func toggleStar() {
@@ -349,10 +459,13 @@ final class ReviewSession: Identifiable {
             reviewedCount = entry.reviewedCount
             hardCount = entry.hardCount
             familiarMarkedCount = entry.familiarMarkedCount
+            buriedSiblingsCount = entry.buriedSiblingsCount
             finished = false
             loadCurrent()
             revealed = entry.wasRevealed
             revealedBranchCount = entry.revealedBranchCount
+            overlapFocusIndex = entry.overlapFocusIndex
+            overlapItemRevealed = entry.overlapItemRevealed
         } catch {
             app.show(error)
         }
@@ -405,6 +518,8 @@ final class ReviewSession: Identifiable {
         SpeechManager.shared.stop()
         revealed = false
         revealedBranchCount = 0
+        overlapFocusIndex = 0
+        overlapItemRevealed = false
         scratchpadInput = ""
         showContext = false
         while position < queue.count {

@@ -19,6 +19,7 @@ struct ReviewSessionView: View {
     @Bindable var session: ReviewSession
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     private enum ReviewEditField {
         case content
         case note
@@ -40,6 +41,7 @@ struct ReviewSessionView: View {
     @FocusState private var isScratchpadFocused: Bool
 
     private var speech: SpeechManager { SpeechManager.shared }
+    private var voiceRecall: VoiceRecallRecognizer { VoiceRecallRecognizer.shared }
 
     // Anti-misfire thresholds (more than 2x horizontal & nearly 3x vertical distance + strict angle lock)
     private static let horizontalSwipeThreshold: CGFloat = 148
@@ -118,6 +120,13 @@ struct ReviewSessionView: View {
                             projection: projection,
                             revealed: session.revealed,
                             visibleBranchLimit: session.revealedBranchCount,
+                            isListOverlapMode: session.isOverlapActiveForCurrentCard,
+                            overlapFocusIndex: session.overlapFocusIndex,
+                            overlapItemRevealed: session.overlapItemRevealed,
+                            onTapOverlapSlot: {
+                                Haptics.softTap(enabled: app.preferences.enableHaptics)
+                                session.stepBranchReveal()
+                            },
                             fontScale: app.preferences.reviewFontScale,
                             bgPreset: app.preferences.reviewCardBgPreset,
                             textAlignment: app.preferences.reviewTextAlignment,
@@ -126,6 +135,7 @@ struct ReviewSessionView: View {
                             onDoubleTap: handleDoubleTapReveal,
                             onRequestReveal: {
                                 if !session.revealed {
+                                    voiceRecall.stop()
                                     isScratchpadFocused = false
                                     Haptics.softTap(enabled: app.preferences.enableHaptics)
                                     session.reveal()
@@ -220,17 +230,26 @@ struct ReviewSessionView: View {
         .background(Theme.groupedBackground)
         .animation(.spring(duration: 0.28), value: session.revealed)
         .animation(.spring(duration: 0.24), value: session.revealedBranchCount)
+        .animation(.spring(duration: 0.22), value: session.overlapFocusIndex)
+        .animation(.spring(duration: 0.22), value: session.overlapItemRevealed)
         .animation(.spring(duration: 0.28), value: session.showContext)
         .sensoryFeedback(trigger: session.gradeTick) { _, _ in
             app.preferences.enableHaptics ? session.lastGrade?.sensoryFeedback : nil
         }
         .onChange(of: session.position) { _, _ in
+            voiceRecall.stop()
             swipeOffset = .zero
             if app.preferences.autoCloseScratchpadOnNextCard {
                 showScratchpad = false
             }
         }
+        .onChange(of: session.revealed) { _, isRev in
+            if isRev {
+                voiceRecall.stop()
+            }
+        }
         .onDisappear {
+            voiceRecall.stop()
             SpeechManager.shared.stop()
         }
         .sheet(isPresented: $session.isEditing) { editSheet }
@@ -250,17 +269,75 @@ struct ReviewSessionView: View {
         #endif
     }
 
-    // MARK: Scratchpad Input Card ("默写校验")
+    // MARK: Scratchpad & Offline Voice Recall Input Card ("默写与口述校验")
 
     private var scratchpadInputCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("默写校验", systemImage: "character.textbox")
+            HStack(spacing: 8) {
+                Label(voiceRecall.isRecording ? "正在口述识别…" : "默写 / 口述校验", systemImage: voiceRecall.isRecording ? "waveform" : "character.textbox")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(voiceRecall.isRecording ? Color.red : Color.secondary)
+
+                if voiceRecall.isRecording && voiceRecall.isOnDevice {
+                    Text("离线")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+                }
+
                 Spacer()
+
+                // Quick Chinese / English speech recognition language toggle
+                Button {
+                    let next: VoiceRecallRecognizer.LanguageChoice = voiceRecall.language == .chinese ? .english : .chinese
+                    let wasRec = voiceRecall.isRecording
+                    voiceRecall.stop()
+                    voiceRecall.language = next
+                    if wasRec {
+                        voiceRecall.toggleRecording(existingText: session.scratchpadInput) { updated in
+                            session.scratchpadInput = updated
+                        }
+                    }
+                } label: {
+                    Text(voiceRecall.language.shortTitle)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("切换口述识别语种（中文 / 英文）")
+
+                Button {
+                    isScratchpadFocused = false
+                    Haptics.softTap(enabled: app.preferences.enableHaptics)
+                    voiceRecall.toggleRecording(existingText: session.scratchpadInput) { updated in
+                        session.scratchpadInput = updated
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: voiceRecall.isRecording ? "stop.circle.fill" : "mic.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(voiceRecall.isRecording ? "停止口述" : "语音口述")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(voiceRecall.isRecording ? Color.white : Theme.monoOnInk(colorScheme))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        voiceRecall.isRecording ? Color.red : Theme.monoInk(colorScheme),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("调用本机语音识别口述答案，翻面后自动逐字标红比对")
+
                 if !session.scratchpadInput.isEmpty {
                     Button("清空") {
+                        voiceRecall.stop()
                         session.scratchpadInput = ""
                     }
                     .font(.caption)
@@ -268,12 +345,20 @@ struct ReviewSessionView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            TextField("在此默写答案，按回车或翻面后自动逐字比对…", text: $session.scratchpadInput, axis: .vertical)
+
+            if let msg = voiceRecall.statusMessage, !msg.isEmpty {
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+
+            TextField("在此默写或点击「语音口述」说出答案，翻面后自动逐字比对…", text: $session.scratchpadInput, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.body)
                 .lineLimit(1...4)
                 .focused($isScratchpadFocused)
                 .onSubmit {
+                    voiceRecall.stop()
                     isScratchpadFocused = false
                     session.reveal()
                 }
@@ -282,17 +367,17 @@ struct ReviewSessionView: View {
         .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
+                .strokeBorder(voiceRecall.isRecording ? Color.red.opacity(0.42) : Color.primary.opacity(0.10), lineWidth: voiceRecall.isRecording ? 1.2 : 0.7)
         )
     }
 
-    // MARK: Clean Minimal Top Bar (Title, Progress, Undo)
+    // MARK: Clean Minimal Top Bar (Title, Progress, Overlap, Recall, Undo)
 
     private var topBar: some View {
         let currentIndex = min(session.position + 1, max(session.total, 1))
 
         return VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Button {
                     close()
                 } label: {
@@ -321,32 +406,57 @@ struct ReviewSessionView: View {
 
                 Spacer(minLength: 4)
 
+                if session.canUseListOverlap {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            session.toggleListOverlapMode()
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "list.number")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("顺序")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(session.isListOverlapMode ? Theme.monoOnInk(colorScheme) : Color.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            session.isListOverlapMode ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(session.isListOverlapMode ? "关闭列表顺序遮罩模式" : "开启列表渐进式顺序遮罩（保留上条作线索、逐项回忆）")
+                }
+
                 Button {
                     withAnimation(.easeOut(duration: 0.18)) {
                         session.isScratchpadEnabled.toggle()
                         if session.isScratchpadEnabled && !session.revealed {
                             DispatchQueue.main.async { isScratchpadFocused = true }
                         } else {
+                            voiceRecall.stop()
                             isScratchpadFocused = false
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "character.textbox")
-                            .font(.system(size: 11.5, weight: .semibold))
+                    HStack(spacing: 3.5) {
+                        Image(systemName: voiceRecall.isRecording ? "mic.fill" : "character.textbox")
+                            .font(.system(size: 11, weight: .semibold))
                         Text("默写")
                             .font(.system(size: 11.5, weight: .semibold))
                     }
-                    .foregroundStyle(session.isScratchpadEnabled ? Color.white : Color.primary)
-                    .padding(.horizontal, 9)
+                    .foregroundStyle(session.isScratchpadEnabled ? Theme.monoOnInk(colorScheme) : Color.primary)
+                    .padding(.horizontal, 8.5)
                     .padding(.vertical, 5)
                     .background(
-                        session.isScratchpadEnabled ? Color.accentColor : Color.primary.opacity(0.08),
+                        session.isScratchpadEnabled ? Theme.monoInk(colorScheme) : Color.primary.opacity(0.08),
                         in: Capsule()
                     )
                 }
                 .buttonStyle(.plain)
-                .help(session.isScratchpadEnabled ? "关闭默写校验" : "开启主动默写校验")
+                .help(session.isScratchpadEnabled ? "关闭默写与语音口述校验" : "开启主动默写 / 语音口述校验")
 
                 Button { session.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
@@ -391,6 +501,9 @@ struct ReviewSessionView: View {
                 }
             }
             Spacer(minLength: 4)
+            if let riskText = session.currentCardExamRiskText {
+                Pill(text: riskText, tint: .orange)
+            }
             if let card = session.card, card.lapses >= 2 {
                 Pill(text: "难点 · 遗忘\(card.lapses)次", tint: .red)
             }
@@ -410,22 +523,26 @@ struct ReviewSessionView: View {
         VStack(spacing: 10) {
             if session.revealed {
                 if session.hasMoreBranchItemsToReveal {
+                    let stepLabel: String = if session.isOverlapActiveForCurrentCard {
+                        session.overlapItemRevealed
+                            ? "下一项遮罩 (\(min(session.overlapFocusIndex + 2, session.totalBranchItems))/\(session.totalBranchItems))"
+                            : "揭晓第 \(session.overlapFocusIndex + 1)/\(session.totalBranchItems) 项"
+                    } else {
+                        "揭晓下一条 (\(session.revealedBranchCount)/\(session.totalBranchItems))"
+                    }
                     HStack(spacing: 8) {
                         Button {
                             Haptics.softTap(enabled: app.preferences.enableHaptics)
                             session.stepBranchReveal()
                         } label: {
-                            Label(
-                                "揭晓下一条 (\(session.revealedBranchCount)/\(session.totalBranchItems))",
-                                systemImage: "chevron.down.circle.fill"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
+                            Label(stepLabel, systemImage: session.isOverlapActiveForCurrentCard && !session.overlapItemRevealed ? "eye.fill" : "chevron.down.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
                         }
                         .nativeGlassButton(prominent: true)
                         .bareReviewShortcut(.space, enabled: shortcutsActive)
-                        .help("逐条揭晓下一分支条目 (Space / 双击屏幕)")
+                        .help("逐项揭晓或推进顺序遮罩 (Space / 双击屏幕)")
 
                         Button {
                             session.revealAllBranchItems()
@@ -747,11 +864,14 @@ struct ReviewSessionView: View {
                 .foregroundStyle(.green)
             Text("本轮卡片学习完成")
                 .font(.title2.weight(.semibold))
-            HStack(spacing: 28) {
+            HStack(spacing: 24) {
                 stat("已学习", "\(session.reviewedCount)")
                 stat("困难", "\(session.hardCount)")
                 if session.familiarMarkedCount > 0 {
                     stat("标为熟悉", "\(session.familiarMarkedCount)")
+                }
+                if session.buriedSiblingsCount > 0 {
+                    stat("延后兄弟卡", "\(session.buriedSiblingsCount)")
                 }
             }
             Button {
@@ -944,6 +1064,7 @@ struct ReviewSessionView: View {
 
     private func close() {
         SpeechManager.shared.stop()
+        voiceRecall.stop()
         app.session = nil
         dismiss()
     }
@@ -1043,6 +1164,10 @@ struct CardFace: View {
     let projection: CardProjection
     let revealed: Bool
     var visibleBranchLimit: Int? = nil
+    var isListOverlapMode: Bool = false
+    var overlapFocusIndex: Int = 0
+    var overlapItemRevealed: Bool = false
+    var onTapOverlapSlot: (() -> Void)? = nil
     var fontScale: Double = 1.0
     var bgPreset: ReviewCardBgPreset = .systemDefault
     var textAlignment: ReviewTextAlignment = .leading
@@ -1245,30 +1370,133 @@ struct CardFace: View {
                 if !cleanParentNote.isEmpty {
                     NoteCalloutBox(note: cleanParentNote, stripMnemonic: false)
                 }
-                if !projection.branch.isEmpty {
-                    HStack {
-                        Text("下属分支")
+
+                if isListOverlapMode && totalCount >= 2 {
+                    let focus = min(max(overlapFocusIndex, 0), totalCount - 1)
+                    let upcomingCount = max(0, totalCount - focus - 1)
+                    HStack(spacing: 6) {
+                        Label("列表顺序遮罩", systemImage: "list.number")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        if hiddenCount > 0 {
-                            Text("已展示 \(shownCount)/\(totalCount)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.orange)
-                        }
+                        Text("\(focus + 1)/\(totalCount)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                        Spacer()
                     }
                     .padding(.top, cleanParentNote.isEmpty ? 0 : 2)
+
+                    // 1. Previous revealed items (keep the immediately preceding item sharp as context cue)
+                    ForEach(0..<focus, id: \.self) { idx in
+                        let isImmediateCue = (idx == focus - 1)
+                        VStack(alignment: .leading, spacing: 4) {
+                            if isImmediateCue {
+                                Text("上条线索")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.primary.opacity(0.07), in: Capsule())
+                            }
+                            BranchLine(item: projection.branch[idx])
+                        }
+                        .opacity(isImmediateCue ? 0.96 : 0.56)
+                    }
+
+                    // 2. Active target item at `focus` (masked slot until revealed, then crisp highlighted reveal)
+                    if overlapItemRevealed {
+                        BranchLine(item: projection.branch[focus])
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                (colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.9)
+                            )
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    } else {
+                        Button {
+                            onTapOverlapSlot?()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "eye.slash")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("第 \(focus + 1) 项 · 尝试按顺序回忆")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("点击此处或按空格揭晓本项内容")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                (colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03)),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // 3. Collapsed upcoming items indicator
+                    if upcomingCount > 0 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "lock.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Text("后续还有 \(upcomingCount) 项已隐藏，逐项推进防提前剧透")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                } else {
+                    if !projection.branch.isEmpty {
+                        HStack {
+                            Text("下属分支")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            if hiddenCount > 0 {
+                                Text("已展示 \(shownCount)/\(totalCount)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.top, cleanParentNote.isEmpty ? 0 : 2)
+                    }
+                    ForEach(Array(projection.branch.prefix(shownCount).enumerated()), id: \.offset) { _, item in
+                        BranchLine(item: item)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    if hiddenCount > 0 {
+                        Text("还有 \(hiddenCount) 条下属分支待揭晓（按空格或双击继续揭晓）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
                 }
-                ForEach(Array(projection.branch.prefix(shownCount).enumerated()), id: \.offset) { _, item in
-                    BranchLine(item: item)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-                if hiddenCount > 0 {
-                    Text("还有 \(hiddenCount) 条下属分支待揭晓（按空格或双击继续揭晓）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                }
-                if projection.branchTruncated && hiddenCount == 0 {
+
+                if projection.branchTruncated && !isListOverlapMode && hiddenCount == 0 {
                     Text("…（分支过长，仅显示前 \(CardProjection.maxBranchItems) 行）")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

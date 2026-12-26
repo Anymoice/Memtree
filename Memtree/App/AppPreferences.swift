@@ -228,6 +228,8 @@ struct SyncedPreferencesPayload: Codable, Sendable, Equatable {
     var reviewEasyColor: ReviewGradeColorOption = .green
     var showCardBreadcrumb: Bool = true
     var autoCloseScratchpadOnNextCard: Bool = false
+    var burySiblingCards: Bool? = nil
+    var listOverlapMode: Bool? = nil
     var updatedAt: TimeInterval = 0
 }
 
@@ -308,6 +310,22 @@ final class AppPreferences {
     var progressiveBranchReveal: Bool {
         didSet {
             defaults.set(progressiveBranchReveal, forKey: Keys.progressiveBranchReveal)
+            onSyncablePreferenceChanged?()
+        }
+    }
+
+    /// Automatically buries sibling cards from the same node until the next study day after grading one.
+    var burySiblingCards: Bool {
+        didSet {
+            defaults.set(burySiblingCards, forKey: Keys.burySiblingCards)
+            onSyncablePreferenceChanged?()
+        }
+    }
+
+    /// Defaults multi-item branch cards to Cloze-Overlapper-style progressive list masking.
+    var listOverlapMode: Bool {
+        didSet {
+            defaults.set(listOverlapMode, forKey: Keys.listOverlapMode)
             onSyncablePreferenceChanged?()
         }
     }
@@ -486,6 +504,8 @@ final class AppPreferences {
             reviewEasyColor: reviewEasyColor,
             showCardBreadcrumb: showCardBreadcrumb,
             autoCloseScratchpadOnNextCard: autoCloseScratchpadOnNextCard,
+            burySiblingCards: burySiblingCards,
+            listOverlapMode: listOverlapMode,
             updatedAt: now.timeIntervalSince1970
         )
     }
@@ -514,6 +534,8 @@ final class AppPreferences {
         reviewEasyColor = payload.reviewEasyColor
         showCardBreadcrumb = payload.showCardBreadcrumb
         autoCloseScratchpadOnNextCard = payload.autoCloseScratchpadOnNextCard
+        if let bury = payload.burySiblingCards { burySiblingCards = bury }
+        if let overlap = payload.listOverlapMode { listOverlapMode = overlap }
     }
 
     private enum Keys {
@@ -529,6 +551,8 @@ final class AppPreferences {
         static let enableSwipeToGrade = "review.enableSwipeToGrade"
         static let showCanvasGrid = "mindmap.showCanvasGrid"
         static let progressiveBranchReveal = "review.progressiveBranchReveal"
+        static let burySiblingCards = "review.burySiblingCards"
+        static let listOverlapMode = "review.listOverlapMode"
         static let autoSpeakOnReveal = "review.autoSpeakOnReveal"
         static let autoPlayCardAudio = "review.autoPlayCardAudio"
         static let reviewSpeechRate = "review.speechRate"
@@ -565,6 +589,8 @@ final class AppPreferences {
         enableSwipeToGrade = (defaults.object(forKey: Keys.enableSwipeToGrade) as? Bool) ?? true
         showCanvasGrid = (defaults.object(forKey: Keys.showCanvasGrid) as? Bool) ?? true
         progressiveBranchReveal = (defaults.object(forKey: Keys.progressiveBranchReveal) as? Bool) ?? true
+        burySiblingCards = (defaults.object(forKey: Keys.burySiblingCards) as? Bool) ?? true
+        listOverlapMode = (defaults.object(forKey: Keys.listOverlapMode) as? Bool) ?? false
         autoSpeakOnReveal = (defaults.object(forKey: Keys.autoSpeakOnReveal) as? Bool) ?? false
         autoPlayCardAudio = (defaults.object(forKey: Keys.autoPlayCardAudio) as? Bool) ?? true
         let storedRate = defaults.object(forKey: Keys.reviewSpeechRate) as? Double

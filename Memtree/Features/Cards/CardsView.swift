@@ -23,6 +23,7 @@ struct CardsView: View {
     @State private var showAudioReview = false
     @State private var showFSRSOptimizer = false
     @State private var showLoadBalancer = false
+    @State private var showExamRiskSprint = false
 
     private struct ObservationKey: Equatable {
         var filter: BrowserFilter
@@ -84,6 +85,10 @@ struct CardsView: View {
         }
         .sheet(isPresented: $showLoadBalancer) {
             ReviewLoadBalancerSheet()
+                .environment(app)
+        }
+        .sheet(isPresented: $showExamRiskSprint) {
+            ExamRiskSprintSheet(documentID: filter.documentID, folderID: filter.folderID)
                 .environment(app)
         }
         .task(id: ObservationKey(filter: filter, library: app.library)) {
@@ -267,6 +272,58 @@ struct CardsView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(t.dueTotal == 0)
+
+                HStack(spacing: 8) {
+                    Button {
+                        showExamRiskSprint = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "flame.fill")
+                                .font(.caption.weight(.semibold))
+                            Text("考前遗忘预警")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("按考试当天 FSRS-5 预测记忆率从低到高排序，专攻高危遗忘卡片")
+
+                    Button {
+                        showAudioReview = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "headphones")
+                                .font(.caption.weight(.semibold))
+                            Text("磨耳朵听卡")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("沉浸式自动朗读题干、思考倒计时、助记与答案，支持后台播放与耳机线控")
+                }
             }
             .padding(.vertical, 6)
         }
@@ -940,9 +997,14 @@ struct CardsView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
                 Button {
+                    showExamRiskSprint = true
+                } label: {
+                    Label("考前遗忘预警智能排程", systemImage: "flame.fill")
+                }
+                Button {
                     showAudioReview = true
                 } label: {
-                    Label("听觉磨耳朵复习（语音连播）", systemImage: "headphones")
+                    Label("听觉磨耳朵复习（后台 / 线控连播）", systemImage: "headphones")
                 }
                 Button {
                     showFilteredCram = true
@@ -953,7 +1015,7 @@ struct CardsView: View {
                 Button {
                     showStudyHeatmap = true
                 } label: {
-                    Label("学习热力图与掌握度看板", systemImage: "flame.fill")
+                    Label("学习热力图与掌握度看板", systemImage: "calendar")
                 }
                 Button {
                     showFSRSOptimizer = true
@@ -968,7 +1030,7 @@ struct CardsView: View {
             } label: {
                 Label("复习与分析工具", systemImage: "sparkles")
             }
-            .help("听觉复习、错题组卷、热力图、FSRS-5 拟合与负荷预测")
+            .help("考前遗忘预警、听觉复习、错题组卷、热力图、FSRS-5 拟合与负荷预测")
 
             Button {
                 let targetDeck = filter.documentID.flatMap { id in
@@ -1390,6 +1452,12 @@ struct CardsAndReviewSection: View {
                 }
             }
 
+            Toggle(isOn: $prefs.burySiblingCards) {
+                SettingsRowLabel(title: "自动延后同节点兄弟卡（防串联提示）", systemImage: "square.stack.3d.down.forward")
+            }
+            Toggle(isOn: $prefs.listOverlapMode) {
+                SettingsRowLabel(title: "多子节点卡默认开启列表顺序遮罩", systemImage: "list.number")
+            }
             Toggle(isOn: $prefs.progressiveBranchReveal) {
                 SettingsRowLabel(title: "分支卡逐条渐进揭晓", systemImage: "list.bullet.rectangle.portrait")
             }

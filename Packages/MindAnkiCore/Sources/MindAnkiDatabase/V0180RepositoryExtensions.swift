@@ -1,6 +1,8 @@
 import Foundation
 import GRDB
+import MindAnkiFSRS
 import MindAnkiModels
+import MindAnkiSync
 
 // MARK: - Cross-Document Bidirectional Wiki-Links (`v0.18.0`)
 
@@ -217,20 +219,313 @@ public enum ReviewAnalyticsSupport {
     }
 
     public static func audioReviewCards(database: AppDatabase, limit: Int = 60) throws -> [(prompt: String, answer: String)] {
-        try database.reader.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT n.content, n.note
-                FROM flashcards c
-                JOIN outline_nodes n ON n.id = c.node_id
-                WHERE c.is_suspended = 0 AND c.is_familiar = 0
-                ORDER BY c.due_at ASC
-                LIMIT ?
-                """, arguments: [limit])
-            return rows.map { row in
-                let front: String = row["content"] ?? ""
-                let back: String = row["note"] ?? ""
-                return (InlineRichText.plainDisplayText(front), InlineRichText.plainDisplayText(back))
+        try audioReviewItems(database: database, limit: limit).map { ($0.prompt, $0.answer) }
+    }
+
+    /// Rich structured card payload for hands-free audio review (prompt + mnemonic + full branch/note answer).
+    public struct AudioReviewCardItem: Sendable, Hashable, Identifiable {
+        public var id: RowID { cardID }
+        public var cardID: RowID
+        public var nodeID: RowID
+        public var documentID: RowID
+        public var documentTitle: String
+        public var prompt: String
+        public var mnemonic: String
+        public var answer: String
+        public var isStarred: Bool
+
+        public init(
+            cardID: RowID,
+            nodeID: RowID,
+            documentID: RowID,
+            documentTitle: String,
+            prompt: String,
+            mnemonic: String,
+            answer: String,
+            isStarred: Bool
+        ) {
+            self.cardID = cardID
+            self.nodeID = nodeID
+            self.documentID = documentID
+            self.documentTitle = documentTitle
+            self.prompt = prompt
+            self.mnemonic = mnemonic
+            self.answer = answer
+            self.isStarred = isStarred
+        }
+    }
+
+    public enum AudioReviewFilter: Sendable, Hashable {
+        case dueFirst
+        case examRisk(daysUntilExam: Int, threshold: Double)
+        case starred
+        case document(RowID)
+        case folder(RowID)
+    }
+
+    public static func audioReviewItems(
+        database: AppDatabase,
+        filter: AudioReviewFilter = .dueFirst,
+        limit: Int = 80,
+        now: Date = .now
+    ) throws -> [AudioReviewCardItem] {
+        let cards: [Flashcard]
+        switch filter {
+        case .dueFirst:
+            cards = try database.reader.read { db in
+                try Flashcard.fetchAll(db, sql: """
+                    SELECT c.* FROM flashcards c
+                    JOIN documents d ON d.id = c.document_id
+                    WHERE d.deleted_at IS NULL AND c.is_suspended = 0 AND c.is_familiar = 0
+                    ORDER BY c.due_at ASC, c.id ASC
+                    LIMIT ?
+                    """, arguments: [max(1, limit)])
             }
+        case .examRisk(let days, let threshold):
+            let riskItems = try examRiskCards(
+                database: database,
+                daysUntilExam: days,
+                maxRetrievability: threshold,
+                includeNewCards: true,
+                limit: limit,
+                now: now
+            )
+            cards = riskItems.map(\.card)
+        case .starred:
+            cards = try ReviewRepository(database).queue(.starred, now: now).prefix(limit).map { $0 }
+        case .document(let docID):
+            cards = try ReviewRepository(database).queue(.document(docID), now: now).prefix(limit).map { $0 }
+        case .folder(let folderID):
+            cards = try ReviewRepository(database).queue(.folder(folderID), now: now).prefix(limit).map { $0 }
+        }
+        return try buildAudioItems(database: database, cards: cards)
+    }
+
+    private static func buildAudioItems(database: AppDatabase, cards: [Flashcard]) throws -> [AudioReviewCardItem] {
+        guard !cards.isEmpty else { return [] }
+        return try database.reader.read { db in
+            var trees: [RowID: OutlineTree] = [:]
+            var docTitles: [RowID: String] = [:]
+            var result: [AudioReviewCardItem] = []
+            result.reserveCapacity(cards.count)
+
+            for card in cards {
+                guard let cardID = card.id else { continue }
+                let docID = card.documentID
+                let title: String
+                if let cached = docTitles[docID] {
+                    title = cached
+                } else {
+                    let fetched = try String.fetchOne(db, sql: "SELECT title FROM documents WHERE id = ?", arguments: [docID]) ?? ""
+                    docTitles[docID] = fetched
+                    title = fetched
+                }
+                let tree: OutlineTree
+                if let cached = trees[docID] {
+                    tree = cached
+                } else {
+                    let built = OutlineTree(nodes: try OutlineRepository.nodes(db, documentID: docID))
+                    trees[docID] = built
+                    tree = built
+                }
+                guard let proj = CardProjection(card: card, tree: tree) else { continue }
+                let rawNote = proj.note ?? ""
+                let (cleanNote, mnemonic) = splitNoteAndMnemonic(rawNote)
+                let promptText: String
+                let answerText: String
+                if let payload = proj.standalonePayload {
+                    promptText = InlineRichText.plainDisplayText(payload.prompt)
+                    if payload.kind == .multipleChoice {
+                        let correct = payload.options.enumerated()
+                            .filter(\.element.isCorrect)
+                            .map { "\(StandaloneCardPayload.optionLetter($0.offset)). \($0.element.text)" }
+                            .joined(separator: "；")
+                        answerText = correct.isEmpty ? payload.answer : correct
+                    } else {
+                        answerText = InlineRichText.plainDisplayText(payload.answer)
+                    }
+                } else {
+                    switch proj.cardType {
+                    case .cloze:
+                        promptText = InlineRichText.plainDisplayText(ClozeRenderer.plainText(proj.source, activeIndex: proj.clozeIndex, side: .front))
+                        let revealed = InlineRichText.plainDisplayText(ClozeRenderer.plainText(proj.source, activeIndex: proj.clozeIndex, side: .back))
+                        answerText = cleanNote.isEmpty ? revealed : "\(revealed)。\(cleanNote)"
+                    case .qaNote:
+                        promptText = InlineRichText.plainDisplayText(ClozeRenderer.plainText(proj.source))
+                        let branchJoined = proj.branch.map { item -> String in
+                            let t = InlineRichText.plainDisplayText(item.text)
+                            let n = item.note.map { InlineRichText.plainDisplayText($0) } ?? ""
+                            return n.isEmpty ? t : "\(t)：\(n)"
+                        }.joined(separator: "；")
+                        answerText = [cleanNote, branchJoined].filter { !$0.isEmpty }.joined(separator: "。")
+                    case .qaChildren:
+                        promptText = InlineRichText.plainDisplayText(ClozeRenderer.plainText(proj.source))
+                        let branchJoined = proj.branch.map { item -> String in
+                            let t = InlineRichText.plainDisplayText(item.text)
+                            let n = item.note.map { InlineRichText.plainDisplayText($0) } ?? ""
+                            return n.isEmpty ? t : "\(t)：\(n)"
+                        }.joined(separator: "；")
+                        answerText = [cleanNote, branchJoined].filter { !$0.isEmpty }.joined(separator: "。")
+                    }
+                }
+                let cleanPrompt = MathAndMediaFormatter.stripImageMarkdown(promptText).trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanAnswer = MathAndMediaFormatter.stripImageMarkdown(answerText).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanPrompt.isEmpty || !cleanAnswer.isEmpty else { continue }
+                result.append(AudioReviewCardItem(
+                    cardID: cardID,
+                    nodeID: card.nodeID,
+                    documentID: docID,
+                    documentTitle: title,
+                    prompt: cleanPrompt,
+                    mnemonic: mnemonic,
+                    answer: cleanAnswer,
+                    isStarred: card.isStarred
+                ))
+            }
+            return result
+        }
+    }
+
+    private static func splitNoteAndMnemonic(_ raw: String) -> (body: String, mnemonic: String) {
+        let marker = "【助记】"
+        guard raw.contains(marker) else {
+            return (InlineRichText.plainDisplayText(raw).trimmingCharacters(in: .whitespacesAndNewlines), "")
+        }
+        var bodyLines: [String] = []
+        var mnemonicParts: [String] = []
+        for rawLine in raw.components(separatedBy: .newlines) {
+            if let range = rawLine.range(of: marker) {
+                let before = InlineRichText.plainDisplayText(String(rawLine[..<range.lowerBound])).trimmingCharacters(in: .whitespacesAndNewlines)
+                let after = InlineRichText.plainDisplayText(String(rawLine[range.upperBound...])).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !before.isEmpty { bodyLines.append(before) }
+                if !after.isEmpty { mnemonicParts.append(after) }
+            } else {
+                let cleaned = InlineRichText.plainDisplayText(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { bodyLines.append(cleaned) }
+            }
+        }
+        return (bodyLines.joined(separator: "\n"), mnemonicParts.joined(separator: "；"))
+    }
+
+    // MARK: - Exam-Day Forgetting-Risk Priority Engine (`v0.29.0`)
+
+    public struct ExamRiskCardItem: Sendable, Hashable, Identifiable {
+        public var id: RowID { cardID }
+        public var cardID: RowID
+        public var card: Flashcard
+        public var documentTitle: String
+        public var prompt: String
+        /// Predicted recall probability R(examDate) in `[0, 1]` on the target exam day (0 = unlearned new card).
+        public var examRetrievability: Double
+        /// Current recall probability R(now) in `[0, 1]`.
+        public var currentRetrievability: Double
+    }
+
+    /// Evaluates every active card's predicted FSRS-5 retrievability `R(examDate)` on the target exam day
+    /// (`now + daysUntilExam`), returning cards whose predicted recall probability falls at or below
+    /// `maxRetrievability`, ordered from highest forgetting risk (lowest `R(examDate)`) to lowest.
+    public static func examRiskCards(
+        database: AppDatabase,
+        daysUntilExam: Int,
+        maxRetrievability: Double = 0.85,
+        includeNewCards: Bool = true,
+        documentID: RowID? = nil,
+        folderID: RowID? = nil,
+        parameters: FSRSParameters = .default,
+        limit: Int = 120,
+        now: Date = .now
+    ) throws -> [ExamRiskCardItem] {
+        let safeDays = max(1, min(daysUntilExam, 730))
+        let examDate = now.addingTimeInterval(Double(safeDays) * 86_400)
+        let threshold = min(max(maxRetrievability, 0.10), 0.99)
+        let scheduler = FSRSScheduler(parameters: parameters)
+
+        return try database.reader.read { db in
+            let docIDsFilter: [RowID]?
+            if let folderID {
+                docIDsFilter = try OutlineRepository.recursiveDocumentIDs(db, inFolder: folderID)
+            } else if let documentID {
+                docIDsFilter = [documentID]
+            } else {
+                docIDsFilter = nil
+            }
+
+            let sql: String
+            var args: [any DatabaseValueConvertible] = []
+            if let docIDsFilter {
+                guard !docIDsFilter.isEmpty else { return [] }
+                let placeholders = Array(repeating: "?", count: docIDsFilter.count).joined(separator: ",")
+                sql = """
+                    SELECT c.*, d.title AS doc_title, n.content AS node_content
+                    FROM flashcards c
+                    JOIN documents d ON d.id = c.document_id
+                    JOIN outline_nodes n ON n.id = c.node_id
+                    WHERE d.deleted_at IS NULL AND c.is_suspended = 0 AND c.is_familiar = 0
+                      AND c.document_id IN (\(placeholders))
+                    """
+                args.append(contentsOf: docIDsFilter)
+            } else {
+                sql = """
+                    SELECT c.*, d.title AS doc_title, n.content AS node_content
+                    FROM flashcards c
+                    JOIN documents d ON d.id = c.document_id
+                    JOIN outline_nodes n ON n.id = c.node_id
+                    WHERE d.deleted_at IS NULL AND c.is_suspended = 0 AND c.is_familiar = 0
+                    """
+            }
+
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+            var scored: [ExamRiskCardItem] = []
+            scored.reserveCapacity(rows.count)
+
+            for row in rows {
+                let card = try Flashcard(row: row)
+                guard let cid = card.id else { continue }
+                if card.state == .new && !includeNewCards { continue }
+
+                let rNow: Double
+                let rExam: Double
+                if card.state == .new {
+                    rNow = 0
+                    rExam = 0
+                } else {
+                    rNow = scheduler.retrievability(of: card.fsrsCard, at: now)
+                    rExam = scheduler.retrievability(of: card.fsrsCard, at: examDate)
+                }
+
+                guard rExam <= threshold else { continue }
+                let title: String = row["doc_title"] ?? ""
+                let content: String = row["node_content"] ?? ""
+                let prompt = MathAndMediaFormatter.stripImageMarkdown(
+                    InlineRichText.plainDisplayText(ClozeRenderer.plainText(content))
+                ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+                scored.append(ExamRiskCardItem(
+                    cardID: cid,
+                    card: card,
+                    documentTitle: title,
+                    prompt: prompt,
+                    examRetrievability: rExam,
+                    currentRetrievability: rNow
+                ))
+            }
+
+            // Highest forgetting risk first: already-studied cards about to drop below threshold first,
+            // then unlearned new cards, tie-broken by lapses (descending) and due date (ascending).
+            scored.sort { a, b in
+                let aNew = a.card.state == .new
+                let bNew = b.card.state == .new
+                if aNew != bNew { return !aNew }
+                if abs(a.examRetrievability - b.examRetrievability) > 0.0005 {
+                    return a.examRetrievability < b.examRetrievability
+                }
+                if a.card.lapses != b.card.lapses {
+                    return a.card.lapses > b.card.lapses
+                }
+                return a.card.dueAt < b.card.dueAt
+            }
+
+            return Array(scored.prefix(max(1, limit)))
         }
     }
 
